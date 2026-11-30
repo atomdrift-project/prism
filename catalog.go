@@ -136,8 +136,9 @@ func catalogResult(ctx context.Context, st *store.Store, sha string) (storedResu
 	res.Classification = classificationName(classFromLevel(level))
 	res.Formula = mol
 	if raised != nil {
-		res.RaisedBy = raised.RaisedBy
+		res.RaisedBy, res.Reviewed = raised.RaisedBy, raised.Reviewed
 	}
+	res.VerdictKey = verdictKey(raised)
 	return res, nil
 }
 

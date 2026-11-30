@@ -34,16 +34,19 @@ const maxFalsePositiveBudget = 3000
 // lookupAnswer is one artifact as beamline's /v1/lookup reports it. Fields
 // with nothing to say are omitted; findings is always present.
 type lookupAnswer struct {
-	FiresAt       *int            `json:"fires_at,omitempty"`
-	Status        string          `json:"status"`
-	PURL          string          `json:"purl,omitempty"`
-	SHA256        string          `json:"sha256,omitempty"`
-	Severity      string          `json:"severity"`
-	Reason        string          `json:"reason,omitempty"`
-	Cause         string          `json:"cause,omitempty"`
-	EngineVersion string          `json:"engine_version,omitempty"`
-	AnalyzedAt    string          `json:"analyzed_at,omitempty"`
-	Findings      []lookupFinding `json:"findings"`
+	FiresAt *int `json:"fires_at,omitempty"`
+	// Reviewed is the review that settled the verdict, as hopper reports it;
+	// omitted when none did.
+	Reviewed      *hopper.LookupReview `json:"reviewed,omitempty"`
+	Status        string               `json:"status"`
+	PURL          string               `json:"purl,omitempty"`
+	SHA256        string               `json:"sha256,omitempty"`
+	Severity      string               `json:"severity"`
+	Reason        string               `json:"reason,omitempty"`
+	Cause         string               `json:"cause,omitempty"`
+	EngineVersion string               `json:"engine_version,omitempty"`
+	AnalyzedAt    string               `json:"analyzed_at,omitempty"`
+	Findings      []lookupFinding      `json:"findings"`
 }
 
 type lookupFinding struct {
@@ -165,6 +168,7 @@ func answerFor(sha string, rec *hopper.LookupRecord, err error, budget int) look
 	a.FiresAt = rec.FiresAt
 	a.Severity = severityAt(*rec.FiresAt, budget)
 	a.Reason = derefString(rec.Reason)
+	a.Reviewed = rec.Reviewed
 	a.EngineVersion = derefString(rec.EngineVersion)
 	a.AnalyzedAt = derefString(rec.AnalyzedAt)
 	for _, f := range rec.Findings {

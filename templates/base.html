@@ -41,6 +41,11 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             --field: #8a8a8a;
             --hostile: #be123c;
             --suspicious: #b45309;
+            /* Dual-use: a review's ruling, between suspicious and benign, so the
+               verdicts run red, orange, yellow, green. Dark text: white on yellow
+               fails AA; this pair is 7.6:1. */
+            --dual-use: #eab308;
+            --dual-use-ink: #422006;
             --benign: #15803d;
             --toxic: #d0ff00;
             --toxic-muted: #9abe25;

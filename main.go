@@ -51,6 +51,7 @@ import (
 	"github.com/atomdrift-project/hopper/pkgparse"
 	"github.com/atomdrift-project/hopper/store"
 	"github.com/atomdrift-project/obs"
+	"github.com/atomdrift-project/obs/obspgx"
 	"github.com/codeGROOVE-dev/fido"
 	"github.com/codeGROOVE-dev/fido/pkg/store/localfs"
 	"github.com/codeGROOVE-dev/fido/pkg/store/null"
@@ -97,7 +98,9 @@ var (
 	beamlineAPIAddr   string       // Public Beamline API base URL
 	beamlineClient    *http.Client // HTTP client for Beamline analysis
 	cache             *fido.TieredCache[string, storedResult]
-	feedCache         *fido.TieredCache[string, cachedFeedSnapshot]
+	// verdictCache holds each page's current verdictKey for verdictTTL.
+	verdictCache *fido.TieredCache[string, string]
+	feedCache    *fido.TieredCache[string, cachedFeedSnapshot]
 	// feedStaleCache holds the last-known-good snapshot per feed key with a long
 	// TTL (feedStaleTTL), separate from feedCache's 30-min working entries. It is
 	// the graceful-degradation fallback: when a live feed query fails (hopper-db
@@ -937,6 +940,13 @@ type storedResult struct {
 	TraitsVersion   string
 	CanonicalSHA256 string
 	Symbols         string
+	// VerdictKey fingerprints the verdict of hopper's lookup the result was
+	// built with (verdictKey), so a page whose verdict has since changed is
+	// rebuilt rather than served (currentVerdict).
+	VerdictKey string
+	// Reviewed is the review hopper's lookup says settled the verdict; nil
+	// when none did.
+	Reviewed *hopper.LookupReview
 	// RaisedBy is what hopper's lookup says tightened the verdict past
 	// atomscan's own reading: hostile references and members. The page names
 	// the references so a dependency-raised verdict explains itself.
@@ -2041,6 +2051,9 @@ func main() {
 		// archive pages instant.
 		membersCache = openLocalFSCache[cachedMembers]("prism-members", cacheDir, "members cache")
 	}
+	// verdictCache is always memory-only: a key is one lookup to rebuild, and
+	// one kept across a restart could only be staler.
+	verdictCache = openNullCache[string]("verdict cache")
 	// feedStaleCache is always memory-only (like feedCache) — even under
 	// --no-cache, the in-memory tier is what backs the degraded-mode fallback,
 	// and it holds only last-known-good feed snapshots that are cheap to rebuild.
@@ -2138,7 +2151,7 @@ func main() {
 		} else {
 			hopperStore.Store(st)
 			logger.Info("hopper connected", "hopper_db_host", hopperDSNHost(dbDSN), "schema", hopperSchema)
-			if err := obs.PoolStats("prism", pool); err != nil {
+			if err := obspgx.PoolStats("prism", pool); err != nil {
 				logger.Warn("pool stats registration", "error", err)
 			}
 			go refreshFeedCacheLoop(ctx)
@@ -5893,6 +5906,11 @@ func lookupResult(ctx context.Context, sha string, reqLogger *slog.Logger) (bool
 		}
 		return false, storedResult{}, err
 	}
+	if cacheHit {
+		currentVerdict(ctx, sha, &res, reqLogger)
+	} else if err := verdictCache.SetTTL(ctx, sha, res.VerdictKey, verdictTTL); err != nil {
+		reqLogger.Debug("verdict cache update failed", "error", err)
+	}
 	// Beamline's terminal response means the artifact was accepted, but the
 	// normal Hopper-backed result may land a moment later. Keep the upload in
 	// its pending state until that authoritative lookup succeeds.
@@ -6280,6 +6298,11 @@ func refreshFromHopper(ctx context.Context, sha string, reqLogger *slog.Logger) 
 		reqLogger.Debug("background cache update failed", "error", err)
 		return
 	}
+	// The refresh's lookup is the newest word on the verdict; an older key left
+	// behind would read as a move and rebuild the page again (currentVerdict).
+	if err := verdictCache.SetTTL(ctx, sha, res.VerdictKey, verdictTTL); err != nil {
+		reqLogger.Debug("verdict cache update failed", "error", err)
+	}
 	reqLogger.Debug("background refresh from hopper completed")
 }
 
@@ -6654,7 +6677,7 @@ func connectHopperWithRetry(ctx context.Context) {
 				pool.Close()
 				return nil
 			}
-			if err := obs.PoolStats("prism", pool); err != nil {
+			if err := obspgx.PoolStats("prism", pool); err != nil {
 				logger.Warn("pool stats registration", "error", err)
 			}
 			logger.Info("hopper reconnected",
@@ -8132,6 +8155,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// that case. When the LLM interpretation moved the verdict off the raw ML
 	// class, the tip names the disagreement; otherwise it states the level.
 	data.VerdictTip = verdictTip(data.Level, data.LevelConfidence, classification, mlResp.RawClass, llm)
+	applyLabel(&data, res, classification)
 
 	// Flag when we have limited analysis info (unknown file type AND no findings)
 	if (data.FileType == "UNKNOWN" || data.FileType == "") && totalFindings == 0 {

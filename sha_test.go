@@ -199,3 +199,20 @@ func TestSuspiciousCeilingMatchesScan(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswerForReviewed(t *testing.T) {
+	reason := "Cleared by review: not malicious."
+	review := &hopper.LookupReview{Label: hopper.ReviewGood, Source: "triage"}
+	rec := &hopper.LookupRecord{FiresAt: new(-1), OwnFiresAt: new(25), Reason: &reason, State: hopper.StateAnalyzed, Reviewed: review}
+	a := answerFor(shaRouteTestSHA, rec, nil, 25)
+	if a.Severity != "benign" || a.Reviewed != review || a.Reason != reason {
+		t.Errorf("got severity=%q reviewed=%+v reason=%q, want benign, hopper's review and its reason", a.Severity, a.Reviewed, a.Reason)
+	}
+	b, err := json.Marshal(answerFor(shaRouteTestSHA, &hopper.LookupRecord{FiresAt: new(25), State: hopper.StateAnalyzed}, nil, 25))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "reviewed") {
+		t.Errorf("an unreviewed answer names a review: %s", b)
+	}
+}

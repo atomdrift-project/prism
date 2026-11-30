@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/atomdrift-project/hopper"
+)
+
+// verdictTTL bounds how stale the verdict on a cached page may be. The page
+// itself is cached far longer (hopperCacheTTL), but its verdict rests on
+// things that change without the file changing: a dependency convicted or
+// cleared, a review's ruling. Each is one lookup to check, so the verdict is
+// checked this often and the page rebuilt only when it moved.
+const verdictTTL = 10 * time.Minute
+
+// verdictKey fingerprints what a page shows of hopper's lookup: the level,
+// what raised it, and the review that settled it. "" when there was none.
+func verdictKey(rec *hopper.LookupRecord) string {
+	if rec == nil {
+		return ""
+	}
+	b, err := json.Marshal(struct {
+		FiresAt  *int                  `json:"f"`
+		Reviewed *hopper.LookupReview  `json:"v"`
+		RaisedBy []hopper.LookupRaiser `json:"r"`
+	}{rec.FiresAt, rec.Reviewed, rec.RaisedBy})
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// currentVerdict rebuilds res in place when hopper's verdict on sha has moved
+// since res was built. It degrades to res as cached: a failed check or
+// rebuild leaves it, and a request arriving while sha is already being
+// rebuilt is served it rather than starting another rebuild.
+func currentVerdict(ctx context.Context, sha string, res *storedResult, reqLogger *slog.Logger) {
+	key, err := verdictCache.FetchTTL(ctx, sha, verdictTTL, func(lctx context.Context) (string, error) {
+		rec, err := lookupRecord(lctx, sha)
+		if err != nil && !errors.Is(err, hopper.ErrNotFound) {
+			return "", err
+		}
+		return verdictKey(rec), nil
+	})
+	if err != nil {
+		reqLogger.Warn("verdict check failed; serving the cached verdict", "error", err)
+		return
+	}
+	if key == res.VerdictKey {
+		return
+	}
+	if _, busy := refreshInFlight.LoadOrStore(sha, struct{}{}); busy {
+		return
+	}
+	defer refreshInFlight.Delete(sha)
+	start := time.Now()
+	fresh, err := fetchFromHopper(ctx, sha)
+	if err != nil {
+		reqLogger.Warn("verdict moved but the rebuild failed; serving the cached page", "error", err)
+		return
+	}
+	reqLogger.Info("verdict moved; page rebuilt",
+		"was", res.VerdictKey, "now", fresh.VerdictKey, "duration_ms", time.Since(start).Milliseconds())
+	if err := cache.SetAsync(ctx, sha, fresh); err != nil {
+		reqLogger.Warn("rebuilt page not cached", "error", err)
+	}
+	// The rebuild's own lookup is the newest word; keeping the key that sent
+	// us here would rebuild on every request until it expired.
+	if err := verdictCache.SetTTL(ctx, sha, fresh.VerdictKey, verdictTTL); err != nil {
+		reqLogger.Debug("verdict cache update failed", "error", err)
+	}
+	*res = fresh
+}
+
+// applyLabel marks the page's verdict with what the sample's label says of
+// it. The check mark means the label agrees with the verdict shown: good with
+// benign, bad with hostile, whoever set it. A pool's label (harvest, poppy,
+// cyclotron) keeps the scanner's confidence and adds the agreement to the
+// tip; a review's has set the verdict itself (hopper.LookupReview), so the
+// scanner's confidence is dropped and the tip names the review. A dual-use
+// label always leads, with its own yellow badge apart from the scanners'
+// suspicious amber: no scanner verdict says dual-use, and the label is a
+// person's ruling.
+func applyLabel(data *resultData, res *storedResult, class string) {
+	switch {
+	case res.Label == hopper.ReviewDualUse:
+		data.Verdict, data.RiskLevel, data.RiskLabel = "DUAL-USE", "dual-use", "✓ Dual-use"
+		data.VerdictTip, data.LevelConfidence = "Reviewed as dual-use: legitimate, but capable of misuse", 0
+		return
+	case res.Label == hopper.ReviewGood && class == "benign", res.Label == hopper.ReviewBad && class == "hostile":
+	default:
+		return
+	}
+	data.RiskLabel = "✓ " + data.RiskLabel
+	if res.Reviewed != nil {
+		data.VerdictTip, data.LevelConfidence = "Confirmed malicious by review", 0
+		if res.Label == hopper.ReviewGood {
+			data.VerdictTip = "Cleared by review: not malicious"
+		}
+		return
+	}
+	agrees := "Labelled " + res.Label
+	if res.LabelSource != "" {
+		agrees += " by " + res.LabelSource
+	}
+	if data.VerdictTip != "" {
+		agrees = data.VerdictTip + " · " + agrees
+	}
+	data.VerdictTip = agrees
+}
