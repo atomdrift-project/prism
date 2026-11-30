@@ -733,6 +733,9 @@ func TestFalloutWeekSnapshotArgs(t *testing.T) {
 	if args.criticality != "hostile" {
 		t.Errorf("criticality = %q, want hostile", args.criticality)
 	}
+	if args.exceptLabels != "good" {
+		t.Errorf("exceptLabel = %q, want good: a file cleared as good must stay off the log", args.exceptLabels)
+	}
 	for _, zone := range []string{"Pacific/Kiritimati", "America/New_York", "Pacific/Midway", "UTC"} {
 		loc, err := time.LoadLocation(zone)
 		if err != nil {

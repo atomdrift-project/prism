@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -84,37 +85,50 @@ func TestStampGradientVersionDispatch(t *testing.T) {
 	}
 }
 
-// TestLevelConfidence pins the level→confidence percentage shown on the litmus
-// badge. This mirrors litmus::scan::level_confidence for cached envelopes that
-// predate ml.conf.
+// TestLevelConfidence pins the level→confidence percentage shown on the verdict
+// badge. It mirrors scan::engine::level_confidence: 99% at L0, 60% at the
+// hostile cutoff (L25), 30% at the suspicious ceiling (L2500).
 func TestLevelConfidence(t *testing.T) {
 	cases := []struct {
 		level *int
 		want  int
 	}{
-		{nil, 100},    // manual-threshold hostile
-		{new(-1), 0},  // benign sentinel
-		{new(0), 100}, // strictest cutoff
-		{new(1), 99},
-		{new(2), 98},
-		{new(5), 95},
-		{new(50), 90}, // default operating level
-		{new(100), 85},
-		{new(500), 78},
-		{new(1000), 75},
-		{new(5000), 54},
-		{new(25000), 29},
-		{new(25001), 28},
-		{new(25002), 27},
-		{new(30000), 26},
-		{new(50000), 17},
-		{new(50001), 16},
-		{new(50002), 15},
+		{nil, 99},    // manual-threshold hostile
+		{new(-1), 0}, // benign sentinel
+		{new(0), 99}, // strictest cutoff; never 100
+		{new(1), 91},
+		{new(5), 78},
+		{new(10), 70},
+		{new(CriticalLevel), 60},
+		{new(CriticalLevel + 1), 60},
+		{new(100), 51},
+		{new(500), 40},
+		{new(suspiciousCeiling(CriticalLevel)), 30},
+		{new(5000), 25},
+		{new(gridMax), 15},
+		{new(50000), 10},
 	}
 	for _, c := range cases {
 		if got := levelConfidence(c.level); got != c.want {
-			t.Errorf("levelConfidence(%v) = %d, want %d", c.level, got, c.want)
+			name := "nil"
+			if c.level != nil {
+				name = strconv.Itoa(*c.level)
+			}
+			t.Errorf("levelConfidence(%s) = %d, want %d", name, got, c.want)
 		}
+	}
+}
+
+// TestLevelConfidenceIsMonotone guards the shape: confidence never rises as
+// the level loosens, and stays within 1..99 across the grid.
+func TestLevelConfidenceIsMonotone(t *testing.T) {
+	prev := 100
+	for n := range 50001 {
+		got := levelConfidence(&n)
+		if got < 1 || got > 99 || got > prev {
+			t.Fatalf("levelConfidence(%d) = %d after %d", n, got, prev)
+		}
+		prev = got
 	}
 }
 

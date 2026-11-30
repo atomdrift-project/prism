@@ -288,7 +288,7 @@ func TestCatalogFeed(t *testing.T) {
 }
 
 // Malware lists a hostile file only once it is labeled bad; until then it is
-// Review's.
+// Review's, unless it is labeled good.
 func TestHostileListsSplitOnLabel(t *testing.T) {
 	w := newTestStore(t)
 	pkg, _ := evilPackage(t, w)
@@ -315,6 +315,20 @@ func TestHostileListsSplitOnLabel(t *testing.T) {
 	}
 	if got := list(reviewList); !slices.Equal(got, []string{pkg}) {
 		t.Errorf("review = %q, want the unlabeled package", got)
+	}
+
+	// Labeled good, it has been ruled on: it leaves Review and stays out of
+	// Malware whatever atomscan says.
+	if _, err := w.Ingest(ctx, []store.Arrival{{
+		SHA256: digest("package bytes"), Size: 4000, Path: "good/npm/evil-1.0.0.tgz", Label: "good", LabelSource: "marker",
+	}}, store.QueueNew); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(reviewList); len(got) != 0 {
+		t.Errorf("review lists a file labeled good: %q", got)
+	}
+	if got := list(malwareList); len(got) != 0 {
+		t.Errorf("malware lists a file labeled good: %q", got)
 	}
 
 	if _, err := w.Ingest(ctx, []store.Arrival{{

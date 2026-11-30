@@ -147,7 +147,8 @@ func parseFalloutWeek(raw string, now time.Time) (falloutWeek, error) {
 // snapshotArgs is the hopper query behind the week: every hostile catch in the
 // window, padded so the one snapshot covers the week as any zone cuts it. The
 // padding is why the window is derived from the Date read in UTC rather than
-// from Start/End, which are the reader's own instants.
+// from Start/End, which are the reader's own instants. A file hopper labels
+// good stays out whatever atomscan says: someone has looked and cleared it.
 func (w falloutWeek) snapshotArgs() feedQueryArgs {
 	day, err := time.ParseInLocation(falloutWeekLayout, w.Date, time.UTC)
 	if err != nil {
@@ -155,9 +156,10 @@ func (w falloutWeek) snapshotArgs() feedQueryArgs {
 		day = w.Start.UTC()
 	}
 	return feedQueryArgs{
-		criticality: "hostile",
-		since:       day.Add(-falloutZonePad),
-		until:       day.AddDate(0, 0, 7).Add(falloutZonePad),
+		criticality:  "hostile",
+		exceptLabels: "good",
+		since:        day.Add(-falloutZonePad),
+		until:        day.AddDate(0, 0, 7).Add(falloutZonePad),
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -880,8 +881,7 @@ type resultData struct {
 	Class     int
 	Level     *int
 	// LevelConfidence is the level-derived "how confident this is hostile"
-	// percentage shown on the litmus badge (from ml.conf, falling back to
-	// levelConfidence for cached envelopes).
+	// percentage shown on the litmus badge (see levelConfidence).
 	LevelConfidence int
 	// VerdictTip is the hover text for the level percentage badge: normally a
 	// terse "[L250] 80% confident hostile (lower levels are stricter)", but when
@@ -2694,11 +2694,13 @@ type feedQueryArgs struct {
 	// each installer that ships it), so these disable TopLevelOnly.
 	claimName   string
 	claimSigner string
-	// label keeps only the files hopper gives this label; exceptLabel drops
-	// them. Hopper can filter on a label but not on its absence, so
-	// exceptLabel is applied to the rows a read returns.
-	label       string
-	exceptLabel string
+	// label keeps only the files hopper gives this label; exceptLabels drops
+	// the files given any of its comma-separated labels. Hopper can filter on
+	// a label but not on its absence, so exceptLabels is applied to the rows a
+	// read returns. It is a string, not a slice, so feedQueryArgs stays
+	// comparable: it keys feedPopularity.
+	label        string
+	exceptLabels string
 	// sighted widens label with the files a threat feed names and atomscan
 	// calls suspicious or hostile, whatever their label short of good: a
 	// fresh payload from a malware feed is known malware before anyone gets
@@ -2726,7 +2728,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 		":crit=" + a.criticality + ":formula=" + a.formula + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
-		":label=" + a.label + ":xlabel=" + a.exceptLabel + ":sighted=" + sighted +
+		":label=" + a.label + ":xlabel=" + a.exceptLabels + ":sighted=" + sighted +
 		":from=" + timeKey(a.since) + ":to=" + timeKey(a.until)
 }
 
@@ -2852,8 +2854,8 @@ func feedDiagParams(a *feedQueryArgs) string {
 	if a.label != "" {
 		parts = append(parts, "label="+diagSafe(a.label))
 	}
-	if a.exceptLabel != "" {
-		parts = append(parts, "xlabel="+diagSafe(a.exceptLabel))
+	if a.exceptLabels != "" {
+		parts = append(parts, "xlabel="+diagSafe(a.exceptLabels))
 	}
 	if a.sighted {
 		parts = append(parts, "sighted=1")
@@ -3047,8 +3049,12 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		truncated:  truncated,
 	}
 	now := time.Now()
+	var except []string
+	if args.exceptLabels != "" {
+		except = strings.Split(args.exceptLabels, ",")
+	}
 	for i := range rows {
-		if args.exceptLabel != "" && rows[i].Label == args.exceptLabel {
+		if slices.Contains(except, rows[i].Label) {
 			continue
 		}
 		// Build the row straight from what the store returned. Every field the
@@ -3381,7 +3387,7 @@ func (p *feedPopularity) record(a *feedQueryArgs) {
 	}
 	key := feedQueryArgs{
 		ecosystem: a.ecosystem, criticality: a.criticality, feedsOnly: a.feedsOnly,
-		label: a.label, exceptLabel: a.exceptLabel, sighted: a.sighted,
+		label: a.label, exceptLabels: a.exceptLabels, sighted: a.sighted,
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -4779,16 +4785,17 @@ func handleReview(w http.ResponseWriter, r *http.Request) {
 // The fixed lists of hostile files, each its own page at /{list}.
 const (
 	malwareList = "malware" // labeled bad
-	reviewList  = "review"  // not labeled bad
+	reviewList  = "review"  // labeled neither bad nor good
 )
 
 // hostileListArgs is a fixed list's query across every platform: Malware keeps
 // the hostile files hopper labels bad plus the suspicious or hostile files a
-// threat feed names (sighted), Review the hostile files not labeled bad.
+// threat feed names (sighted), Review the hostile files labeled neither bad
+// nor good: what nobody has ruled on yet.
 func hostileListArgs(list string, feedsOnly bool) feedQueryArgs {
 	a := feedQueryArgs{criticality: "hostile", feedsOnly: feedsOnly}
 	if list == reviewList {
-		a.exceptLabel = "bad"
+		a.exceptLabels = "bad,good"
 	} else {
 		a.label, a.sighted = "bad", true
 	}
@@ -5111,7 +5118,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	}
 	if scope.list != "" {
 		list := hostileListArgs(scope.list, data.FeedsOnly)
-		args.label, args.exceptLabel, args.sighted = list.label, list.exceptLabel, list.sighted
+		args.label, args.exceptLabels, args.sighted = list.label, list.exceptLabels, list.sighted
 	}
 	bypass := isHardRefresh(r)
 	switch {
@@ -9203,8 +9210,8 @@ type llmInterpretation struct {
 //     --threshold-hostile (no level applies).
 //   - Classification (back-compat): integer 0/1/2 derived consumer-side via
 //     envelopeClass(L) for v=6/v7 inputs; carried from JSON for v=4/v=5.
-//   - Confidence (v=6/v7): ml.conf when present, otherwise derived from L for
-//     cached envelopes produced before litmus exported conf.
+//   - Confidence (v=6/v7): derived from L by levelConfidence; the stored
+//     ml.conf is ignored so every envelope reads on one scale.
 //   - Threshold (back-compat): only populated by v=4/v=5 envelopes. Zero
 //     for v=6/v7 — templates fall back to the legacy two-edge gradient.
 //
@@ -9224,7 +9231,7 @@ type litmusMlResponse struct {
 	Thresholds     [2]float64 `json:"-"` // v=4 only
 	Threshold      float64    `json:"-"` // v=5 only
 	L              *int       `json:"-"` // v=6/v7: -1 benign / hostile@level / nil hostile@manual
-	Confidence     int        `json:"-"` // v=6/v7: ml.conf when present, else derived from L
+	Confidence     int        `json:"-"` // v=6/v7: derived from L by levelConfidence
 	Level          *int       `json:"-"` // v=5 only; kept for back-compat parsing
 	Classification int        `json:"-"`
 	Probability    float64    `json:"-"`
@@ -9328,7 +9335,7 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	r.Thresholds = legacy.Thresholds
 	r.Threshold = legacy.Threshold
 	if isCurrentWire(current.V, current.L) {
-		r.Confidence = confidenceFromWire(current.Conf, current.L)
+		r.Confidence = levelConfidence(current.L)
 	} else {
 		r.Confidence = levelConfidence(legacy.Level)
 	}
@@ -9355,8 +9362,10 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	if isCurrent {
 		for _, f := range current.Files {
 			memberClass := r.Classification
+			var conf *int
 			if f.L != nil {
 				memberClass = envelopeClass(f.L)
+				conf = new(levelConfidence(f.L))
 			}
 			r.Files = append(r.Files, struct {
 				L         *int    `json:"lvl"`
@@ -9365,7 +9374,7 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 				Class     int     `json:"class"`
 				Prob      float64 `json:"prob"`
 				Threshold float64 `json:"threshold"`
-			}{ID: f.ID, Class: memberClass, Prob: f.Prob, L: f.L, Conf: confidencePointerFromWire(f.Conf, f.L)})
+			}{ID: f.ID, Class: memberClass, Prob: f.Prob, L: f.L, Conf: conf})
 		}
 		return nil
 	}
@@ -9616,101 +9625,31 @@ func isCurrentWire(version string, level *int) bool {
 	return version == "6" || version == "7" || level != nil
 }
 
-func confidenceFromWire(conf *int, level *int) int {
-	if conf != nil {
-		return *conf
-	}
-	return levelConfidence(level)
-}
-
-func confidencePointerFromWire(conf *int, level *int) *int {
-	if conf != nil {
-		return conf
-	}
-	if level == nil {
-		return nil
-	}
-	v := levelConfidence(level)
-	return &v
-}
-
-// levelConfidence maps a v6/v7 level marker to the pessimistic integer confidence
-// percentage emitted by litmus as ml.conf. Keep this fallback in lockstep with
-// litmus::scan::level_confidence so cached pre-conf envelopes render the same
-// way as fresh envelopes.
+// levelConfidence maps a level marker to the confidence percentage the
+// verdict badge shows: how sure a reader should be the file is hostile. It is
+// a projection of the level axis, not a model probability. Keep it in lockstep
+// with scan::engine::level_confidence: two log-scale segments meet at the
+// hostile cutoff, L0 = 99%, CriticalLevel = 60%, then 15 points per decade, so
+// the suspicious ceiling (L2500) reads 30%. 60% and up is hostile, 30% to 60%
+// suspicious. Nothing reads 100%.
+//
+// The stored ml.conf is ignored: envelopes written under the old ladder render
+// on this scale like fresh ones.
 func levelConfidence(level *int) int {
 	switch {
 	case level == nil:
-		return 100
+		return 99 // hostile under manual thresholds: no level to place it by
 	case *level < 0:
 		return 0
-	case *level == 0:
-		return 100
-	case *level == 1:
-		return 99
-	case *level == 2:
-		return 98
-	case *level == 3:
-		return 97
-	case *level == 4:
-		return 96
-	case *level == 5:
-		return 95
-	case *level <= 10:
-		return 94
-	case *level <= 20:
-		return 93
-	case *level <= 30:
-		return 92
-	case *level <= 40:
-		return 91
-	case *level <= 50:
-		return 90
-	case *level <= 60:
-		return 89
-	case *level <= 70:
-		return 88
-	case *level <= 80:
-		return 87
-	case *level <= 90:
-		return 86
-	case *level <= 100:
-		return 85
-	case *level <= 200:
-		return 82
-	case *level <= 300:
-		return 80
-	case *level <= 500:
-		return 78
-	case *level <= 1000:
-		return 75
-	case *level <= 2000:
-		return 66
-	case *level <= 5000:
-		return 54
-	case *level <= 7500:
-		return 49
-	case *level <= 10000:
-		return 45
-	case *level <= 15000:
-		return 38
-	case *level <= 20000:
-		return 33
-	case *level <= 25000:
-		return 29
-	case *level == 25001:
-		return 28
-	case *level == 25002:
-		return 27
-	case *level < 50000:
-		return 26
-	case *level == 50000:
-		return 17
-	case *level == 50001:
-		return 16
-	default:
-		return 15
 	}
+	n := float64(*level)
+	var pct float64
+	if n <= CriticalLevel {
+		pct = 99 - 39*math.Log1p(n)/math.Log1p(CriticalLevel)
+	} else {
+		pct = 60 - 15*math.Log10(n/CriticalLevel)
+	}
+	return int(min(max(math.Round(pct), 1), 99))
 }
 
 // stampGradient picks the verdict-stamp gradient for one file, dispatching on

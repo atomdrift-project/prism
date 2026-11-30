@@ -304,10 +304,10 @@ func TestReviewPage(t *testing.T) {
 // share a snapshot with each other or with the plain hostile view.
 func TestHostileListArgs(t *testing.T) {
 	malware, review := hostileListArgs(malwareList, false), hostileListArgs(reviewList, false)
-	if malware.criticality != "hostile" || malware.label != "bad" || malware.exceptLabel != "" {
+	if malware.criticality != "hostile" || malware.label != "bad" || malware.exceptLabels != "" {
 		t.Errorf("malware args %+v", malware)
 	}
-	if review.criticality != "hostile" || review.label != "" || review.exceptLabel != "bad" {
+	if review.criticality != "hostile" || review.label != "" || review.exceptLabels != "bad,good" {
 		t.Errorf("review args %+v", review)
 	}
 	if !hostileListArgs(malwareList, true).feedsOnly {
