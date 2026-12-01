@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // errBreakerOpen is returned by a dependency call site when its circuit
@@ -109,6 +111,25 @@ func (b *breaker) failure() {
 			"cooldown", b.cooldown,
 		)
 	}
+}
+
+// dbFailed records a failed hopper-db call on dbBreaker. An error PostgreSQL
+// raised about the query itself — SQLSTATE class 22 (data exception), 23
+// (integrity violation) or 42 (syntax error or access rule violation: an
+// undefined table, a missing grant) — is the server answering. No cooldown
+// makes that query valid, so it counts as a healthy answer: tripping the
+// breaker would take every other hopper-db read down with the one bad query
+// (2026-12-01: a replica missing verdict.rulesets failed every lookup, and the
+// open breaker then failed detail pages and feeds that never touch it).
+func dbFailed(err error) {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && len(pg.Code) == 5 {
+		switch pg.Code[:2] {
+		case "22", "23", "42":
+			dbBreaker.success()
+			return
+		}
+	}
+	dbBreaker.failure()
 }
 
 // Per-dependency breakers. hopper-api guards the HTTP file/upload calls;

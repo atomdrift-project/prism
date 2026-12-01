@@ -412,18 +412,36 @@ func windowNotes(group []contextWindow, findings map[string]*finding) []ctxNoteR
 // which may anchor its own window. Windows shared by more than one sub-trait are
 // deduped, and the total is capped so one busy trait can't flood the card.
 // Returns nil when the file carries no current-format context.
+//
+// A window is rendered at most once, for the first id that lights it, and
+// rendering stops at the cap. Rendering every id's windows and deduping after
+// (buildContextBlocks per id) syntax-highlighted each shared window once per
+// sub-trait and every window past the cap only to discard it: on 2026-12-01
+// that was 38% of prism's CPU while a crawler walked the catalog.
 func contextForTraits(file *cleaveFile, ids []string) []contextBlock {
 	if !hasRichContext(file) {
 		return nil
 	}
 	const maxBlocks = 6
+	filename := extractBasename(file.Path)
+	findingsByID := nativeFindings(file)
+	groups := groupCtxWindows(file.Ctx, file.FileType)
+	rendered := make([]bool, len(groups))
 	seen := make(map[string]bool)
 	var out []contextBlock
 	for _, id := range ids {
-		for _, block := range buildContextBlocks(file, id) {
+		for i, g := range groups {
 			if len(out) >= maxBlocks {
 				return out
 			}
+			if rendered[i] {
+				continue
+			}
+			block, ok := renderWindow(g, id, filename, file.FileType, file.Size, findingsByID, nil)
+			if !ok {
+				continue
+			}
+			rendered[i] = true
 			key := blockKey(block)
 			if key == "" || seen[key] {
 				continue

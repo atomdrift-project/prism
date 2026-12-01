@@ -176,3 +176,18 @@ func TestFeedCacheTTLFor(t *testing.T) {
 		t.Errorf("unwindowed TTL = %v, want %v", got, feedCacheTTL)
 	}
 }
+
+func TestLooksLikeBot(t *testing.T) {
+	for ua, want := range map[string]bool{
+		"":               true,
+		"Lightpanda/1.0": true,
+		"Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)": true,
+		"curl/8.14.1": true,
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0":                            false,
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36": false,
+	} {
+		if got := looksLikeBot(ua); got != want {
+			t.Errorf("looksLikeBot(%q) = %v, want %v", ua, got, want)
+		}
+	}
+}

@@ -124,7 +124,7 @@ func statsCount(ctx context.Context, operation string, after int64) (count, maxI
 	start := time.Now()
 	count, maxID, err = st.Count(ctx, after)
 	if err != nil {
-		dbBreaker.failure()
+		dbFailed(err)
 		recordDep(ctx, "hopper-db", "stats", "error", start)
 		return 0, 0, fmt.Errorf("%s stats query: %w", operation, err)
 	}

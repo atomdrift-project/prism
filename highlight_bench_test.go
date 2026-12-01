@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,6 +19,9 @@ import (
 // highlighting at either cap (the per-trait match cap or the trait cap) costs
 // that back, and nothing else in the suite would notice: the rendered output
 // is identical either way, which is exactly why this is measured here.
+//
+// Each iteration starts with an empty highlightMemo, so this measures a first
+// render — a crawler's case — rather than one the memo answers whole.
 func BenchmarkManyTraits(b *testing.B) {
 	const traits, rowsPerTrait = 300, 4
 	filler := strings.Repeat("const a = require('fs'); a.readFileSync(p); ", 12)
@@ -39,6 +44,28 @@ func BenchmarkManyTraits(b *testing.B) {
 	b.ResetTimer()
 	b.ReportAllocs()
 	for b.Loop() {
+		highlightMemo.Flush()
 		_ = buildStructuredFindings(files)
+	}
+}
+
+// BenchmarkRenderFixtures renders the testdata envelopes the way a detail page
+// does, from an empty highlightMemo, so it prices a page nobody has asked for
+// yet. Before the memo and contextForTraits' render-once fix (2026-12-01) the
+// same text was tokenised 8-30 times per render.
+func BenchmarkRenderFixtures(b *testing.B) {
+	for _, name := range []string{"solana-vigil-0.1.0.json", "paysafe-kyc-1.0.2.json"} {
+		raw, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				highlightMemo.Flush()
+				res := storedResult{RawLitmus: string(raw), Classification: "hostile"}
+				_ = prepareResultData("x.zip", strings.Repeat("a", 64), &res)
+			}
+		})
 	}
 }

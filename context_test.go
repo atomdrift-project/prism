@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -319,5 +320,69 @@ func TestContainerBytesNotWindowed(t *testing.T) {
 	// archive) still has a real own-byte view, so its own code keeps windowing.
 	if lw := labeledWindows(newFile("elf", true)); len(lw) == 0 {
 		t.Error("binary-content container should still window its own code")
+	}
+}
+
+// TestContextForTraitsRendersEachWindowOnce pins contextForTraits to the
+// result of rendering every id's windows and deduping afterwards, which it
+// replaced for speed: the first id to light a window owns it, a window shared
+// by several ids appears once, and the card stops at six blocks.
+func TestContextForTraitsRendersEachWindowOnce(t *testing.T) {
+	const chunk = "import os\nos.system(cmd)\n"
+	var ctx []contextWindow
+	for i := range 9 {
+		line := int64(1 + 10*i)
+		ctx = append(ctx, contextWindow{Offset: int64(1000 * i), Line: &line, Data: []byte(chunk)})
+	}
+	span := func(windows ...int) [][2]int64 {
+		var s [][2]int64
+		for _, w := range windows {
+			s = append(s, [2]int64{int64(1000*w + 10), 9})
+		}
+		return s
+	}
+	file := &cleaveFile{
+		Path:     "pkg/run.py",
+		FileType: "python",
+		Findings: []finding{
+			{ID: "exec/shell::a", Crit: 3, Conf: 0.9, Spans: span(1, 3)},
+			{ID: "exec/shell::b", Crit: 2, Conf: 0.9, Spans: span(3, 4, 5)},
+			{ID: "exec/shell::c", Crit: 2, Conf: 0.9, Spans: span(0, 2, 6, 7, 8)},
+		},
+		Ctx: ctx,
+	}
+	// The algorithm contextForTraits replaced.
+	reference := func(ids []string) []contextBlock {
+		seen := map[string]bool{}
+		var out []contextBlock
+		for _, id := range ids {
+			for _, block := range buildContextBlocks(file, id) {
+				if len(out) >= 6 {
+					return out
+				}
+				key := blockKey(block)
+				if key == "" || seen[key] {
+					continue
+				}
+				seen[key] = true
+				out = append(out, block)
+			}
+		}
+		return out
+	}
+	for _, ids := range [][]string{
+		{"exec/shell::a", "exec/shell::b"},
+		{"exec/shell::b", "exec/shell::a"},
+		{"exec/shell::a", "exec/shell::b", "exec/shell::c"},
+		{"exec/shell::c"},
+		{"exec/shell::missing", "exec/shell::a"},
+	} {
+		got, want := contextForTraits(file, ids), reference(ids)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("contextForTraits(%v) = %d blocks, want %d identical to render-then-dedupe:\ngot  %+v\nwant %+v", ids, len(got), len(want), got, want)
+		}
+	}
+	if n := len(contextForTraits(file, []string{"exec/shell::a", "exec/shell::b", "exec/shell::c"})); n != 6 {
+		t.Errorf("three ids lighting 9 windows gave %d blocks, want the cap of 6", n)
 	}
 }

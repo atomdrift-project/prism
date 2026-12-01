@@ -136,7 +136,7 @@ func lookupRecord(ctx context.Context, sha string) (*hopper.LookupRecord, error)
 	start := time.Now()
 	rec, err := hopper.LookupStore(ctx, st, sha, "", "")
 	if err != nil && !errors.Is(err, hopper.ErrNotFound) {
-		dbBreaker.failure()
+		dbFailed(err)
 		recordDep(ctx, "hopper-db", "sha-lookup", "error", start)
 		return nil, err
 	}

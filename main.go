@@ -2981,8 +2981,8 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	defer cancel()
 	feedStart := time.Now()
 	// fail records a feed-query fault on both the breaker and the metric.
-	fail := func() {
-		dbBreaker.failure()
+	fail := func(err error) {
+		dbFailed(err)
 		recordDep(ctx, "hopper-db", "feed", "error", feedStart)
 	}
 	// The ecosystem/domain filter options don't depend on the query filters,
@@ -2990,7 +2990,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	// rather than re-scanned on each rebuild.
 	dropdowns, err := feedDropdownOptions(ctx)
 	if err != nil {
-		fail()
+		fail(err)
 		return feedFetch{}, err
 	}
 
@@ -3023,7 +3023,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	}
 	purls, err := resolvePackageSearch(ctx, st, packageSearchPURLs(q.Search, dropdowns.Ecosystems, dropdowns.Domains))
 	if err != nil {
-		fail()
+		fail(err)
 		return feedFetch{}, err
 	}
 	if len(purls) > 0 {
@@ -3032,7 +3032,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	sightedQ := q // catalogFeedInWindow pages a windowed q in place
 	rows, truncated, err := catalogFeedInWindow(ctx, st, &q)
 	if err != nil {
-		fail()
+		fail(err)
 		return feedFetch{}, err
 	}
 	// admitted holds the rows the sightings ledger let in at a class the
@@ -3041,7 +3041,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	if args.sighted {
 		extra, extraTruncated, err := loadSightedRows(ctx, st, &sightedQ)
 		if err != nil {
-			fail()
+			fail(err)
 			return feedFetch{}, err
 		}
 		admitted = make(map[string]bool, len(extra))
@@ -3692,7 +3692,7 @@ func isBrowserNavigation(r *http.Request) bool {
 // monitors, and HTTP libraries.
 var botUAMarkers = []string{
 	"bot", "crawl", "spider", "slurp", "scrapy", "uptime", "monitor",
-	"headless", "phantomjs", "lighthouse", "pingdom", "statuscake",
+	"headless", "lightpanda", "phantomjs", "lighthouse", "pingdom", "statuscake",
 	"curl/", "wget/", "python", "go-http-client", "okhttp", "java/",
 	"node-fetch", "axios/", "libwww", "httpclient", "facebookexternalhit",
 }
@@ -4880,7 +4880,7 @@ func soleSampleByPURL(ctx context.Context, base, version string) string {
 	start := time.Now()
 	samples, err := st.Feed(ctx, &store.FeedQuery{Name: store.NameOf(base), Version: version, TopLevel: true, Limit: 2})
 	if err != nil {
-		dbBreaker.failure()
+		dbFailed(err)
 		recordDep(ctx, "hopper-db", "purl", "error", start)
 		logger.Warn("purl lookup failed", "purl", base, "version", version, "error", err)
 		return ""
@@ -5377,11 +5377,17 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 		// Warming means this is usually already built by the time anyone asks.
 		// When it is, inline it: a second round trip the browser cannot even
 		// start until the HTML has parsed costs more than the bytes do.
+		//
+		// Not for a self-identified bot: most never fetch the members, and a
+		// crawler walking the catalog misses this cache on every page, so each
+		// warm was a whole render thrown away (2026-12-01: Lightpanda, from
+		// thousands of IPs, drove most of prism's CPU this way). One that does
+		// fetch them pays for the render then.
 		if cached, ok, cerr := membersCache.Get(ctx, membersKey(sha)); cerr == nil && ok && cached.HasContent {
 			data.MembersHTML = template.HTML(cached.ContentHTML)  //nolint:gosec // rendered by our own templates
 			data.MembersTraits = template.HTML(cached.TraitsHTML) //nolint:gosec // rendered by our own templates
 			data.DeferredMembers = false
-		} else {
+		} else if !looksLikeBot(r.UserAgent()) {
 			warmMembers(ctx, sha, &res)
 		}
 	}
@@ -5973,7 +5979,7 @@ func loadParentSample(ctx context.Context, sha string) (storedResult, error) {
 		recordDep(ctx, "hopper-db", "lookup", "ok", start)
 		return storedResult{}, &pendingAnalysisError{SHA: sha, Filename: res.Filename}
 	case err != nil:
-		dbBreaker.failure()
+		dbFailed(err)
 		recordDep(ctx, "hopper-db", "lookup", "error", start)
 		return storedResult{}, fmt.Errorf("hopper lookup (host=%s): %w", hopperDSNHost(hopperDBDSN), err)
 	default:
@@ -6070,7 +6076,7 @@ func enrichMembers(ctx context.Context, sha, envelope string) (string, error) {
 	enriched, err := spliceMembers(sctx, st, envelope, wanted)
 	memSpan.End()
 	if err != nil {
-		dbBreaker.failure()
+		dbFailed(err)
 		recordDep(ctx, "hopper-db", "members", "error", membersStart)
 		return "", err
 	}
@@ -8560,6 +8566,21 @@ func matchLexer(filename string) chroma.Lexer {
 // empty, so an oversized snippet degrades to unhighlighted rather than absent.
 const maxHighlightBytes = 8 << 10
 
+// highlightMemo remembers chroma's tokens for a (lexer, text) pair. One render
+// tokenises the same line once per view that shows it — the Content tab, each
+// Traits-tab card, the evidence table — and archives share files: on the
+// solana-vigil fixture 734 calls covered 167 distinct texts (8x the bytes), on
+// paysafe-kyc 612 covered 50 (30x), and on 2026-12-01 tokenising was 58% of
+// prism's CPU while a crawler walked the catalog. Tokens are only read once
+// built, so callers share the cached slice. Texts past maxHighlightMemoBytes
+// are tokenised every time, which bounds the memo to about 16384 x 2 KiB of
+// text plus its tokens.
+var highlightMemo = fido.New[highlightKey, []EvidenceToken](fido.Size(16384))
+
+type highlightKey struct{ lexer, text string }
+
+const maxHighlightMemoBytes = 2 << 10
+
 func highlightEvidence(evidence, filename string) []EvidenceToken {
 	if evidence == "" || filename == "" {
 		return nil
@@ -8570,6 +8591,13 @@ func highlightEvidence(evidence, filename string) []EvidenceToken {
 	lexer := matchLexer(filename)
 	if lexer == nil {
 		return nil
+	}
+	memo := len(evidence) <= maxHighlightMemoBytes
+	key := highlightKey{lexer: lexer.Config().Name, text: evidence}
+	if memo {
+		if toks, ok := highlightMemo.Get(key); ok {
+			return toks
+		}
 	}
 	iter, err := lexer.Tokenise(nil, evidence)
 	if err != nil {
@@ -8586,6 +8614,12 @@ func highlightEvidence(evidence, filename string) []EvidenceToken {
 			class = ""
 		}
 		out = append(out, EvidenceToken{Class: class, Text: tok.Value})
+	}
+	if memo {
+		// The key's text may share a larger string's backing array; the
+		// memo must not keep that alive.
+		key.text = strings.Clone(evidence)
+		highlightMemo.Set(key, out)
 	}
 	return out
 }
