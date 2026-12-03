@@ -34,16 +34,21 @@
 {{range .FileViews}}{{if .Windows}}<div id="{{.Anchor}}">{{template "region" .}}</div>{{end}}{{end}}
 {{if .FilesOmitted}}<p class="note">Top {{.FilesShownLimit}} files shown; {{.FilesOmitted}} more {{if eq .FilesOmitted 1}}file{{else}}files{{end}} ({{.ResultsOmitted}} {{if eq .ResultsOmitted 1}}region{{else}}regions{{end}}) omitted.</p>{{end}}
 {{end}}
-{{- /* The header's findings, addressable by name for the members endpoint:
-       the flagged dependencies first, then the top traits. */ -}}
+{{- /* The header's top traits, addressable by name for the members endpoint,
+       whose cache holds only what the stored analysis decides. */ -}}
 {{define "findingsbody"}}
-<div class="badges-slot">{{if or .FlaggedDeps .Badges}}<div class="badges" role="group" aria-label="Findings">
-{{- range .FlaggedDeps}}{{if .Href}}<a class="badge {{.Crit}}" href="{{.Href}}" title="{{.Locator}}">{{template "depbadge" .}}</a>{{else}}<span class="badge {{.Crit}}" title="{{.Locator}}">{{template "depbadge" .}}</span>{{end}}{{end}}
-{{- with .FlaggedDepsHidden}}<span class="badge">+{{.}} more</span>{{end}}
+<div class="badges-slot">{{if .Badges}}<div class="badges" role="group" aria-label="Findings">
 {{- range .Badges}}<span class="badge {{.Crit}}"><span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>{{.Desc}}</span>{{end -}}
 </div>{{end}}</div>
 {{end}}
-{{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{with .Kind}} <em>{{.}}</em>{{end}}{{end}}
+{{- /* The dependencies that raised the verdict. They come from the same lookup
+       as the verdict, so they render with it on every request and never enter
+       the members cache, which outlives a change of verdict. */ -}}
+{{define "depbadges"}}{{if .FlaggedDeps}}<div class="badges" role="group" aria-label="Flagged dependencies">
+{{- range .FlaggedDeps}}{{if .Href}}<a class="badge {{.Crit}}" href="{{.Href}}" title="{{.Locator}}">{{template "depbadge" .}}</a>{{else}}<span class="badge {{.Crit}}" title="{{.Locator}}">{{template "depbadge" .}}</span>{{end}}{{end}}
+{{- with .FlaggedDepsHidden}}<span class="badge">+{{.}} more</span>{{end -}}
+</div>{{end}}{{end}}
+{{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{end}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -139,7 +144,6 @@
         .summary { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ink-mid); max-width: 72ch; }
         .badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
         .badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--ink); border: 1px solid var(--rule); background: var(--paper); }
-        .badge em { font-style: normal; font-weight: 400; color: var(--ink-light); }
         a.badge:hover { color: var(--ink); border-color: var(--blue); }
         .crit-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); flex: none; }
         .crit-dot.hostile { background: var(--hostile); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
@@ -338,6 +342,7 @@
                 <h1>{{.Headline}}</h1>
                 {{with .Summary}}<p class="summary">{{.}}</p>{{end}}
                 {{with .RegistryDesc}}<p class="registry-desc">“{{.}}”</p>{{end}}
+                {{template "depbadges" .}}
                 {{if .MembersTraits}}{{.MembersTraits}}{{else}}{{template "findingsbody" .}}{{end}}
                 <div class="ids">
                     <div class="id-line"><span class="k">SHA-256</span><span class="v">{{.SHA256}}</span></div>
@@ -402,7 +407,7 @@
             if (live) live.textContent = "Evidence loaded.";
             var host = document.getElementById("evidence");
             host.insertAdjacentHTML("beforeend", m.content_html);
-            var badges = document.querySelector(".badges-slot, .badges, .head .note");
+            var badges = document.querySelector(".badges-slot");
             if (badges && m.traits_html) badges.outerHTML = m.traits_html;
         }).catch(function () {});
     })();

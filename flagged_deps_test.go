@@ -14,96 +14,52 @@ const (
 	depSHABenign     = "cc11223344556677889900aabbccddeeff00112233445566778899aabbccddee"
 )
 
-// ref builds a resolved reference edge from a parent to file id.
-func ref(to string, id int) cleaveRef {
-	return cleaveRef{To: to, Kind: "dependency", TargetFile: &id}
+// raiser builds a dependency hopper's lookup says raised the verdict.
+func raiser(name, version, sha string, firesAt *int) hopper.LookupRaiser {
+	r := hopper.LookupRaiser{Kind: "dependency", Name: name, Version: version, FiresAt: firesAt, Why: hopper.RaisedDetected}
+	if sha != "" {
+		r.SHA256 = &sha
+	}
+	return r
 }
 
-// A fetched child that came back hostile becomes a chip named by the PURL its
-// parent declared — not by the registry tarball URL the fetch resolved to.
-func TestFlaggedDepsPrefersDeclaredPURL(t *testing.T) {
-	files := []cleaveFile{
-		{ID: 0, Path: "wrapper.tgz", Classification: "hostile", Refs: []cleaveRef{ref("pkg:npm/zaboodle@1.49", 1)}},
-		{
-			ID: 1, Parent: new(0), Rel: "fetched", FileType: "javascript",
-			Via:    "https://registry.npmjs.org/zaboodle/-/zaboodle-1.49.tgz",
-			SHA256: depSHAHostile, Classification: "hostile",
-		},
+// A raising package is named by its PURL and version, and links to its record.
+func TestFlaggedDepsNamesPackage(t *testing.T) {
+	deps, hidden := flaggedDeps([]hopper.LookupRaiser{raiser("pkg:npm/zaboodle", "1.49", depSHAHostile, new(0))})
+	if hidden != 0 || len(deps) != 1 {
+		t.Fatalf("deps = %+v, hidden = %d; want exactly one", deps, hidden)
 	}
-
-	deps, hidden := flaggedDeps(files, nil)
-	if hidden != 0 {
-		t.Errorf("hidden = %d, want 0", hidden)
+	want := flaggedDep{
+		Label: "npm: zaboodle v1.49", Locator: "pkg:npm/zaboodle@1.49",
+		SHA256: depSHAHostile, Href: "/" + depSHAHostile, Crit: "hostile", critN: 2,
 	}
-	if len(deps) != 1 {
-		t.Fatalf("deps = %+v, want exactly one", deps)
-	}
-	got := deps[0]
-	if got.Label != "npm: zaboodle v1.49" {
-		t.Errorf("Label = %q, want %q", got.Label, "npm: zaboodle v1.49")
-	}
-	if got.Locator != "pkg:npm/zaboodle@1.49" {
-		t.Errorf("Locator = %q, want the declared PURL", got.Locator)
-	}
-	if got.Href != "/"+depSHAHostile {
-		t.Errorf("Href = %q, want the dependency's own record", got.Href)
-	}
-	if got.Kind != "" {
-		t.Errorf("Kind = %q, want empty — the ecosystem already names a package", got.Kind)
+	if deps[0] != want {
+		t.Errorf("dep = %+v, want %+v", deps[0], want)
 	}
 }
 
-// A bare URL reference has no PURL to fall back on: the chip compacts the URL
-// and carries the sniffed type, so "what did it pull" stays legible.
-func TestFlaggedDepsURLReference(t *testing.T) {
-	files := []cleaveFile{
-		{ID: 0, Path: "install.sh", Classification: "suspicious"},
-		{
-			ID: 1, Parent: new(0), Rel: "fetched", FileType: "pe",
-			Via: "https://x.y.z/dl/x.exe", SHA256: depSHAHostile, Classification: "hostile",
-		},
-	}
-
-	deps, _ := flaggedDeps(files, nil)
-	if len(deps) != 1 {
-		t.Fatalf("deps = %+v, want exactly one", deps)
-	}
-	if deps[0].Label != "x.y.z/x.exe" {
-		t.Errorf("Label = %q, want %q", deps[0].Label, "x.y.z/x.exe")
-	}
-	if deps[0].Kind != "pe" {
-		t.Errorf("Kind = %q, want %q", deps[0].Kind, "pe")
-	}
-}
-
-// The panel explains an elevated verdict, so benign dependencies, sidecars,
-// unscored files, and ordinary archive members all stay out of it.
-func TestFlaggedDepsExcludesEverythingBenign(t *testing.T) {
-	files := []cleaveFile{
-		{ID: 0, Path: "wrapper.tgz", Classification: "hostile"},
-		{ID: 1, Parent: new(0), Rel: "fetched", Via: "https://a.example/a", SHA256: depSHABenign, Classification: "benign"},
-		{ID: 2, Parent: new(0), Rel: "fetched", Role: "sidecar", Via: "https://b.example/b", SHA256: depSHAHostile, Classification: "hostile"},
-		{ID: 3, Parent: new(0), Rel: "fetched", Via: "https://c.example/c", SHA256: depSHAHostile, Classification: ""},
-		{ID: 4, Parent: new(0), Path: "lib/evil.js", SHA256: depSHAHostile, Classification: "hostile"},
-	}
-
-	deps, _ := flaggedDeps(files, nil)
+// Benign raisers and members stay out: the row explains an elevated verdict,
+// and members are the evidence view's.
+func TestFlaggedDepsExcludesBenignAndMembers(t *testing.T) {
+	sha := depSHAHostile
+	deps, _ := flaggedDeps([]hopper.LookupRaiser{
+		raiser("pkg:npm/clean", "1.0.0", depSHABenign, new(-1)),
+		{Kind: "member", Name: "pkg:npm/inner", SHA256: &sha, FiresAt: new(0)},
+		{Kind: "dependency", FiresAt: new(0)},
+	})
 	if len(deps) != 0 {
-		t.Errorf("deps = %+v, want none — nothing here is a flagged dependency", deps)
+		t.Errorf("deps = %+v, want none", deps)
 	}
 }
 
 // Hostile sorts above suspicious, and the same payload reached twice is one
 // dependency rather than two chips.
 func TestFlaggedDepsOrdersAndDedups(t *testing.T) {
-	files := []cleaveFile{
-		{ID: 0, Path: "wrapper.tgz", Classification: "hostile"},
-		{ID: 1, Parent: new(0), Rel: "fetched", Via: "https://a.example/sus", SHA256: depSHASuspicious, Classification: "suspicious"},
-		{ID: 2, Parent: new(0), Rel: "fetched", Via: "https://b.example/bad", SHA256: depSHAHostile, Classification: "hostile"},
-		{ID: 3, Parent: new(0), Rel: "fetched", Via: "https://c.example/same", SHA256: depSHAHostile, Classification: "hostile"},
-	}
-
-	deps, _ := flaggedDeps(files, nil)
+	deps, _ := flaggedDeps([]hopper.LookupRaiser{
+		raiser("pkg:npm/sus", "1", depSHASuspicious, new(suspiciousCeiling(CriticalLevel))),
+		raiser("pkg:npm/bad", "1", depSHAHostile, new(0)),
+		raiser("pkg:npm/same", "2", depSHAHostile, new(0)),
+	})
 	if len(deps) != 2 {
 		t.Fatalf("deps = %+v, want two (the duplicate sha collapses)", deps)
 	}
@@ -112,40 +68,25 @@ func TestFlaggedDepsOrdersAndDedups(t *testing.T) {
 	}
 }
 
-// A sample declaring more hostile dependencies than the panel shows must
-// report the remainder instead of presenting the cap as the whole set.
+// More raisers than the row shows must report the remainder instead of
+// presenting the cap as the whole set.
 func TestFlaggedDepsReportsCappedRemainder(t *testing.T) {
-	files := []cleaveFile{{ID: 0, Path: "wrapper.tgz", Classification: "hostile"}}
+	var raisers []hopper.LookupRaiser
 	for i := 1; i <= maxFlaggedDeps+7; i++ {
-		files = append(files, cleaveFile{
-			ID: i, Parent: new(0), Rel: "fetched", Classification: "hostile",
-			Via: "https://evil.example/" + strings.Repeat("a", i),
-		})
+		raisers = append(raisers, raiser("https://evil.example/"+strings.Repeat("a", i), "", "", new(0)))
 	}
-
-	deps, hidden := flaggedDeps(files, nil)
-	if len(deps) != maxFlaggedDeps {
-		t.Errorf("len(deps) = %d, want the cap %d", len(deps), maxFlaggedDeps)
-	}
-	if hidden != 7 {
-		t.Errorf("hidden = %d, want 7", hidden)
+	deps, hidden := flaggedDeps(raisers)
+	if len(deps) != maxFlaggedDeps || hidden != 7 {
+		t.Errorf("len(deps) = %d, hidden = %d; want %d and 7", len(deps), hidden, maxFlaggedDeps)
 	}
 }
 
 // A dependency without a usable sha still names itself; it just has no record
 // to link to, so the chip must render as a span rather than a dead link.
 func TestFlaggedDepsWithoutSHAHasNoHref(t *testing.T) {
-	files := []cleaveFile{
-		{ID: 0, Path: "wrapper.tgz", Classification: "hostile"},
-		{ID: 1, Parent: new(0), Rel: "fetched", Via: "https://a.example/a", SHA256: "not-a-sha", Classification: "hostile"},
-	}
-
-	deps, _ := flaggedDeps(files, nil)
-	if len(deps) != 1 {
-		t.Fatalf("deps = %+v, want exactly one", deps)
-	}
-	if deps[0].Href != "" {
-		t.Errorf("Href = %q, want empty for an unlinkable dependency", deps[0].Href)
+	deps, _ := flaggedDeps([]hopper.LookupRaiser{raiser("pkg:npm/zaboodle", "1.49", "not-a-sha", new(0))})
+	if len(deps) != 1 || deps[0].Href != "" || deps[0].SHA256 != "" {
+		t.Errorf("deps = %+v, want one chip with no link", deps)
 	}
 }
 
@@ -154,7 +95,7 @@ func TestResultTemplateRendersFlaggedDepChips(t *testing.T) {
 	data := singleFileData()
 	data.FlaggedDeps = []flaggedDep{
 		{Label: "npm: zaboodle v1.49", Locator: "pkg:npm/zaboodle@1.49", Crit: "hostile", SHA256: depSHAHostile, Href: "/" + depSHAHostile},
-		{Label: "x.y.z/x.exe", Locator: "https://x.y.z/dl/x.exe", Kind: "pe", Crit: "suspicious"},
+		{Label: "x.y.z/x.exe", Locator: "https://x.y.z/dl/x.exe", Crit: "suspicious"},
 	}
 	data.FlaggedDepsHidden = 3
 	data.Badges = []topTrait{{Desc: "spawns child", Crit: "hostile"}}
@@ -182,14 +123,24 @@ func TestResultTemplateRendersFlaggedDepChips(t *testing.T) {
 	if strings.Contains(html, "flagged dependenc") {
 		t.Error("the separate rail panel is gone; dependencies live in the findings row")
 	}
-	// An archive's findings are re-rendered once its members load; the
-	// dependency must survive that swap.
+	// findingsbody is what the members cache keeps for a day, past a change of
+	// verdict; a chip in it would outlive the lookup that raised it.
 	var findings strings.Builder
 	if err := tmpl.ExecuteTemplate(&findings, "findingsbody", data); err != nil {
 		t.Fatalf("findingsbody: %v", err)
 	}
-	if !strings.Contains(findings.String(), dep) {
-		t.Error("findingsbody dropped the dependency chip")
+	if strings.Contains(findings.String(), "Depends on") {
+		t.Error("findingsbody holds a dependency chip; the members cache would serve it stale")
+	}
+	// The chips render with the page even when cached members replace the
+	// findings.
+	data.MembersTraits = template.HTML(findings.String())
+	sb.Reset()
+	if err := tmpl.Execute(&sb, data); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !strings.Contains(sb.String(), dep) {
+		t.Error("dependency chip missing beside inlined members findings")
 	}
 }
 
@@ -218,7 +169,6 @@ func TestResultTemplateEscapesHostileLocator(t *testing.T) {
 // panel is the only place the page explains a dependency-raised verdict.
 func TestFlaggedDepsNamesLookupRaisers(t *testing.T) {
 	sha := depSHAHostile
-	files := []cleaveFile{{ID: 0, Path: "v5.6.0", Classification: "benign"}}
 	raisers := []hopper.LookupRaiser{
 		{Kind: "dependency", Name: "pkg:golang/github.com/saferwall/pe", Version: "v1.6.5", SHA256: &sha, FiresAt: new(0), Why: hopper.RaisedDetected},
 		{Kind: "dependency", Name: "pkg:golang/actionlint.kjanat.dev", Version: "v1.17.0", FiresAt: new(0), Why: hopper.RaisedDetected},
@@ -227,7 +177,7 @@ func TestFlaggedDepsNamesLookupRaisers(t *testing.T) {
 		{Kind: "dependency", Name: "pkg:npm/clean", Version: "1.0.0", FiresAt: new(-1)},
 	}
 
-	deps, hidden := flaggedDeps(files, raisers)
+	deps, hidden := flaggedDeps(raisers)
 	if hidden != 0 {
 		t.Errorf("hidden = %d, want 0", hidden)
 	}
@@ -250,19 +200,6 @@ func TestFlaggedDepsNamesLookupRaisers(t *testing.T) {
 	}
 	if u := got["x.y.z/x.exe"]; u.Locator != "https://x.y.z/dl/x.exe" || u.Crit != "hostile" {
 		t.Errorf("url chip = %+v, want the bare URL, hostile for a level-less raise", u)
-	}
-}
-
-// A dependency atomscan fetched and hopper's lookup also raised is one chip.
-func TestFlaggedDepsDedupsFetchedAndRaised(t *testing.T) {
-	sha := depSHAHostile
-	files := []cleaveFile{
-		{ID: 0, Path: "wrapper.tgz", Refs: []cleaveRef{ref("pkg:npm/zaboodle@1.49", 1)}},
-		{ID: 1, Parent: new(0), Rel: "fetched", SHA256: sha, Classification: "hostile"},
-	}
-	raisers := []hopper.LookupRaiser{{Kind: "dependency", Name: "pkg:npm/zaboodle", Version: "1.49", SHA256: &sha, FiresAt: new(0)}}
-	if deps, _ := flaggedDeps(files, raisers); len(deps) != 1 {
-		t.Errorf("deps = %+v, want one chip", deps)
 	}
 }
 

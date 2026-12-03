@@ -8246,7 +8246,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 
 	// Flagged dependencies lead the hero's findings: what the sample references
 	// whose own verdict is suspicious or hostile.
-	data.FlaggedDeps, data.FlaggedDepsHidden = flaggedDeps(report.Files, res.RaisedBy)
+	data.FlaggedDeps, data.FlaggedDepsHidden = flaggedDeps(res.RaisedBy)
 
 	// Use formula from cleave with file type prefix.
 	// For archives, find the top-level entry (Depth == 0).
