@@ -87,6 +87,15 @@
                             {{end}}
                         </select>
                     </div>
+                    <div class="field">
+                        <label class="label" for="feed-filter">Feed</label>
+                        <select name="feed" id="feed-filter">
+                            <option value="" {{if not .SelectedFeed}}selected{{end}}>Any</option>
+                            {{range .Feeds}}
+                            <option value="{{.}}" {{if eq $.SelectedFeed .}}selected{{end}}>{{.}}</option>
+                            {{end}}
+                        </select>
+                    </div>
                 </form>
                 {{end}}
                 {{if not .Package}}

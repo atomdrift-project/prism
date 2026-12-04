@@ -5,6 +5,7 @@ const filterForm = document.getElementById("filter-form");
 const criticalityFilter = document.getElementById("criticality");
 const ecosystemFilter = document.getElementById("ecosystem-filter");
 const sourceFilter = document.getElementById("source-filter");
+const feedFilter = document.getElementById("feed-filter");
 const searchForm = document.getElementById("search-form");
 const searchInput = document.getElementById("search-input");
 const maxSize = 100 * 1024 * 1024; // Prism's browser upload cap
@@ -35,7 +36,8 @@ function setAnalyzingStatus(fileName) {
 //                                        N, =N, >=N, >N, <=N, <N where
 //                                        0=benign, 1=suspicious, 2=hostile)
 //   eco:<v>        → ?eco=<v>           (alias ecosystem:)
-//   source:<v>     → ?source=<v>        (registry or feed; alias domain:)
+//   source:<v>     → ?source=<v>        (where the bytes came from; alias domain:)
+//   feed:<v>       → ?feed=<v>          (a feed that reported it)
 //   m:<formula>    → ?m=<formula>       (alias malecule:, formula:)
 //   purl:<coord>   → ?purl=<coord>      (package identity; pkg: added by server)
 //   name:<name>    → ?name=<name>      (identity claim; rest of query, spaces OK)
@@ -79,6 +81,7 @@ function parseQuery(text) {
     crit: "",
     eco: "",
     source: "",
+    feed: "",
     m: "",
     q: "",
     sha: "",
@@ -121,6 +124,9 @@ function parseQuery(text) {
         case "source":
         case "domain":
           out.source = val.toLowerCase();
+          continue;
+        case "feed":
+          out.feed = val.toLowerCase();
           continue;
         case "m":
         case "malecule":
@@ -173,6 +179,7 @@ function composeQueryString(parsed) {
   if (parsed.purl) parts.push(/^pkg:/i.test(parsed.purl) ? parsed.purl : `purl:${parsed.purl}`);
   if (parsed.eco) parts.push(`eco:${parsed.eco}`);
   if (parsed.source) parts.push(`source:${parsed.source}`);
+  if (parsed.feed) parts.push(`feed:${parsed.feed}`);
   if (parsed.m) parts.push(`m:${parsed.m}`);
   if (parsed.q) parts.push(parsed.q);
   return parts.join(" ");
@@ -184,6 +191,7 @@ function buildURL(parsed) {
   const url = new URL(`${window.location.origin}/firehose`);
   if (parsed.eco) url.searchParams.set("eco", parsed.eco);
   if (parsed.source) url.searchParams.set("source", parsed.source);
+  if (parsed.feed) url.searchParams.set("feed", parsed.feed);
   if (parsed.crit) url.searchParams.set("criticality", parsed.crit);
   if (parsed.purl) url.searchParams.set("purl", parsed.purl);
   if (parsed.name) url.searchParams.set("name", parsed.name);
@@ -250,6 +258,7 @@ function onChoose(select, key) {
 onChoose(criticalityFilter, "crit");
 onChoose(ecosystemFilter, "eco");
 onChoose(sourceFilter, "source");
+onChoose(feedFilter, "feed");
 
 // The feeds checkbox rides the URL directly rather than the search-box
 // language: it is a boolean view toggle (?feeds=1), not a query term.

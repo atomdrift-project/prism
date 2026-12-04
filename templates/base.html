@@ -176,7 +176,8 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .scroll { overflow-x: auto; }
         .list { min-width: 900px; }
         .list ol { margin: 0; padding: 0; list-style: none; }
-        .cols, .row { display: grid; grid-template-columns: minmax(0, 2.3fr) 104px minmax(0, 2.7fr) 96px; column-gap: 18px; padding: 12px 20px; }
+        /* The name takes the room; the reason wraps in what is left. */
+        .cols, .row { display: grid; grid-template-columns: minmax(0, 1.3fr) 96px minmax(0, 1fr) 64px; column-gap: 20px; padding: 10px 20px; }
         /* Column heads read like the tables on atomdrift.org. */
         .cols { padding-block: 10px 8px; font-family: var(--display); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--ink-soft); }
         .cols > :last-child { text-align: right; }
@@ -185,18 +186,23 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .day { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 20px; border-top: 1px solid var(--rule); background: var(--mist); }
         .day h2 { margin: 0; padding: 0; font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ink-soft); }
         .day span { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
-        .row-id { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+        .row-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .row-name, .row-hash { min-width: 0; display: flex; align-items: center; gap: 7px; }
         .row-name svg, .row-hash svg { flex: none; }
         .file-link { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); overflow-wrap: anywhere; }
-        .file-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+        .file-link:hover, .file-link:hover .nm { text-decoration: underline; text-underline-offset: 2px; }
+        /* One line: a long name gives up its middle, keeping version and extension. */
+        .row-name .file-link { display: flex; overflow-wrap: normal; white-space: nowrap; }
+        .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .nm-tail { flex: none; white-space: pre; }
         .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
         .file-sha, .file-link.hash { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-light); }
         .file-link.hash { font-size: 12px; color: var(--blue); }
         button.file-sha { max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: copy; }
         .file-sha.copied { color: var(--toxic-dark); }
         .installs { flex: none; font-family: var(--mono); font-size: 11px; color: var(--ink); white-space: nowrap; }
-        .row-eco { padding-top: 2px; }
+        .row-eco { min-width: 0; padding-top: 2px; }
+        .row-eco .eco-badge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
         .eco-badge { font-family: var(--mono); font-size: 11px; letter-spacing: 0.3px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; color: #52525b; background: #f5f5f5; }
         .eco-red { color: #991b1b; background: #fdecec; }
         .eco-rose { color: #9f1239; background: #feecf0; }
@@ -297,7 +303,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "listrow"}}
                     <li class="row">
                         <span class="row-id">
-                            {{if .Name}}<span class="row-name">{{template "crit" .Crit}}<a class="file-link" href="/{{.SHA256}}">{{.Name}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>{{end}}
+                            {{if .Name}}<span class="row-name">{{template "crit" .Crit}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>{{end}}
                             <span class="row-hash">
                                 {{if .Name}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{else}}{{template "crit" .Crit}}<a class="file-link hash" href="/{{.SHA256}}">{{.SHA256}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
                                 {{with .Users}}<span class="installs">{{.}} installs</span>{{end}}

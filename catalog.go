@@ -628,10 +628,12 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		purlBase = r.Name
 	}
 	eco := store.EcosystemOf(r.Name, r.Type)
-	var sources []string
+	var sources, feeds []string
 	for _, f := range r.Facets {
 		if src, ok := strings.CutPrefix(f, "source:"); ok {
 			sources = append(sources, src)
+		} else if feed, ok := strings.CutPrefix(f, "feed:"); ok {
+			feeds = append(feeds, feed)
 		}
 	}
 	return feedRow{
@@ -648,6 +650,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		Ecosystem:      eco,
 		EcosystemURL:   ecosystemURL(eco),
 		Sources:        sources,
+		Feeds:          feeds,
 		Package:        purlPackageName(r.Name, nil),
 		Version:        r.Version,
 		PURLBase:       purlBase,

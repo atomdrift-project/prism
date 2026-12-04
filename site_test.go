@@ -175,7 +175,7 @@ func TestListRow(t *testing.T) {
 		Why: "steals tokens", Corroborated: true, AnalyzedDate: "2h ago",
 	})
 	// The sighting mark follows the name, not the hash.
-	name := strings.Index(named, `>evil 1.0.0</a>`)
+	name := strings.Index(named, `title="evil 1.0.0"><span class="nm">evil 1.0.0</span></a>`)
 	mark := strings.Index(named, `aria-label="Sighted elsewhere"`)
 	hash := strings.Index(named, `<button type="button" class="file-sha"`)
 	if name < 0 || mark < name || hash < mark {
@@ -189,6 +189,13 @@ func TestListRow(t *testing.T) {
 	// Malware and Fallout are all hostile; saying so on every row is noise.
 	if strings.Contains(named, `class="crit`) {
 		t.Errorf("a row that was not asked for its verdict shows one:\n%s", named)
+	}
+
+	// A long name is one line that gives way in the middle, not at the
+	// version and extension; the link's title keeps the whole of it.
+	long := render(feedRow{SHA256: testSHARow, Filename: "@scope/a-very-long-package-name-1.2.3.tgz"})
+	if !strings.Contains(long, `title="@scope/a-very-long-package-name-1.2.3.tgz"><span class="nm">@scope/a-very-long-package-name</span><span class="nm nm-tail">-1.2.3.tgz</span></a>`) {
+		t.Errorf("a long name must split into a head and a kept tail:\n%s", long)
 	}
 
 	nameless := render(feedRow{SHA256: testSHARow, Filename: testSHARow, Classification: "hostile", Corroborated: true})

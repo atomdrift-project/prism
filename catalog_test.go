@@ -535,3 +535,21 @@ func TestPURLPackageName(t *testing.T) {
 		t.Errorf("provenance's name: %q", got)
 	}
 }
+
+// TestNameParts checks where a long name gives way: never in the version and
+// extension that tell one release's files from another's.
+func TestNameParts(t *testing.T) {
+	for _, tt := range []struct{ name, head, tail string }{
+		{"left-pad-1.3.0.tgz", "left-pad-1.3.0.tgz", ""},
+		{"exactly-twenty-eight-runes.x", "exactly-twenty-eight-runes.x", ""},
+		{"@scope/a-very-long-package-name-1.2.3.tgz", "@scope/a-very-long-package-name", "-1.2.3.tgz"},
+		{"invoice_2026_december_final_scan.pdf.exe", "invoice_2026_december_final", "_scan.pdf.exe"},
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaa"},
+		{"ééééééééééééééééééééééééééééé.dll", "ééééééééééééééééééééééééééééé", ".dll"},
+	} {
+		got := feedRow{Label: tt.name}.NameParts()
+		if got.Head != tt.head || got.Tail != tt.tail {
+			t.Errorf("NameParts(%q) = %q + %q, want %q + %q", tt.name, got.Head, got.Tail, tt.head, tt.tail)
+		}
+	}
+}

@@ -187,8 +187,15 @@
                     <tr>
                         <td class="token"><code class="tok">source:&lt;name&gt;</code></td>
                         <td class="desc">
-                            Where it came from: a registry or feed, e.g. <code>source:openvsx</code>, <code>source:fedora</code>, <code>source:urlhaus</code>.
-                            <span class="alias">Alias: <code>domain:</code>; a registry host reads as its name. URL: <code>?source=</code>.</span>
+                            Where its bytes came from: a package's registry, e.g. <code>source:npm</code>, <code>source:openvsx</code>, <code>source:fedora</code>; or, for a file no package names, the site or corpus, e.g. <code>source:linuxmint</code>, <code>source:virusshare</code>.
+                            <span class="alias">Alias: <code>domain:</code>; a host reads as its name. URL: <code>?source=</code>.</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="token"><code class="tok">feed:&lt;name&gt;</code></td>
+                        <td class="desc">
+                            A feed that reported it, e.g. <code>feed:aikido</code>, <code>feed:osv</code>, <code>feed:bleepingcomputer</code>.
+                            <span class="alias">URL: <code>?feed=</code>.</span>
                         </td>
                     </tr>
                     <tr>
@@ -245,6 +252,10 @@
                 <div class="example">
                     <code>eco:vscode source:openvsx</code>
                     <span class="what">VS Code extensions from Open VSX</span>
+                </div>
+                <div class="example">
+                    <code>source:npm feed:aikido</code>
+                    <span class="what">npm packages Aikido reported</span>
                 </div>
                 <div class="example">
                     <code>purl:pkg:npm/lodash@4.17.21</code>

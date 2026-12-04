@@ -976,9 +976,11 @@ type feedRow struct {
 	// only ever uploaded. The fallout log wants a URL or a PURL, and a URL
 	// from a malware download site does not count (falloutTraceable).
 	URLHost string
-	// Sources are the registries and feeds hopper files it under ("openvsx",
-	// "npm", "urlhaus"): what ?source= matches.
+	// Sources are where hopper says its bytes came from ("npm", "openvsx",
+	// "virusshare"), what ?source= matches; Feeds the feeds that reported it
+	// ("aikido", "osv"), what ?feed= matches.
 	Sources []string
+	Feeds   []string
 	// Package/Version are hopper's registry attribution (e.g. "lodash",
 	// "4.17.21"); both empty for uploads and unattributed samples. The
 	// template reads them through Headline and SubID.
@@ -1182,6 +1184,37 @@ func (r feedRow) Name() string {
 	return name
 }
 
+// nameTailMax bounds the end of a row's name that stays in view when the name
+// is cut short: enough for a version and an extension ("-1.2.3.tgz").
+const nameTailMax = 14
+
+// nameParts is a name split for a one-line list: Head gives way to an
+// ellipsis when the column runs out, Tail never does.
+type nameParts struct{ Head, Tail string }
+
+// NameParts splits the row's name so a long one keeps the version and
+// extension that tell its files apart ("left-pad-and-friends-ext…-1.2.3.tgz").
+// The tail starts at the earliest separator among the last nameTailMax runes,
+// or is the last ten runes when none is there; a name too short to need
+// cutting is all head.
+//
+//nolint:gocritic // value receiver required by html/template, as above
+func (r feedRow) NameParts() nameParts {
+	name := r.Name()
+	runes := []rune(name)
+	if len(runes) <= 2*nameTailMax {
+		return nameParts{Head: name}
+	}
+	cut := len(runes) - 10
+	for i := len(runes) - nameTailMax; i < len(runes)-1; i++ {
+		if strings.ContainsRune(".-_/ @", runes[i]) {
+			cut = i
+			break
+		}
+	}
+	return nameParts{Head: string(runes[:cut]), Tail: string(runes[cut:])}
+}
+
 // Badge is the row's second column: the page's Tag, else the ecosystem.
 //
 //nolint:gocritic // value receiver required by html/template, as above
@@ -1271,6 +1304,7 @@ type feedPageData struct {
 	// empty on every other list.
 	List            string
 	SelectedSource  string
+	SelectedFeed    string
 	SelectedFormula string
 	SelectedCrit    string
 	SelectedQ       string
@@ -1283,6 +1317,7 @@ type feedPageData struct {
 	PrevURL    string
 	NextURL    string
 	Sources    []string
+	Feeds      []string
 	Ecosystems []string
 	Rows       []feedRow
 	// Pills replace the filter selects on the pages that have one obvious
@@ -1322,6 +1357,7 @@ type cachedFeedSnapshot struct {
 	Rows        []cachedFeedSample
 	Ecosystems  []string
 	Sources     []string
+	Feeds       []string
 	// Bytes is the JSON-serialized size of this snapshot (the same encoding
 	// the localfs cache persists), captured once at build time so the
 	// per-request diagnostics can report payload size without re-marshaling
@@ -1340,6 +1376,7 @@ type cachedFeedSnapshot struct {
 type feedDropdowns struct {
 	Ecosystems []string
 	Sources    []string
+	Feeds      []string
 }
 
 type cachedFeedSample struct {
@@ -1355,6 +1392,7 @@ type cachedFeedSample struct {
 	URLHost   string // see feedRow.URLHost
 	Ecosystem string
 	Sources   []string // see feedRow.Sources
+	Feeds     []string // see feedRow.Feeds
 	// Package/Version are hopper's registry attribution; Headline and SubID
 	// derive from them at render time (feedRowsFromSnapshot).
 	Package  string
@@ -2705,10 +2743,11 @@ type feedQueryArgs struct {
 	since time.Time
 	until time.Time
 
-	// ecosystem and source are the facets a view keeps (hopper's eco: and
-	// source:), spelled as listFilters spells them.
+	// ecosystem, source and feed are the facets a view keeps (hopper's eco:,
+	// source: and feed:), spelled as listFilters spells them.
 	ecosystem   string
 	source      string
+	feed        string
 	criticality string
 	formula     string
 	// search resolves a bare package name to its indexed PURL identities first.
@@ -2767,7 +2806,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.traceable {
 		traceable = "1"
 	}
-	return "feed-v17:eco=" + a.ecosystem + ":src=" + a.source +
+	return "feed-v18:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":formula=" + a.formula + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -2924,6 +2963,9 @@ func feedDiagParams(a *feedQueryArgs) string {
 	if a.source != "" {
 		parts = append(parts, "source="+diagSafe(a.source))
 	}
+	if a.feed != "" {
+		parts = append(parts, "feed="+diagSafe(a.feed))
+	}
 	if a.formula != "" {
 		parts = append(parts, "formula="+diagSafe(a.formula))
 	}
@@ -2987,6 +3029,7 @@ func buildFeedSnapshot(ctx context.Context, a *feedQueryArgs) (cachedFeedSnapsho
 		Rows:        cachedFeedSamplesFromRows(fetch.rows),
 		Ecosystems:  fetch.ecosystems,
 		Sources:     fetch.sources,
+		Feeds:       fetch.feeds,
 		Truncated:   fetch.truncated,
 	}
 	if encoded, err := json.Marshal(snap); err == nil {
@@ -3020,11 +3063,11 @@ func feedDropdownOptions(ctx context.Context) (feedDropdowns, error) {
 		}
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(lctx), hopperQueryTimeout)
 		defer cancel()
-		ecosystems, sources, err := st.Facets(qctx, time.Now().Add(-feedFacetWindow), feedFacetMinFiles)
+		names, err := st.Facets(qctx, time.Now().Add(-feedFacetWindow), feedFacetMinFiles)
 		if err != nil {
 			return feedDropdowns{}, err
 		}
-		return feedDropdowns{Ecosystems: ecosystems, Sources: sources}, nil
+		return feedDropdowns{Ecosystems: names.Ecosystems, Sources: names.Sources, Feeds: names.Feeds}, nil
 	})
 }
 
@@ -3037,6 +3080,7 @@ type feedFetch struct {
 	rows       []feedRow
 	ecosystems []string
 	sources    []string
+	feeds      []string
 	truncated  bool
 }
 
@@ -3103,6 +3147,9 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	if args.source != "" {
 		q.Facets = append(q.Facets, "source:"+args.source)
 	}
+	if args.feed != "" {
+		q.Facets = append(q.Facets, "feed:"+args.feed)
+	}
 	if args.purlBase == "" {
 		q.Name = ""
 	}
@@ -3147,6 +3194,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		rows:       make([]feedRow, 0, len(rows)),
 		ecosystems: dropdowns.Ecosystems,
 		sources:    dropdowns.Sources,
+		feeds:      dropdowns.Feeds,
 		truncated:  truncated,
 	}
 	now := time.Now()
@@ -3289,6 +3337,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Ecosystem:      sample.Ecosystem,
 			EcosystemURL:   ecosystemURL(sample.Ecosystem),
 			Sources:        sample.Sources,
+			Feeds:          sample.Feeds,
 			Package:        sample.Package,
 			Version:        sample.Version,
 			PURLBase:       sample.PURLBase,
@@ -3546,6 +3595,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Feed:           row.Feed,
 			Ecosystem:      row.Ecosystem,
 			Sources:        row.Sources,
+			Feeds:          row.Feeds,
 			Package:        row.Package,
 			Version:        row.Version,
 			PURLBase:       row.PURLBase,
@@ -4395,7 +4445,8 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 		}},
 		{Title: "Origin", Rows: []ProvenanceRow{
 			{Label: "Source", Value: res.Source},
-			{Label: "Feed", Value: res.Feed},
+			// The feed that prompted hopper to fetch it, as ?feed= spells it.
+			{Label: "Via", Value: cmp.Or(pkgparse.SightingFeed(res.Feed), res.Feed)},
 			{Label: "Ecosystem", Value: res.Ecosystem, Href: ecosystemURL(res.Ecosystem)},
 			{Label: "Domain", Value: res.SourceDomain},
 			{Label: "URL", Value: res.SourceURL, Href: res.SourceURL, Mono: true, External: true},
@@ -4564,7 +4615,7 @@ func ecosystemColor(eco string) string {
 // individual URL filters so the box reflects the page's current state on
 // load (and after non-JS form submissions). Mirror of parseQuery() in
 // upload.js — keep the key order and prefixes in sync.
-func composeSearchQuery(crit, purl, eco, source, formula, q string) string {
+func composeSearchQuery(crit, purl string, f listFilter, formula, q string) string {
 	var parts []string
 	if crit != "" {
 		parts = append(parts, "crit:"+crit)
@@ -4576,11 +4627,14 @@ func composeSearchQuery(crit, purl, eco, source, formula, q string) string {
 		}
 		parts = append(parts, purl)
 	}
-	if eco != "" {
-		parts = append(parts, "eco:"+eco)
+	if f.eco != "" {
+		parts = append(parts, "eco:"+f.eco)
 	}
-	if source != "" {
-		parts = append(parts, "source:"+source)
+	if f.source != "" {
+		parts = append(parts, "source:"+f.source)
+	}
+	if f.feed != "" {
+		parts = append(parts, "feed:"+f.feed)
 	}
 	if formula != "" {
 		parts = append(parts, "m:"+desubscriptFormula(formula))
@@ -4847,49 +4901,59 @@ func resubscriptFormula(formula string) string {
 }
 
 func handleFirehose(w http.ResponseWriter, r *http.Request) {
-	if eco, source, ok := listFilters(w, r, "/firehose"); ok {
-		renderFeed(w, r, feedScope{ecosystem: eco, source: source})
+	if f, ok := listFilters(w, r, "/firehose"); ok {
+		renderFeed(w, r, feedScope{filter: f})
 	}
 }
 
 func handleMalware(w http.ResponseWriter, r *http.Request) {
-	if eco, source, ok := listFilters(w, r, "/"+malwareList); ok {
-		renderFeed(w, r, feedScope{ecosystem: eco, source: source, list: malwareList})
+	if f, ok := listFilters(w, r, "/"+malwareList); ok {
+		renderFeed(w, r, feedScope{filter: f, list: malwareList})
 	}
 }
 
 func handleReview(w http.ResponseWriter, r *http.Request) {
-	if eco, source, ok := listFilters(w, r, "/"+reviewList); ok {
-		renderFeed(w, r, feedScope{ecosystem: eco, source: source, list: reviewList})
+	if f, ok := listFilters(w, r, "/"+reviewList); ok {
+		renderFeed(w, r, feedScope{filter: f, list: reviewList})
 	}
 }
 
-// listFilters reads the ecosystem and source filters every list page takes
-// (?eco=, ?source=), canonical: an alias reads as what hopper files it under
-// (npm as javascript, open-vsx.org as openvsx). A query that spells them
-// otherwise, the older ?ecosystem= and ?domain= included, is sent to the
-// page at path with them spelled canonically, so one view has one address
-// and one cache entry; ok is false then, and the response is written.
-func listFilters(w http.ResponseWriter, r *http.Request, path string) (eco, source string, ok bool) {
+// listFilter is the facets a list page keeps, spelled as hopper files them:
+// what the file runs on (?eco=), where its bytes came from (?source=), and a
+// feed that reported it (?feed=). Empty for any.
+type listFilter struct {
+	eco, source, feed string
+}
+
+// listFilters reads the filters every list page takes, canonical: an alias
+// reads as what hopper files it under (npm as javascript, open-vsx.org as
+// openvsx, bazaar as malwarebazaar). A query that spells them otherwise, the
+// older ?ecosystem= and ?domain= included, is sent to the page at path with
+// them spelled canonically, so one view has one address and one cache entry;
+// ok is false then, and the response is written.
+func listFilters(w http.ResponseWriter, r *http.Request, path string) (f listFilter, ok bool) {
 	q := r.URL.Query()
-	eco = canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem")))
-	source = pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain")))
-	if !q.Has("ecosystem") && !q.Has("domain") && q.Get("eco") == eco && q.Get("source") == source {
-		return eco, source, true
+	f = listFilter{
+		eco:    canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem"))),
+		source: pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain"))),
+		feed:   pkgparse.SightingFeed(q.Get("feed")),
 	}
-	for _, k := range [...]string{"eco", "ecosystem", "source", "domain"} {
+	if !q.Has("ecosystem") && !q.Has("domain") &&
+		q.Get("eco") == f.eco && q.Get("source") == f.source && q.Get("feed") == f.feed {
+		return f, true
+	}
+	for _, k := range [...]string{"eco", "ecosystem", "source", "domain", "feed"} {
 		q.Del(k)
 	}
-	if eco != "" {
-		q.Set("eco", eco)
-	}
-	if source != "" {
-		q.Set("source", source)
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed} {
+		if v != "" {
+			q.Set(k, v)
+		}
 	}
 	// A fixed path and a re-encoded query: nothing a caller sends reaches the
 	// path or the host.
 	http.Redirect(w, r, (&url.URL{Path: path, RawQuery: q.Encode()}).String(), http.StatusMovedPermanently)
-	return "", "", false
+	return listFilter{}, false
 }
 
 // canonicalEcosystem spells an ecosystem as hopper files it: "npm", "pypi"
@@ -5120,10 +5184,9 @@ func paginateFeed(data *feedPageData, r *http.Request) {
 
 // feedScope is what a route pins before the query string has its say.
 type feedScope struct {
-	ecosystem string // ?eco=, canonical (listFilters)
-	source    string // ?source=, canonical (listFilters)
-	purl      string // /npm/lodash
-	list      string // /malware, /review: a fixed hostile list, any platform
+	filter listFilter // ?eco=, ?source=, ?feed=, canonical (listFilters)
+	purl   string     // /npm/lodash
+	list   string     // /malware, /review: a fixed hostile list, any platform
 }
 
 // renderFeed renders every page that is a list of samples: the index and its
@@ -5153,7 +5216,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		crit = normalizeCriticality(query.Get("criticality"))
 		critToken = firstNonEmpty(crit, "any")
 	}
-	ecosystem := scope.ecosystem
+	ecosystem := scope.filter.eco
 	if scope.list != "" {
 		// A fixed list is one question, so its box stays empty.
 		crit, critToken = "hostile", ""
@@ -5205,7 +5268,8 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		StyleNonce:      styleNonceFor(r),
 		BuildCommit:     buildCommit,
 		SelectedEco:     ecosystem,
-		SelectedSource:  scope.source,
+		SelectedSource:  scope.filter.source,
+		SelectedFeed:    scope.filter.feed,
 		SelectedCrit:    crit,
 		SelectedFormula: formulaFromQuery(query),
 		SelectedQ:       normalizeSearch(searchRaw),
@@ -5235,7 +5299,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	}
 	if scope.list == "" {
 		data.SearchQuery = composeSearchQuery(
-			critToken, purlDisplayString(data.SelectedPURL), data.SelectedEco, data.SelectedSource,
+			critToken, purlDisplayString(data.SelectedPURL), listFilter{data.SelectedEco, data.SelectedSource, data.SelectedFeed},
 			data.SelectedFormula, data.SelectedQ,
 		)
 	}
@@ -5254,6 +5318,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	args := feedQueryArgs{
 		ecosystem:   data.SelectedEco,
 		source:      data.SelectedSource,
+		feed:        data.SelectedFeed,
 		criticality: data.SelectedCrit,
 		formula:     data.SelectedFormula,
 		search:      searchTerm,
@@ -5274,7 +5339,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	case !data.HasHopper:
 	case scope.list != "":
 		data.Rows = data.load(r.Context(), &args, bypass)
-		data.Pills = platformPillsFor(r.Context(), scope.list, ecosystem, data.SelectedSource, data.FeedsOnly)
+		data.Pills = platformPillsFor(r.Context(), scope.list, scope.filter, data.FeedsOnly)
 	default:
 		data.Rows = data.load(r.Context(), &args, bypass)
 		// The index mixes verdicts, so each row says which it got.

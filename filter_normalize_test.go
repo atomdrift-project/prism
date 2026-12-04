@@ -53,19 +53,20 @@ func TestNormalizeSearchLengthCap(t *testing.T) {
 	}
 }
 
-// TestListFilters covers the ?eco= and ?source= spelling every list page
-// takes: a canonical query renders, and any other spelling (an alias, a
+// TestListFilters covers the ?eco=, ?source= and ?feed= spelling every list
+// page takes: a canonical query renders, and any other spelling (an alias, a
 // registry host, the older ?ecosystem= and ?domain=, a value no filter could
 // match) is sent to the one address of its view.
 func TestListFilters(t *testing.T) {
 	tests := []struct {
-		name, query         string
-		wantEco, wantSource string
-		wantLocation        string // "" when the page renders
+		name, query  string
+		want         listFilter
+		wantLocation string // "" when the page renders
 	}{
 		{name: "none", query: ""},
-		{name: "canonical", query: "eco=vscode&source=openvsx", wantEco: "vscode", wantSource: "openvsx"},
-		{name: "an unknown ecosystem stays, to show nothing", query: "eco=zzz", wantEco: "zzz"},
+		{name: "canonical", query: "eco=vscode&source=openvsx&feed=aikido", want: listFilter{"vscode", "openvsx", "aikido"}},
+		{name: "an unknown ecosystem stays, to show nothing", query: "eco=zzz", want: listFilter{eco: "zzz"}},
+		{name: "feed alias", query: "feed=bazaar", wantLocation: "/firehose?feed=malwarebazaar"},
 		{name: "ecosystem alias", query: "eco=npm", wantLocation: "/firehose?eco=javascript"},
 		{name: "source host", query: "source=open-vsx.org&page=2", wantLocation: "/firehose?page=2&source=openvsx"},
 		{name: "older spellings", query: "ecosystem=NPM&domain=npmjs.org", wantLocation: "/firehose?eco=javascript&source=npm"},
@@ -75,15 +76,15 @@ func TestListFilters(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/firehose?"+tt.query, http.NoBody)
-			eco, source, ok := listFilters(w, r, "/firehose")
+			got, ok := listFilters(w, r, "/firehose")
 			if tt.wantLocation != "" {
 				if ok || w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != tt.wantLocation {
 					t.Fatalf("got ok=%v %d %q, want a redirect to %q", ok, w.Code, w.Header().Get("Location"), tt.wantLocation)
 				}
 				return
 			}
-			if !ok || eco != tt.wantEco || source != tt.wantSource {
-				t.Errorf("got ok=%v eco=%q source=%q, want eco=%q source=%q", ok, eco, source, tt.wantEco, tt.wantSource)
+			if !ok || got != tt.want {
+				t.Errorf("got ok=%v %+v, want %+v", ok, got, tt.want)
 			}
 		})
 	}

@@ -187,19 +187,17 @@ func (w falloutWeek) label() string {
 }
 
 // falloutURL is the log's canonical link: the current week is bare /fallout,
-// every other week carries its date, and the reader's ecosystem, source and
-// verification filters ride along so a link out of the strip or the week nav keeps the view
-// they are looking at.
-func falloutURL(week, eco, source, verified string) string {
-	q := make(url.Values, 4)
+// every other week carries its date, and the reader's filters ride along so a
+// link out of the strip or the week nav keeps the view they are looking at.
+func falloutURL(week string, f listFilter, verified string) string {
+	q := make(url.Values, 5)
 	if week != "" {
 		q.Set("week", week)
 	}
-	if eco != "" {
-		q.Set("eco", eco)
-	}
-	if source != "" {
-		q.Set("source", source)
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed} {
+		if v != "" {
+			q.Set(k, v)
+		}
 	}
 	if verified != "" {
 		q.Set("verified", verified)
@@ -305,9 +303,12 @@ type falloutPageData struct {
 	CurrentURL  string
 	Nonce       string
 	SelectedEco string
-	// SelectedSource is the ?source= filter; AllSourcesURL the view without it.
+	// SelectedSource and SelectedFeed are the ?source= and ?feed= filters;
+	// AllSourcesURL and AllFeedsURL the view without each.
 	SelectedSource string
 	AllSourcesURL  string
+	SelectedFeed   string
+	AllFeedsURL    string
 	// CanonicalURL is the view's one address, the week aside.
 	CanonicalURL  string
 	Verified      string
@@ -335,7 +336,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 	// The day bands differ by the reader's tz cookie, so the page is not one
 	// shared document.
 	w.Header().Add("Vary", "Cookie")
-	eco, source, ok := listFilters(w, r, "/fallout")
+	f, ok := listFilters(w, r, "/fallout")
 	if !ok {
 		return
 	}
@@ -362,10 +363,11 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		Nonce:          nonceFor(r),
 		StyleNonce:     styleNonceFor(r),
 		BuildCommit:    buildCommit,
-		SelectedEco:    eco,
-		SelectedSource: source,
+		SelectedEco:    f.eco,
+		SelectedSource: f.source,
+		SelectedFeed:   f.feed,
 		Verified:       verifiedRaw,
-		Filtered:       eco != "" || source != "" || verified != falloutAny,
+		Filtered:       f != listFilter{} || verified != falloutAny,
 		HasHopper:      hopperStore.Load() != nil,
 		Chrome:         newChrome(r, "fallout"),
 		CurrentWeek:    week.Current,
@@ -374,20 +376,21 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// reader is looking at. A snapshot that fell short of the window
 		// narrows this in buildFalloutView.
 		WindowLabel:   week.label(),
-		AllSectorsURL: falloutURL(week.param(), "", source, verifiedRaw),
-		AllSourcesURL: falloutURL(week.param(), eco, "", verifiedRaw),
-		CurrentURL:    falloutURL("", eco, source, verifiedRaw),
-		CanonicalURL:  falloutURL("", eco, source, ""),
+		AllSectorsURL: falloutURL(week.param(), listFilter{source: f.source, feed: f.feed}, verifiedRaw),
+		AllSourcesURL: falloutURL(week.param(), listFilter{eco: f.eco, feed: f.feed}, verifiedRaw),
+		AllFeedsURL:   falloutURL(week.param(), listFilter{eco: f.eco, source: f.source}, verifiedRaw),
+		CurrentURL:    falloutURL("", f, verifiedRaw),
+		CanonicalURL:  falloutURL("", f, ""),
 	}
 	if week.Prev != "" {
-		data.OlderURL = falloutURL(week.Prev, eco, source, verifiedRaw)
+		data.OlderURL = falloutURL(week.Prev, f, verifiedRaw)
 	}
 	if week.Next != "" {
 		next := week.Next
 		if next == falloutWeekStart(now).Format(falloutWeekLayout) {
 			next = "" // the week in progress lives at the bare /fallout
 		}
-		data.NewerURL = falloutURL(next, eco, source, verifiedRaw)
+		data.NewerURL = falloutURL(next, f, verifiedRaw)
 	}
 	var diags []queryDiag
 	if data.HasHopper {
@@ -409,7 +412,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			convertMS = time.Since(convStart).Milliseconds()
 			viewStart := time.Now()
 			view := buildFalloutView(
-				rows, snapshot.Truncated, now, week, eco, source, verified,
+				rows, snapshot.Truncated, now, week, f, verified,
 			)
 			viewMS = time.Since(viewStart).Milliseconds()
 			data.Days = view.Days
@@ -419,11 +422,12 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			data.WindowLabel = view.WindowLabel
 			for i := range data.Sectors {
 				chip := &data.Sectors[i]
-				target := chip.Ecosystem
+				target := f
+				target.eco = chip.Ecosystem
 				if chip.Active {
-					target = ""
+					target.eco = ""
 				}
-				chip.URL = falloutURL(week.param(), target, source, verifiedRaw)
+				chip.URL = falloutURL(week.param(), target, verifiedRaw)
 			}
 		}
 	}
@@ -718,17 +722,19 @@ type falloutView struct {
 // it cannot show.
 func buildFalloutView(
 	rows []feedRow, truncated bool, now time.Time, week falloutWeek,
-	selectedEco, selectedSource string, verified falloutVerificationFilter,
+	f listFilter, verified falloutVerificationFilter,
 ) falloutView {
 	loc := now.Location()
+	selectedEco := f.eco
 	shown := falloutRowsInWindow(rows, week, verified)
-	// pool is what the reader asked to see of the week: one source's catches,
-	// or all of them. The strip and its counts read it; heat below still reads
-	// the whole week, as the ecosystem filter leaves it.
+	// pool is what the reader asked to see of the week: one source's or one
+	// feed's catches, or all of them. The strip and its counts read it; heat
+	// below still reads the whole week, as the ecosystem filter leaves it.
 	pool := shown
-	if selectedSource != "" {
+	if f.source != "" || f.feed != "" {
 		pool = slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
-			return !slices.Contains(r.Sources, selectedSource)
+			return f.source != "" && !slices.Contains(r.Sources, f.source) ||
+				f.feed != "" && !slices.Contains(r.Feeds, f.feed)
 		})
 	}
 	oldest := week.End

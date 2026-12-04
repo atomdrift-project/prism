@@ -58,6 +58,7 @@
                 <nav class="pills" aria-label="Ecosystem">
                     <span class="label">Ecosystem</span>
                     {{if .SelectedSource}}<a class="pill" href="{{.AllSourcesURL}}" aria-current="true" title="Every source">source:{{.SelectedSource}} ×</a>{{end}}
+                    {{if .SelectedFeed}}<a class="pill" href="{{.AllFeedsURL}}" aria-current="true" title="Every feed">feed:{{.SelectedFeed}} ×</a>{{end}}
                     <a class="pill" href="{{.AllSectorsURL}}"{{if not .SelectedEco}} aria-current="true"{{end}}>All {{.WeeklyCount}}</a>
                     {{range .Sectors}}<a class="pill" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Ecosystem}} {{.Count}}</a>{{end}}
                 </nav>
@@ -85,7 +86,7 @@
             {{else if not .HasHopper}}
             <div class="empty">No database.</div>
             {{else if not .FeedDegraded}}
-            <div class="empty">Nothing {{.WindowLabel}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}.</div>
+            <div class="empty">Nothing {{.WindowLabel}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}.</div>
             {{end}}
             <nav class="pager" aria-label="Weeks">
                 {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer week</a>{{else}}<span class="off" title="Week in progress">‹ Newer week</span>{{end}}

@@ -54,7 +54,7 @@ func shortProvenance(groups []ProvenanceGroup) []ProvenanceRow {
 	keep := map[string]string{
 		"PURL":           "PURL",
 		"Source":         "Source",
-		"Feed":           "Feed",
+		"Via":            "Via",
 		"Ecosystem":      "Ecosystem",
 		"First seen":     "First seen",
 		"Last analyzed":  "Analyzed",
