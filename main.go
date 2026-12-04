@@ -154,7 +154,8 @@ const (
 	// for every feed filter and change slowly (a new ecosystem or source shows
 	// up a handful of times a day), so one refresh an hour backs every
 	// uncached rebuild in that window. The refresh (store.Facets) reads at
-	// most feedFacetMinFiles index keys per facet.
+	// most feedFacetMinFiles index keys per facet, past a search for the
+	// window's first id.
 	feedDropdownTTL = time.Hour
 	// feedRebuildTimeout bounds a single feed-snapshot rebuild. The rebuild
 	// runs under this deadline on a context detached from the caller's
@@ -2681,11 +2682,15 @@ const (
 	feedWindowBudget = feedRebuildTimeout / 2
 )
 
-// feedFacetMinFiles is how many files an ecosystem or source needs to be
-// offered in a filter menu. Corpora carry hundreds of folder names a handful
-// of files each ("wma", "msvisio"); the count keeps them out of the menus
-// without an allowlist, and ?eco= / ?source= still take any name.
-const feedFacetMinFiles = 100
+// An ecosystem or source is offered in a filter menu once feedFacetMinFiles
+// new files arrived under it within feedFacetWindow: the names in active use.
+// Corpora carry hundreds of folder names a handful of files each ("wma",
+// "msvisio"), and a feed that stopped is no help to pick; the count keeps
+// both out without an allowlist, and ?eco= / ?source= still take any name.
+const (
+	feedFacetMinFiles = 50
+	feedFacetWindow   = 30 * 24 * time.Hour
+)
 
 // feedQueryArgs bundles the filter knobs that flow through the feed
 // pipeline. Bundling avoids a long parameter pile and keeps the cache
@@ -3015,7 +3020,7 @@ func feedDropdownOptions(ctx context.Context) (feedDropdowns, error) {
 		}
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(lctx), hopperQueryTimeout)
 		defer cancel()
-		ecosystems, sources, err := st.Facets(qctx, feedFacetMinFiles)
+		ecosystems, sources, err := st.Facets(qctx, time.Now().Add(-feedFacetWindow), feedFacetMinFiles)
 		if err != nil {
 			return feedDropdowns{}, err
 		}
