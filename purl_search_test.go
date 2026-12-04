@@ -34,18 +34,18 @@ func TestPackageVersionSearch(t *testing.T) {
 	}
 }
 
-// The stream's search box used to submit to "/", which was the feed's home
+// The firehose's search box used to submit to "/", which was the feed's home
 // until the fallout log took it over. After that a search from the box landed
 // on the fallout page, which ignores every filter — the query simply vanished.
 // Both the no-JS form targets and the JS that intercepts the submit have to
-// name the stream explicitly.
-func TestStreamSearchTargetsTheStream(t *testing.T) {
+// name the firehose explicitly.
+func TestSearchTargetsTheFirehose(t *testing.T) {
 	// The box lives in the shared header, and again on the home page; the
-	// filters are the stream's own.
+	// filters are the firehose's own.
 	for file, want := range map[string]string{
-		"templates/base.html":   `<form method="GET" action="/stream" class="search-form"`,
-		"templates/home.html":   `<form method="GET" action="/stream" class="search-form"`,
-		"templates/upload.html": `action="{{if .SelectedEco}}/{{.SelectedEco}}/{{else}}/stream{{end}}" class="filter-form"`,
+		"templates/base.html":   `<form method="GET" action="/firehose" class="search-form"`,
+		"templates/home.html":   `<form method="GET" action="/firehose" class="search-form"`,
+		"templates/upload.html": `action="{{if .SelectedEco}}/{{.SelectedEco}}/{{else}}/firehose{{end}}" class="filter-form"`,
 	} {
 		page, err := templatesFS.ReadFile(file)
 		if err != nil {
@@ -62,8 +62,8 @@ func TestStreamSearchTargetsTheStream(t *testing.T) {
 	}
 	// The JS preventDefaults the submit and navigates itself, so a correct
 	// form action alone does not save the search.
-	if !strings.Contains(string(js), `: "/stream";`) {
-		t.Error("buildURL no longer falls back to /stream; a search with no ecosystem lands on the fallout log")
+	if !strings.Contains(string(js), `: "/firehose";`) {
+		t.Error("buildURL no longer falls back to /firehose; a search with no ecosystem lands on the fallout log")
 	}
 	if strings.Contains(string(js), `parsed.ecosystem)}/`+"`"+` : "/";`) {
 		t.Error("buildURL still falls back to \"/\", which is the fallout log")

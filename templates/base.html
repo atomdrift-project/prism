@@ -258,6 +258,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         <nav class="site-nav" aria-label="Site">
             <a href="/fallout"{{if eq .Nav "fallout"}} aria-current="page"{{end}}>Fallout{{if .FalloutCount}} <span class="nav-count" title="Supply-chain attacks this week"><span class="sr-only">this week: </span>{{.FalloutCount}}</span>{{end}}</a>
             <a href="/malware"{{if eq .Nav "malware"}} aria-current="page"{{end}}>Malware</a>
+            <a href="/firehose"{{if eq .Nav "firehose"}} aria-current="page"{{end}}>Firehose</a>
             <a href="/api"{{if eq .Nav "api"}} aria-current="page"{{end}}>API</a>
             <a href="/contributing"{{if eq .Nav "contributing"}} aria-current="page"{{end}}>Contributing</a>
             {{if .UploadEnabled}}
@@ -273,7 +274,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         </nav>
 {{end}}
 {{define "searchform"}}
-            <form method="GET" action="/stream" class="search-form" id="search-form" role="search">
+            <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
                 <input type="search" name="q" id="search-input" value="{{.Query}}" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" aria-label="Search: sha256 or purl, filename or filter" />
             </form>

@@ -2,8 +2,8 @@
 {{define "homerow"}}
             <a class="hrow" href="/{{.SHA256}}">
                 <span class="hrow-main">
-                    <span class="hrow-name"><b>{{or .Name .SHA256Short}}</b>{{with .Ecosystem}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
-                    <span class="hrow-desc">{{if .Why}}<span class="why">{{.Why}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{else}}{{.Desc}}{{end}}{{end}}</span>
+                    <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{with .Ecosystem}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
+                    <span class="hrow-desc">{{if .Why}}<span class="why" title="{{.Why}}">{{.Why}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{else}}{{.Desc}}{{end}}{{end}}</span>
                 </span>
                 <span class="hrow-when">{{.AnalyzedDate}}</span>
             </a>
@@ -46,7 +46,7 @@
         .try a { font-family: var(--mono); font-size: 12.5px; color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
         .try a:hover { text-decoration-thickness: 2px; }
         .try label { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-        .previews { width: 100%; display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+        .previews { width: 100%; display: flex; flex-wrap: wrap; gap: 28px; }
         .previews .card { flex: 1 1 420px; min-width: 0; }
         .card-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 18px 20px 16px; }
         .card-head h2 { padding: 0; }
@@ -56,9 +56,11 @@
         .hrow:hover { background: var(--cream); box-shadow: inset 3px 0 0 var(--toxic-muted); color: var(--ink); }
         .hrow:hover b { text-decoration: underline; text-underline-offset: 2px; }
         .hrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-        .hrow-name { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-        .hrow-name b { font-weight: 500; font-size: 14.5px; color: var(--blue); overflow-wrap: anywhere; }
-        .hrow-desc { font-size: 13px; color: var(--ink-mid); overflow-wrap: anywhere; }
+        .hrow-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+        .hrow-name b { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hrow-name .eco-badge { flex: none; }
+        .hrow-desc, .hrow-desc .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hrow-desc { font-size: 13px; color: var(--ink-mid); }
         .hrow-desc .why { display: block; }
         .hrow-desc .why::first-letter { text-transform: uppercase; }
         .hrow-desc .why-chip + .why-chip::before { content: ", "; }
@@ -84,7 +86,7 @@
             </div>
             <div class="lookup">
                 <label for="search-input">Look up a file by hash or a package by PURL</label>
-                <form method="GET" action="/stream" class="search-form" id="search-form" role="search">
+                <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
                     <input type="search" name="q" id="search-input" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" autofocus />
                     <button type="submit">Search</button>
@@ -112,8 +114,8 @@
             <section class="card" aria-labelledby="malware-h">
                 <div class="card-head">
                     <div>
-                        <h2 id="malware-h">Malware</h2>
-                        <p>Known malware</p>
+                        <h2 id="malware-h">Zero-Day Malware</h2>
+                        <p>Confirmed malicious</p>
                     </div>
                     <a class="link" href="/malware">All →</a>
                 </div>

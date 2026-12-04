@@ -58,7 +58,7 @@
                     {{range .Pills}}<a class="pill" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}{{with .Count}} {{.}}{{end}}</a>{{end}}
                 </nav>
                 {{else if not .List}}
-                <form method="GET" action="{{if .SelectedEco}}/{{.SelectedEco}}/{{else}}/stream{{end}}" class="filter-form" id="filter-form">
+                <form method="GET" action="{{if .SelectedEco}}/{{.SelectedEco}}/{{else}}/firehose{{end}}" class="filter-form" id="filter-form">
                     <div class="field">
                         <label class="label" for="criticality">Crit</label>
                         <select name="criticality" id="criticality">

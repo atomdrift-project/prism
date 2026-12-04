@@ -8,7 +8,7 @@
 //
 // This lives on its own rather than inside upload.js because every list needs
 // it and upload.js is on pages that are not lists: /fallout renders
-// fallout.html; /stream, /malware, /{ecosystem}/ and package pages render
+// fallout.html; /firehose, /malware, /{ecosystem}/ and package pages render
 // upload.html. Loaded by one and not the other, j/k works on some samples and
 // silently does nothing on the rest — which is exactly what happened.
 

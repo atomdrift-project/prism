@@ -92,7 +92,7 @@ func TestNavStashContractMatches(t *testing.T) {
 	}
 }
 
-// The bug this test exists for: j/k worked from /stream and did nothing from
+// The bug this test exists for: j/k worked from /firehose and did nothing from
 // the fallout feed, because the stash lived inside upload.js and only the
 // upload page loaded it. A feed that renders sample links but never records
 // their order is a feed whose samples have no neighbours — and it fails

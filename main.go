@@ -2316,7 +2316,7 @@ func newMux() *http.ServeMux {
 	}
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServer(http.FS(staticContent)))))
 	mux.HandleFunc("GET /favicon.ico", handleFavicon)
-	// "/" was the stream's home, then the fallout log's, long enough that
+	// "/" was the firehose's home, then the fallout log's, long enough that
 	// links and bookmarks still carry their queries there. A query the front
 	// page cannot answer is forwarded to the page that can, rather than
 	// being dropped on the floor.
@@ -2325,7 +2325,7 @@ func newMux() *http.ServeMux {
 		target := url.URL{RawQuery: q.Encode()}
 		switch {
 		case feedQueryPresent(q):
-			target.Path = "/stream"
+			target.Path = "/firehose"
 		case q.Has("week") || q.Has("ecosystem") || q.Has("verified"):
 			target.Path = "/fallout"
 		default:
@@ -2336,15 +2336,17 @@ func newMux() *http.ServeMux {
 		// reaches the path or the host.
 		http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
 	})
-	mux.HandleFunc("GET /stream", handleIndex)
-	// /index was the stream's name until it got one that says what it is.
-	// Bookmarks and external links keep working.
-	mux.HandleFunc("GET /index", func(w http.ResponseWriter, r *http.Request) {
-		// Rebuilt from a fixed path plus a re-encoded query, so nothing a
-		// caller supplies can reach the path or the host.
-		target := url.URL{Path: "/stream", RawQuery: r.URL.Query().Encode()}
-		http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
-	})
+	mux.HandleFunc("GET /firehose", handleFirehose)
+	// The firehose was /index, then /stream. Bookmarks and external links
+	// keep working.
+	for _, old := range []string{"GET /index", "GET /stream"} {
+		mux.HandleFunc(old, func(w http.ResponseWriter, r *http.Request) {
+			// Rebuilt from a fixed path plus a re-encoded query, so nothing a
+			// caller supplies can reach the path or the host.
+			target := url.URL{Path: "/firehose", RawQuery: r.URL.Query().Encode()}
+			http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
+		})
+	}
 	mux.HandleFunc("GET /fallout", handleFallout)
 	mux.HandleFunc("GET /malware", handleMalware)
 	mux.HandleFunc("GET /review", handleReview)
@@ -4783,7 +4785,7 @@ func urlPathSegment(value string) string {
 	return b.String()
 }
 
-func handleIndex(w http.ResponseWriter, r *http.Request) {
+func handleFirehose(w http.ResponseWriter, r *http.Request) {
 	renderFeed(w, r, feedScope{})
 }
 
@@ -5079,13 +5081,16 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		SelectedFormula: formulaFromQuery(query),
 		SelectedQ:       normalizeSearch(searchRaw),
 		SelectedPURL:    purlCanonical,
-		Title:           "Index",
-		Heading:         "Index",
-		Lede:            "Every analyzed file.",
+		Title:           "Firehose",
+		Heading:         "Firehose",
+		Lede:            "Every new file.",
 		HasHopper:       hopperStore.Load() != nil,
 		List:            scope.list,
 	}
 	data.Chrome.Refresh = query.Get("refresh") == "1"
+	if scope.list == "" && scope.purl == "" {
+		data.Chrome.Nav = "firehose"
+	}
 	switch {
 	case scope.list == malwareList:
 		data.Chrome.Nav = "malware"
@@ -5097,7 +5102,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		data.Title = purlDisplayString(purlCanonical)
 		data.Heading, data.Lede = data.Title, ""
 	case ecosystem != "":
-		data.Title, data.Heading, data.Lede = ecosystem+" · Index", ecosystem, ""
+		data.Title, data.Heading, data.Lede = ecosystem+" · Firehose", ecosystem, ""
 	}
 	if scope.list == "" {
 		data.SearchQuery = composeSearchQuery(
@@ -8272,7 +8277,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	}
 	data.Formula = template.HTML(html.EscapeString(formula)) //nolint:gosec // html.EscapeString sanitizes the input before conversion
 	data.FormulaQuery = desubscriptFormula(formula)
-	data.CompoundURL = "/stream?m=" + url.QueryEscape(data.FormulaQuery)
+	data.CompoundURL = "/firehose?m=" + url.QueryEscape(data.FormulaQuery)
 	data.Badges = resultBadges(data.TopTraits, report.Files)
 	data.ShortProv = shortProvenance(data.Provenance)
 	// The drawing is the top-level file's own behaviours: an archive's members

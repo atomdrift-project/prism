@@ -232,9 +232,9 @@ func TestPackagePageRenders(t *testing.T) {
 // stays a filter on the stream.
 func TestPURLInSearchBoxIsALookup(t *testing.T) {
 	for path, want := range map[string]string{
-		"/stream?q=pkg:npm/lodash":              "/pkg:npm/lodash",
-		"/stream?q=purl:npm/lodash@4.17.21":     "/pkg:npm/lodash@4.17.21",
-		"/stream?purl=pkg:npm/%40scope/x@1.0.0": "/pkg:npm/@scope/x@1.0.0",
+		"/firehose?q=pkg:npm/lodash":              "/pkg:npm/lodash",
+		"/firehose?q=purl:npm/lodash@4.17.21":     "/pkg:npm/lodash@4.17.21",
+		"/firehose?purl=pkg:npm/%40scope/x@1.0.0": "/pkg:npm/@scope/x@1.0.0",
 	} {
 		rr := httptest.NewRecorder()
 		newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, http.NoBody))
@@ -245,7 +245,7 @@ func TestPURLInSearchBoxIsALookup(t *testing.T) {
 	uploadTemplate = uploadTemplateForTest(t)
 	t.Cleanup(func() { uploadTemplate = nil })
 	rr := httptest.NewRecorder()
-	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/stream?purl=pkg:npm/lodash&criticality=hostile", http.NoBody))
+	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/firehose?purl=pkg:npm/lodash&criticality=hostile", http.NoBody))
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `aria-label="Provenance"`) {
 		t.Errorf("a filtered PURL search = %d, want the package page in place", rr.Code)
 	}
@@ -346,7 +346,7 @@ func TestStaticPages(t *testing.T) {
 	home := get("/")
 	for _, want := range []string{
 		"Look up a file by hash or a package by PURL",
-		`<form method="GET" action="/stream" class="search-form" id="search-form"`,
+		`<form method="GET" action="/firehose" class="search-form" id="search-form"`,
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home missing %q", want)
@@ -379,13 +379,16 @@ func TestStaticPages(t *testing.T) {
 	}
 }
 
-// "/" has been the stream's home and the fallout log's; their links still
-// arrive there with queries only those pages can answer.
+// "/" has been the firehose's home and the fallout log's; their links still
+// arrive there with queries only those pages can answer. The firehose's own
+// old names forward too.
 func TestHomeForwardsOldQueries(t *testing.T) {
 	mux := newMux()
 	for path, want := range map[string]string{
-		"/?q=lodash":                 "/stream?q=lodash",
-		"/?criticality=hostile":      "/stream?criticality=hostile",
+		"/stream?ecosystem=npm":      "/firehose?ecosystem=npm",
+		"/index":                     "/firehose",
+		"/?q=lodash":                 "/firehose?q=lodash",
+		"/?criticality=hostile":      "/firehose?criticality=hostile",
 		"/?week=2026-07-27":          "/fallout?week=2026-07-27",
 		"/?ecosystem=npm&verified=1": "/fallout?ecosystem=npm&verified=1",
 	} {
