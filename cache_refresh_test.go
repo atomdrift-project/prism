@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,7 +9,7 @@ import (
 )
 
 // TestFeedPopularityTopRanks confirms the hot-tier tracker ranks by observed
-// traffic, collapses the domain dimension into the plain ecosystem view, and
+// traffic, collapses the source dimension into the plain ecosystem view, and
 // excludes one-off search/formula queries.
 func TestFeedPopularityTopRanks(t *testing.T) {
 	p := &feedPopularity{counts: make(map[feedQueryArgs]uint64)}
@@ -19,8 +20,8 @@ func TestFeedPopularityTopRanks(t *testing.T) {
 	for range 3 {
 		p.record(&feedQueryArgs{ecosystem: "pypi"})
 	}
-	// A domain-filtered npm visit folds into the plain npm/hostile view.
-	p.record(&feedQueryArgs{ecosystem: "npm", criticality: "hostile", domain: "evil.test"})
+	// A source-filtered npm visit folds into the plain npm/hostile view.
+	p.record(&feedQueryArgs{ecosystem: "npm", criticality: "hostile", source: "urlhaus"})
 	// Free-text and formula queries are never tracked.
 	p.record(&feedQueryArgs{search: "malware.js"})
 	p.record(&feedQueryArgs{formula: "C6H12O6"})
@@ -32,8 +33,8 @@ func TestFeedPopularityTopRanks(t *testing.T) {
 	if top[0].ecosystem != "npm" || top[0].criticality != "hostile" {
 		t.Errorf("top pivot = %+v, want npm/hostile (6 hits)", top[0])
 	}
-	if top[0].domain != "" {
-		t.Errorf("domain should be collapsed out of the key, got %q", top[0].domain)
+	if top[0].source != "" {
+		t.Errorf("source should be collapsed out of the key, got %q", top[0].source)
 	}
 	if top[1].ecosystem != "pypi" {
 		t.Errorf("second pivot = %+v, want pypi (3 hits)", top[1])
@@ -189,5 +190,76 @@ func TestLooksLikeBot(t *testing.T) {
 		if got := looksLikeBot(ua); got != want {
 			t.Errorf("looksLikeBot(%q) = %v, want %v", ua, got, want)
 		}
+	}
+}
+
+// TestLoadFeedSnapshotServesLastCopy confirms an expired view is answered at
+// once from its last-known-good copy while the rebuild runs behind it, that a
+// copy older than twice the working TTL is flagged stale, and that a view with
+// no copy at all still waits on (and here, fails against) hopper.
+func TestLoadFeedSnapshotServesLastCopy(t *testing.T) {
+	oldFeed, oldStale := feedCache, feedStaleCache
+	feedCache = openNullCache[cachedFeedSnapshot]("test feed cache")
+	feedStaleCache = openNullCache[cachedFeedSnapshot]("test feed stale cache")
+	t.Cleanup(func() { feedCache, feedStaleCache = oldFeed, oldStale })
+	if hopperStore.Load() != nil {
+		t.Skip("needs hopper disconnected, so a rebuild fails fast")
+	}
+	ctx := t.Context()
+	quiet := slog.New(slog.DiscardHandler)
+	idle := func(key string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if _, busy := feedRefreshing.Load(key); !busy {
+				return
+			}
+		}
+		t.Fatalf("background refresh of %q never finished", key)
+	}
+
+	tests := []struct {
+		name   string
+		args   feedQueryArgs
+		age    time.Duration // age of the last-known-good copy; 0 for none
+		fresh  bool          // a working entry is cached
+		source string
+		rows   int
+		err    bool
+	}{
+		{name: "fresh", args: feedQueryArgs{ecosystem: "t-fresh"}, fresh: true, source: "cache", rows: 2},
+		{name: "lapsed", args: feedQueryArgs{ecosystem: "t-lapsed"}, age: 40 * time.Minute, source: "cache", rows: 1},
+		{name: "failing", args: feedQueryArgs{ecosystem: "t-failing"}, age: 2 * time.Hour, source: "stale", rows: 1},
+		{name: "cold", args: feedQueryArgs{ecosystem: "t-cold"}, err: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key := feedCacheKey(&tt.args)
+			if tt.fresh {
+				snap := cachedFeedSnapshot{GeneratedAt: time.Now(), Rows: make([]cachedFeedSample, 2)}
+				if err := feedCache.Set(ctx, key, snap); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.age > 0 {
+				snap := cachedFeedSnapshot{GeneratedAt: time.Now().Add(-tt.age), Rows: make([]cachedFeedSample, 1)}
+				if err := feedStaleCache.Set(ctx, key, snap); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snap, diag, err := loadFeedSnapshot(ctx, &tt.args, quiet, false)
+			idle(key)
+			if tt.err {
+				if err == nil {
+					t.Fatalf("got %d rows from %s, want an error", len(snap.Rows), diag.Source)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diag.Source != tt.source || len(snap.Rows) != tt.rows {
+				t.Errorf("got source %q with %d rows, want %q with %d", diag.Source, len(snap.Rows), tt.source, tt.rows)
+			}
+		})
 	}
 }

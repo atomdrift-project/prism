@@ -149,6 +149,8 @@ func parseFalloutWeek(raw string, now time.Time) (falloutWeek, error) {
 // padding is why the window is derived from the Date read in UTC rather than
 // from Start/End, which are the reader's own instants. A file hopper labels
 // good stays out whatever atomscan says: someone has looked and cleared it.
+// Hopper keeps only what falloutTraceable admits, so the week's pages are
+// not spent on corpus files the log would drop.
 func (w falloutWeek) snapshotArgs() feedQueryArgs {
 	day, err := time.ParseInLocation(falloutWeekLayout, w.Date, time.UTC)
 	if err != nil {
@@ -158,6 +160,7 @@ func (w falloutWeek) snapshotArgs() feedQueryArgs {
 	return feedQueryArgs{
 		criticality:  "hostile",
 		exceptLabels: "good",
+		traceable:    true,
 		since:        day.Add(-falloutZonePad),
 		until:        day.AddDate(0, 0, 7).Add(falloutZonePad),
 	}
@@ -184,16 +187,19 @@ func (w falloutWeek) label() string {
 }
 
 // falloutURL is the log's canonical link: the current week is bare /fallout,
-// every other week carries its date, and the reader's sector and verification
-// filters ride along so a link out of the strip or the week nav keeps the view
+// every other week carries its date, and the reader's ecosystem, source and
+// verification filters ride along so a link out of the strip or the week nav keeps the view
 // they are looking at.
-func falloutURL(week, eco, verified string) string {
-	q := make(url.Values, 3)
+func falloutURL(week, eco, source, verified string) string {
+	q := make(url.Values, 4)
 	if week != "" {
 		q.Set("week", week)
 	}
 	if eco != "" {
-		q.Set("ecosystem", eco)
+		q.Set("eco", eco)
+	}
+	if source != "" {
+		q.Set("source", source)
 	}
 	if verified != "" {
 		q.Set("verified", verified)
@@ -296,9 +302,14 @@ type falloutSector struct {
 }
 
 type falloutPageData struct {
-	CurrentURL    string
-	Nonce         string
-	SelectedEco   string
+	CurrentURL  string
+	Nonce       string
+	SelectedEco string
+	// SelectedSource is the ?source= filter; AllSourcesURL the view without it.
+	SelectedSource string
+	AllSourcesURL  string
+	// CanonicalURL is the view's one address, the week aside.
+	CanonicalURL  string
 	Verified      string
 	WindowLabel   string
 	AllSectorsURL string
@@ -324,9 +335,9 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 	// The day bands differ by the reader's tz cookie, so the page is not one
 	// shared document.
 	w.Header().Add("Vary", "Cookie")
-	eco := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("ecosystem")))
-	if !validEcosystem(eco) {
-		eco = ""
+	eco, source, ok := listFilters(w, r, "/fallout")
+	if !ok {
+		return
 	}
 	verifiedRaw := r.URL.Query().Get("verified")
 	verified, verifiedErr := parseFalloutVerification(verifiedRaw)
@@ -348,32 +359,35 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		week = falloutWeekOf(now, now)
 	}
 	data := falloutPageData{
-		Nonce:       nonceFor(r),
-		StyleNonce:  styleNonceFor(r),
-		BuildCommit: buildCommit,
-		SelectedEco: eco,
-		Verified:    verifiedRaw,
-		Filtered:    eco != "" || verified != falloutAny,
-		HasHopper:   hopperStore.Load() != nil,
-		Chrome:      newChrome(r, "fallout"),
-		CurrentWeek: week.Current,
+		Nonce:          nonceFor(r),
+		StyleNonce:     styleNonceFor(r),
+		BuildCommit:    buildCommit,
+		SelectedEco:    eco,
+		SelectedSource: source,
+		Verified:       verifiedRaw,
+		Filtered:       eco != "" || source != "" || verified != falloutAny,
+		HasHopper:      hopperStore.Load() != nil,
+		Chrome:         newChrome(r, "fallout"),
+		CurrentWeek:    week.Current,
 		// The period the page names is a property of the URL, not of the
 		// query: a degraded or hopper-less page still says which week the
 		// reader is looking at. A snapshot that fell short of the window
 		// narrows this in buildFalloutView.
 		WindowLabel:   week.label(),
-		AllSectorsURL: falloutURL(week.param(), "", verifiedRaw),
-		CurrentURL:    falloutURL("", eco, verifiedRaw),
+		AllSectorsURL: falloutURL(week.param(), "", source, verifiedRaw),
+		AllSourcesURL: falloutURL(week.param(), eco, "", verifiedRaw),
+		CurrentURL:    falloutURL("", eco, source, verifiedRaw),
+		CanonicalURL:  falloutURL("", eco, source, ""),
 	}
 	if week.Prev != "" {
-		data.OlderURL = falloutURL(week.Prev, eco, verifiedRaw)
+		data.OlderURL = falloutURL(week.Prev, eco, source, verifiedRaw)
 	}
 	if week.Next != "" {
 		next := week.Next
 		if next == falloutWeekStart(now).Format(falloutWeekLayout) {
 			next = "" // the week in progress lives at the bare /fallout
 		}
-		data.NewerURL = falloutURL(next, eco, verifiedRaw)
+		data.NewerURL = falloutURL(next, eco, source, verifiedRaw)
 	}
 	var diags []queryDiag
 	if data.HasHopper {
@@ -395,7 +409,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			convertMS = time.Since(convStart).Milliseconds()
 			viewStart := time.Now()
 			view := buildFalloutView(
-				rows, snapshot.Truncated, now, week, eco, verified,
+				rows, snapshot.Truncated, now, week, eco, source, verified,
 			)
 			viewMS = time.Since(viewStart).Milliseconds()
 			data.Days = view.Days
@@ -409,7 +423,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 				if chip.Active {
 					target = ""
 				}
-				chip.URL = falloutURL(week.param(), target, verifiedRaw)
+				chip.URL = falloutURL(week.param(), target, source, verifiedRaw)
 			}
 		}
 	}
@@ -704,10 +718,19 @@ type falloutView struct {
 // it cannot show.
 func buildFalloutView(
 	rows []feedRow, truncated bool, now time.Time, week falloutWeek,
-	selectedEco string, verified falloutVerificationFilter,
+	selectedEco, selectedSource string, verified falloutVerificationFilter,
 ) falloutView {
 	loc := now.Location()
 	shown := falloutRowsInWindow(rows, week, verified)
+	// pool is what the reader asked to see of the week: one source's catches,
+	// or all of them. The strip and its counts read it; heat below still reads
+	// the whole week, as the ecosystem filter leaves it.
+	pool := shown
+	if selectedSource != "" {
+		pool = slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
+			return !slices.Contains(r.Sources, selectedSource)
+		})
+	}
 	oldest := week.End
 	for i := range shown {
 		if shown[i].AnalyzedAt.Before(oldest) {
@@ -716,7 +739,7 @@ func buildFalloutView(
 	}
 
 	view := falloutView{
-		WeeklyCount: len(shown),
+		WeeklyCount: len(pool),
 		WindowLabel: week.label(),
 	}
 	// A truncated snapshot reached its page cap before the far edge of the
@@ -725,7 +748,7 @@ func buildFalloutView(
 	if truncated && len(shown) > 0 {
 		view.WindowLabel = "since " + oldest.In(loc).Format("Jan 2")
 	}
-	view.Sectors = falloutSectors(shown, selectedEco)
+	view.Sectors = falloutSectors(pool, selectedEco)
 
 	// Heat needs distribution counts over the whole weekly pool — not the
 	// filtered one — so a wave of common typosquats dilutes its own formula
@@ -748,9 +771,9 @@ func buildFalloutView(
 	// finished on, so one rule covers both.
 	view.MeterSegs = falloutMeter(perDay[newest], perDay)
 
-	banded := shown
+	banded := pool
 	if selectedEco != "" {
-		banded = slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
+		banded = slices.DeleteFunc(slices.Clone(pool), func(r feedRow) bool {
 			return r.Ecosystem != selectedEco
 		})
 	}

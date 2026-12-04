@@ -4,7 +4,7 @@ const uploadStatus = document.getElementById("upload-status");
 const filterForm = document.getElementById("filter-form");
 const criticalityFilter = document.getElementById("criticality");
 const ecosystemFilter = document.getElementById("ecosystem-filter");
-const domainFilter = document.getElementById("domain-filter");
+const sourceFilter = document.getElementById("source-filter");
 const searchForm = document.getElementById("search-form");
 const searchInput = document.getElementById("search-input");
 const maxSize = 100 * 1024 * 1024; // Prism's browser upload cap
@@ -34,8 +34,8 @@ function setAnalyzingStatus(fileName) {
 //                                        comparison over the class number:
 //                                        N, =N, >=N, >N, <=N, <N where
 //                                        0=benign, 1=suspicious, 2=hostile)
-//   ecosystem:<v>  → path /<v>/ (alias eco:)
-//   domain:<v>     → ?domain=<v>
+//   eco:<v>        → ?eco=<v>           (alias ecosystem:)
+//   source:<v>     → ?source=<v>        (registry or feed; alias domain:)
 //   m:<formula>    → ?m=<formula>       (alias malecule:, formula:)
 //   purl:<coord>   → ?purl=<coord>      (package identity; pkg: added by server)
 //   name:<name>    → ?name=<name>      (identity claim; rest of query, spaces OK)
@@ -77,8 +77,8 @@ function normalizeCrit(value) {
 function parseQuery(text) {
   const out = {
     crit: "",
-    ecosystem: "",
-    domain: "",
+    eco: "",
+    source: "",
     m: "",
     q: "",
     sha: "",
@@ -116,10 +116,11 @@ function parseQuery(text) {
         }
         case "ecosystem":
         case "eco":
-          out.ecosystem = val.toLowerCase();
+          out.eco = val.toLowerCase();
           continue;
+        case "source":
         case "domain":
-          out.domain = val.toLowerCase();
+          out.source = val.toLowerCase();
           continue;
         case "m":
         case "malecule":
@@ -170,23 +171,23 @@ function composeQueryString(parsed) {
   if (parsed.crit) parts.push(`crit:${parsed.crit}`);
   // A PURL needs no key: its pkg: scheme already says what it is.
   if (parsed.purl) parts.push(/^pkg:/i.test(parsed.purl) ? parsed.purl : `purl:${parsed.purl}`);
-  if (parsed.ecosystem) parts.push(`ecosystem:${parsed.ecosystem}`);
-  if (parsed.domain) parts.push(`domain:${parsed.domain}`);
+  if (parsed.eco) parts.push(`eco:${parsed.eco}`);
+  if (parsed.source) parts.push(`source:${parsed.source}`);
   if (parsed.m) parts.push(`m:${parsed.m}`);
   if (parsed.q) parts.push(parsed.q);
   return parts.join(" ");
 }
 
 function buildURL(parsed) {
-  // No ecosystem means the firehose, not "/" — that path is the fallout log,
-  // which ignores every filter below and would silently swallow the search.
-  const eco = parsed.ecosystem ? `/${encodeURIComponent(parsed.ecosystem)}/` : "/firehose";
-  const url = new URL(window.location.origin + eco);
+  // A search is the firehose's, never "/": that is the fallout log, which
+  // ignores the filters below and would silently swallow the search.
+  const url = new URL(`${window.location.origin}/firehose`);
+  if (parsed.eco) url.searchParams.set("eco", parsed.eco);
+  if (parsed.source) url.searchParams.set("source", parsed.source);
   if (parsed.crit) url.searchParams.set("criticality", parsed.crit);
   if (parsed.purl) url.searchParams.set("purl", parsed.purl);
   if (parsed.name) url.searchParams.set("name", parsed.name);
   if (parsed.signer) url.searchParams.set("signer", parsed.signer);
-  if (parsed.domain) url.searchParams.set("domain", parsed.domain);
   if (parsed.m) url.searchParams.set("m", parsed.m);
   if (parsed.q) url.searchParams.set("q", parsed.q);
   return url.toString();
@@ -247,8 +248,8 @@ function onChoose(select, key) {
 }
 
 onChoose(criticalityFilter, "crit");
-onChoose(ecosystemFilter, "ecosystem");
-onChoose(domainFilter, "domain");
+onChoose(ecosystemFilter, "eco");
+onChoose(sourceFilter, "source");
 
 // The feeds checkbox rides the URL directly rather than the search-box
 // language: it is a boolean view toggle (?feeds=1), not a query term.

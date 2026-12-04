@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
-	github.com/atomdrift-project/hopper v0.0.0-20261203220622-4b80865974da
+	github.com/atomdrift-project/hopper v0.0.0-20261204111948-d994fc9bdff7
 	github.com/atomdrift-project/obs v0.0.0-20261128163008-9a9ede8ec81c
 	github.com/codeGROOVE-dev/fido v1.11.1-0.20260923181850-2fcd14cd89d4
 	github.com/codeGROOVE-dev/fido/pkg/store/localfs v1.11.0

@@ -628,6 +628,12 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		purlBase = r.Name
 	}
 	eco := store.EcosystemOf(r.Name, r.Type)
+	var sources []string
+	for _, f := range r.Facets {
+		if src, ok := strings.CutPrefix(f, "source:"); ok {
+			sources = append(sources, src)
+		}
+	}
 	return feedRow{
 		SHA256:         sha,
 		SHA256Short:    shortSHA(sha),
@@ -641,6 +647,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		Feed:           r.Feed,
 		Ecosystem:      eco,
 		EcosystemURL:   ecosystemURL(eco),
+		Sources:        sources,
 		Package:        purlPackageName(r.Name, nil),
 		Version:        r.Version,
 		PURLBase:       purlBase,
@@ -653,6 +660,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		TopTraits:      chips,
 		LLMGrade:       grade,
 		Corroborated:   r.Cited,
+		DualUse:        r.Label == hopper.ReviewDualUse,
 		URLHost:        hostOfURL(r.URL),
 		AnalyzedAt:     r.CreatedAt,
 		AnalyzedDate:   feedDate(r.CreatedAt, now),
@@ -741,9 +749,20 @@ func catalogFeedInWindow(ctx context.Context, st *store.Store, q *store.FeedQuer
 	}
 	q.Limit = feedWindowPageSize
 	seen := make(map[string]bool, feedWindowPageSize)
-	for range feedWindowPages {
-		page, err := catalogFeed(ctx, st, q)
+	deadline := time.Now().Add(feedWindowBudget)
+	for n := range feedWindowPages {
+		pctx, cancel := context.WithDeadline(ctx, deadline)
+		page, err := catalogFeed(pctx, st, q)
+		cancel()
 		if err != nil {
+			// The budget, not the caller, cut the walk short: the newest pages
+			// are already read, and a week shown short beats no week at all.
+			if len(rows) > 0 && pctx.Err() != nil && ctx.Err() == nil {
+				logger.Warn("feed window: budget spent, keeping the pages read",
+					"pages", n, "rows", len(rows), "budget", feedWindowBudget,
+					"oldest", q.Until, "since", q.Since)
+				return rows, true, nil
+			}
 			return nil, false, err
 		}
 		added := 0

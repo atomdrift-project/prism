@@ -8,10 +8,12 @@ import (
 )
 
 // packageSearchPURLs tries the identities the catalog's registries would assign
-// to this name. SourcePURLIdentity is the same resolver used at ingestion; no
-// suffix scan or package-name index is needed. Include the language registries
-// even when their last arrival is outside the ecosystem dropdown's window.
-func packageSearchPURLs(name string, ecosystems, domains []string) []string {
+// to this name, for the language registries and every source the feed has seen.
+// SourcePURLIdentity is the same resolver used at ingestion; no suffix scan or
+// package-name index is needed. A source is a registry key, which the resolver
+// reads as an ecosystem; Open VSX alone is told from the VS Code marketplace by
+// its host.
+func packageSearchPURLs(name string, ecosystems, sources []string) []string {
 	if name == "" || strings.ContainsAny(name, " \t\r\n") {
 		return nil
 	}
@@ -27,8 +29,12 @@ func packageSearchPURLs(name string, ecosystems, domains []string) []string {
 	for _, ecosystem := range ecosystems {
 		add(ecosystem, "")
 	}
-	for _, domain := range domains {
-		add("", domain)
+	for _, source := range sources {
+		if source == "openvsx" {
+			add("vscode", "open-vsx.org")
+			continue
+		}
+		add(source, "")
 	}
 	slices.Sort(candidates)
 	return slices.Compact(candidates)

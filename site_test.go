@@ -187,7 +187,7 @@ func TestListRow(t *testing.T) {
 		}
 	}
 	// Malware and Fallout are all hostile; saying so on every row is noise.
-	if strings.Contains(named, `class="verdict`) {
+	if strings.Contains(named, `class="crit`) {
 		t.Errorf("a row that was not asked for its verdict shows one:\n%s", named)
 	}
 
@@ -198,10 +198,14 @@ func TestListRow(t *testing.T) {
 
 	// With no rationale and no traits, the row still says what the thing is.
 	bare := render(feedRow{SHA256: testSHARow, Package: "left-pad", Classification: "benign", Desc: "String left pad", ShowVerdict: true})
-	for _, want := range []string{`<span class="verdict benign">benign</span>`, "String left pad"} {
+	for _, want := range []string{`<span class="row-name"><span class="crit benign" title="benign">`, "String left pad"} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("row missing %q:\n%s", want, bare)
 		}
+	}
+	// A dual-use review outranks the scanner's word.
+	if dual := render(feedRow{SHA256: testSHARow, Package: "nmap", Classification: "suspicious", DualUse: true, ShowVerdict: true}); !strings.Contains(dual, `<span class="crit dual-use"`) {
+		t.Errorf("dual-use row lacks its mark:\n%s", dual)
 	}
 }
 

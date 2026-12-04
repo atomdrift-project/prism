@@ -211,10 +211,11 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-desc { min-width: 0; padding-top: 1px; color: var(--ink-mid); overflow-wrap: anywhere; }
         .row-desc .why { display: block; }
         .row-desc .why::first-letter { text-transform: uppercase; }
-        .verdict { margin-right: 8px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
-        .verdict { color: var(--ink-light); }
-        .verdict.hostile { color: var(--hostile); }
-        .verdict.suspicious { color: var(--suspicious); }
+        .crit { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ink-light); }
+        .crit.benign { background: var(--benign); }
+        .crit.dual-use { background: var(--dual-use); }
+        .crit.suspicious { background: #ea580c; }
+        .crit.hostile { background: var(--hostile); }
         /* Traits read as a sentence, not as chips. A linked one is a dependency. */
         .why-chip + .why-chip::before { content: ", "; }
         a.why-chip { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
@@ -290,19 +291,20 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{- end -}}
 {{- /* A page may say more beside a row's name; Fallout counts siblings. */ -}}
 {{define "rowextra"}}{{end}}
+{{- /* A verdict as a coloured dot before a row's name. Dot is the verdict, or "". */ -}}
+{{define "crit"}}{{with .}}<span class="crit {{.}}" title="{{.}}"><span class="sr-only">{{.}}: </span></span>{{end}}{{end}}
 {{- /* One row of a list. Dot is a feedRow, or something that embeds one. */ -}}
 {{define "listrow"}}
                     <li class="row">
                         <span class="row-id">
-                            {{if .Name}}<span class="row-name"><a class="file-link" href="/{{.SHA256}}">{{.Name}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>{{end}}
+                            {{if .Name}}<span class="row-name">{{template "crit" .Crit}}<a class="file-link" href="/{{.SHA256}}">{{.Name}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>{{end}}
                             <span class="row-hash">
-                                {{if .Name}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{else}}<a class="file-link hash" href="/{{.SHA256}}">{{.SHA256}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
+                                {{if .Name}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{else}}{{template "crit" .Crit}}<a class="file-link hash" href="/{{.SHA256}}">{{.SHA256}}</a>{{if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
                                 {{with .Users}}<span class="installs">{{.}} installs</span>{{end}}
                             </span>
                         </span>
                         <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                         <span class="row-desc">
-                            {{- with .Verdict}}<span class="verdict {{.}}">{{.}}</span>{{end -}}
                             {{- with .Why}}<span class="why">{{.}}</span>{{end -}}
                             {{- range .FallbackTraits}}{{template "why-chip" .}}{{end -}}
                             {{- /* Nothing says why: say what it is. */ -}}

@@ -287,6 +287,58 @@ func TestCatalogFeed(t *testing.T) {
 	}
 }
 
+// The Fallout week reads only what the log can show: a corpus file, whose only
+// URL is the malware site it was fetched from, is left in hopper, while the
+// package beside it is read.
+func TestFalloutWeekReadsOnlyTraceable(t *testing.T) {
+	w := newTestStore(t)
+	pkg, _ := evilPackage(t, w)
+	ctx := t.Context()
+	saved := feedDropdownCache
+	feedDropdownCache = openNullCache[feedDropdowns]("test feed dropdowns")
+	t.Cleanup(func() { feedDropdownCache = saved })
+
+	corpus := hexDigest("corpus bytes")
+	if _, err := w.Ingest(ctx, []store.Arrival{{
+		SHA256: digest("corpus bytes"), Size: 10, Path: "bad/bazaar/corpus", Source: "harvest", Feed: "bazaar",
+		URL: "https://mb-api.abuse.ch/api/v1/",
+	}}, store.QueueNew); err != nil {
+		t.Fatal(err)
+	}
+	fileResult(t, w, []map[string]any{{
+		"sha256": corpus, "size": 10, "type": "pe",
+		"verdict": map[string]any{"outcome": "ok", "class": "hostile", "fires_at": 12},
+	}}, nil)
+
+	now := time.Now()
+	read := func(args feedQueryArgs) []string {
+		t.Helper()
+		fetch, err := loadFeedRowsFromHopper(ctx, &args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shas []string
+		for i := range fetch.rows {
+			shas = append(shas, fetch.rows[i].SHA256)
+		}
+		slices.Sort(shas)
+		return shas
+	}
+	args := falloutWeekOf(now, now).snapshotArgs()
+	if got := read(args); !slices.Equal(got, []string{pkg}) {
+		t.Errorf("fallout week read %q, want only the package %q", got, pkg)
+	}
+	args.traceable = false
+	if got, want := read(args), sorted(pkg, corpus); !slices.Equal(got, want) {
+		t.Errorf("untraced week read %q, want both %q", got, want)
+	}
+}
+
+func sorted(s ...string) []string {
+	slices.Sort(s)
+	return s
+}
+
 // Malware lists a hostile file only once it is labeled bad; until then it is
 // Review's, unless it is labeled good.
 func TestHostileListsSplitOnLabel(t *testing.T) {

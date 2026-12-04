@@ -155,12 +155,28 @@ func TestSHARouteServesBrowsersHTML(t *testing.T) {
 	}
 }
 
-// A single segment that is not a digest is still an ecosystem.
+// A single segment that is not a digest is still an ecosystem: the firehose
+// filtered to it. A word that names none is not found.
 func TestSHARouteLeavesEcosystemsAlone(t *testing.T) {
-	rr := httptest.NewRecorder()
-	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/npm", http.NoBody))
-	if rr.Code != http.StatusMovedPermanently || rr.Header().Get("Location") != "/npm/" {
-		t.Errorf("GET /npm = %d %q, want 301 /npm/", rr.Code, rr.Header().Get("Location"))
+	errorTemplate = parseForTest(t, "error.html")
+	t.Cleanup(func() { errorTemplate = nil })
+	for _, tt := range []struct {
+		path     string
+		code     int
+		location string
+	}{
+		{"/npm", http.StatusMovedPermanently, "/firehose?eco=javascript"},
+		{"/npm/?criticality=hostile", http.StatusMovedPermanently, "/firehose?criticality=hostile&eco=javascript"},
+		{"/openvsx/", http.StatusMovedPermanently, "/firehose?eco=vscode"},
+		{"/wp-login.php", http.StatusNotFound, ""},
+		{"/.env", http.StatusNotFound, ""},
+		{"/wp-admin/setup-config.php", http.StatusNotFound, ""},
+	} {
+		rr := httptest.NewRecorder()
+		newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, tt.path, http.NoBody))
+		if rr.Code != tt.code || rr.Header().Get("Location") != tt.location {
+			t.Errorf("GET %s = %d %q, want %d %q", tt.path, rr.Code, rr.Header().Get("Location"), tt.code, tt.location)
+		}
 	}
 }
 

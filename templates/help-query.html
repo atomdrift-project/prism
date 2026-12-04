@@ -178,15 +178,18 @@
                         </td>
                     </tr>
                     <tr>
-                        <td class="token"><code class="tok">ecosystem:&lt;name&gt;</code></td>
+                        <td class="token"><code class="tok">eco:&lt;name&gt;</code></td>
                         <td class="desc">
-                            One package ecosystem, e.g. <code>ecosystem:npm</code>.
-                            <span class="alias">Alias: <code>eco:</code>. Maps to the <code>/{ecosystem}/</code> URL.</span>
+                            What the file runs on, e.g. <code>eco:vscode</code>, <code>eco:python</code>.
+                            <span class="alias">Alias: <code>ecosystem:</code>. URL: <code>?eco=</code>, on <code>/firehose</code>, <code>/fallout</code>, <code>/malware</code> and <code>/review</code>.</span>
                         </td>
                     </tr>
                     <tr>
-                        <td class="token"><code class="tok">domain:&lt;host&gt;</code></td>
-                        <td class="desc">One source domain, e.g. <code>domain:pypi.org</code>.</td>
+                        <td class="token"><code class="tok">source:&lt;name&gt;</code></td>
+                        <td class="desc">
+                            Where it came from: a registry or feed, e.g. <code>source:openvsx</code>, <code>source:fedora</code>, <code>source:urlhaus</code>.
+                            <span class="alias">Alias: <code>domain:</code>; a registry host reads as its name. URL: <code>?source=</code>.</span>
+                        </td>
                     </tr>
                     <tr>
                         <td class="token"><code class="tok">m:&lt;formula&gt;</code></td>
@@ -232,16 +235,16 @@
             <h2>Examples</h2>
             <div class="examples">
                 <div class="example">
-                    <code>crit:hostile ecosystem:npm</code>
-                    <span class="what">Hostile npm packages</span>
+                    <code>crit:hostile eco:javascript</code>
+                    <span class="what">Hostile JavaScript packages</span>
                 </div>
                 <div class="example">
-                    <code>ecosystem:pypi m:C6H12O6</code>
+                    <code>eco:python m:C6H12O6</code>
                     <span class="what">PyPI samples sharing one malecule</span>
                 </div>
                 <div class="example">
-                    <code>crit:=2 domain:github.com</code>
-                    <span class="what">Hostile samples from github.com</span>
+                    <code>eco:vscode source:openvsx</code>
+                    <span class="what">VS Code extensions from Open VSX</span>
                 </div>
                 <div class="example">
                     <code>purl:pkg:npm/lodash@4.17.21</code>

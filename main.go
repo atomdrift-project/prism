@@ -127,7 +127,7 @@ const (
 	defaultHopperAPIAddr   = "hopper-api:8081"
 	defaultBeamlineAPIAddr = "https://api.isotope13.ai"
 	// feedCacheTTL is the absolute lifetime of any cached feed query
-	// (frontpage default, criticality variants, ecosystem/domain/formula
+	// (frontpage default, criticality variants, ecosystem/source/formula
 	// filtered, and free-text ?q= searches). Every feed query goes through
 	// the cache — even untyped filter combinations and one-off searches — to
 	// avoid thundering-herd hopper hits when many users request the same
@@ -149,14 +149,12 @@ const (
 	// (or a crawler walking it) re-queries nothing, short enough that a week
 	// nobody has looked at since breakfast does not hold its rows all day.
 	feedArchiveTTL = 6 * time.Hour
-	// feedDropdownTTL bounds how long the cached ecosystem/domain filter
+	// feedDropdownTTL bounds how long the cached ecosystem/source filter
 	// options are reused before a rebuild re-queries them. They are identical
-	// for every feed filter and change slowly (a new ecosystem or domain shows
+	// for every feed filter and change slowly (a new ecosystem or source shows
 	// up a handful of times a day), so one refresh an hour backs every
-	// uncached rebuild in that window. The refresh (store.Facets) reads every
-	// file scanned in feedEcosystemWindow with its newest location: 1.07M
-	// files and 33 s on galadriel (2026-11-28), over half of hopperQueryTimeout,
-	// which every five minutes kept a replica backend busy a tenth of the time.
+	// uncached rebuild in that window. The refresh (store.Facets) reads at
+	// most feedFacetMinFiles index keys per facet.
 	feedDropdownTTL = time.Hour
 	// feedRebuildTimeout bounds a single feed-snapshot rebuild. The rebuild
 	// runs under this deadline on a context detached from the caller's
@@ -782,8 +780,8 @@ type resultData struct {
 	// Empty for uploads or rows hopper could not attribute; the template
 	// hides the meta row when empty.
 	Ecosystem string
-	// EcosystemURL is the in-app feed link for this ecosystem (e.g.
-	// "/npm/"). Empty when Ecosystem is empty.
+	// EcosystemURL is the firehose filtered to this ecosystem (e.g.
+	// "/firehose?eco=javascript"). Empty when Ecosystem is empty.
 	EcosystemURL string
 	// PURL is the full versioned Package URL shown in the hero, using the
 	// human-readable UI spelling for npm scopes (e.g. "pkg:npm/@scope/pkg") —
@@ -977,6 +975,9 @@ type feedRow struct {
 	// only ever uploaded. The fallout log wants a URL or a PURL, and a URL
 	// from a malware download site does not count (falloutTraceable).
 	URLHost string
+	// Sources are the registries and feeds hopper files it under ("openvsx",
+	// "npm", "urlhaus"): what ?source= matches.
+	Sources []string
 	// Package/Version are hopper's registry attribution (e.g. "lodash",
 	// "4.17.21"); both empty for uploads and unattributed samples. The
 	// template reads them through Headline and SubID.
@@ -1024,6 +1025,8 @@ type feedRow struct {
 	Corroborated bool
 	// ShowVerdict labels the row with its verdict, for a list that mixes them.
 	ShowVerdict bool
+	// DualUse is hopper's dual-use review label.
+	DualUse     bool
 	Downloads   int64
 	HostileT    float64
 	SuspiciousT float64
@@ -1185,12 +1188,16 @@ func (r feedRow) Badge() string {
 	return cmp.Or(r.Tag, r.Ecosystem)
 }
 
-// Verdict is the label a mixed list puts before the description.
+// Crit is the verdict a mixed list marks before the name: the classification,
+// or "dual-use" when a review ruled it so, which no scanner says.
 //
 //nolint:gocritic // value receiver required by html/template, as above
-func (r feedRow) Verdict() string {
+func (r feedRow) Crit() string {
 	if !r.ShowVerdict {
 		return ""
+	}
+	if r.DualUse {
+		return hopper.ReviewDualUse
 	}
 	return r.Classification
 }
@@ -1262,7 +1269,7 @@ type feedPageData struct {
 	// List names the fixed hostile list the page is, "malware" or "review";
 	// empty on every other list.
 	List            string
-	SelectedDomain  string
+	SelectedSource  string
 	SelectedFormula string
 	SelectedCrit    string
 	SelectedQ       string
@@ -1274,7 +1281,7 @@ type feedPageData struct {
 	// PrevURL/NextURL are empty when there is no adjacent page.
 	PrevURL    string
 	NextURL    string
-	Domains    []string
+	Sources    []string
 	Ecosystems []string
 	Rows       []feedRow
 	// Pills replace the filter selects on the pages that have one obvious
@@ -1313,7 +1320,7 @@ type cachedFeedSnapshot struct {
 	GeneratedAt time.Time
 	Rows        []cachedFeedSample
 	Ecosystems  []string
-	Domains     []string
+	Sources     []string
 	// Bytes is the JSON-serialized size of this snapshot (the same encoding
 	// the localfs cache persists), captured once at build time so the
 	// per-request diagnostics can report payload size without re-marshaling
@@ -1325,13 +1332,13 @@ type cachedFeedSnapshot struct {
 	Truncated bool
 }
 
-// feedDropdowns holds the ecosystem and domain filter options rendered on the
+// feedDropdowns holds the ecosystem and source filter options rendered on the
 // feed. They are a global property of the corpus — identical for every filter
 // combination — so a single cached copy (feedDropdownCache) backs every feed
 // key instead of two DISTINCT scans on each snapshot rebuild.
 type feedDropdowns struct {
 	Ecosystems []string
-	Domains    []string
+	Sources    []string
 }
 
 type cachedFeedSample struct {
@@ -1346,6 +1353,7 @@ type cachedFeedSample struct {
 	Feed      string
 	URLHost   string // see feedRow.URLHost
 	Ecosystem string
+	Sources   []string // see feedRow.Sources
 	// Package/Version are hopper's registry attribution; Headline and SubID
 	// derive from them at render time (feedRowsFromSnapshot).
 	Package  string
@@ -2040,7 +2048,7 @@ func main() {
 		// snapshot is cheap to rebuild after a restart. The per-SHA caches
 		// below stay on disk: their keys are bounded by real data.
 		feedCache = openNullCache[cachedFeedSnapshot]("feed cache")
-		// feedDropdownCache holds the single global ecosystem/domain options
+		// feedDropdownCache holds the single global ecosystem/source options
 		// set. It's memory-only for the same reason as feedCache, and it needs
 		// no persistence: one key, cheap to rebuild after a restart.
 		feedDropdownCache = openNullCache[feedDropdowns]("feed dropdowns")
@@ -2316,6 +2324,8 @@ func newMux() *http.ServeMux {
 	}
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServer(http.FS(staticContent)))))
 	mux.HandleFunc("GET /favicon.ico", handleFavicon)
+	mux.HandleFunc("GET /robots.txt", handleRobots)
+	mux.HandleFunc("GET /.well-known/security.txt", handleSecurityTxt)
 	// "/" was the firehose's home, then the fallout log's, long enough that
 	// links and bookmarks still carry their queries there. A query the front
 	// page cannot answer is forwarded to the page that can, rather than
@@ -2666,13 +2676,16 @@ const (
 const (
 	feedWindowPageSize = 1000
 	feedWindowPages    = 16
+	// feedWindowBudget bounds the walk well inside feedRebuildTimeout. When
+	// it runs out, the pages read so far stand as a truncated snapshot.
+	feedWindowBudget = feedRebuildTimeout / 2
 )
 
-// feedEcosystemWindow bounds the ecosystem dropdown to ecosystems seen
-// recently. Hopper emits the occasional non-canonical ecosystem (file
-// extensions, OS version strings); gating on recency keeps the dropdown to
-// what's actively flowing through the feed without a hardcoded allowlist.
-const feedEcosystemWindow = 72 * time.Hour
+// feedFacetMinFiles is how many files an ecosystem or source needs to be
+// offered in a filter menu. Corpora carry hundreds of folder names a handful
+// of files each ("wma", "msvisio"); the count keeps them out of the menus
+// without an allowlist, and ?eco= / ?source= still take any name.
+const feedFacetMinFiles = 100
 
 // feedQueryArgs bundles the filter knobs that flow through the feed
 // pipeline. Bundling avoids a long parameter pile and keeps the cache
@@ -2687,8 +2700,10 @@ type feedQueryArgs struct {
 	since time.Time
 	until time.Time
 
+	// ecosystem and source are the facets a view keeps (hopper's eco: and
+	// source:), spelled as listFilters spells them.
 	ecosystem   string
-	domain      string
+	source      string
 	criticality string
 	formula     string
 	// search resolves a bare package name to its indexed PURL identities first.
@@ -2724,6 +2739,10 @@ type feedQueryArgs struct {
 	// feedsOnly restricts the stream to samples cited by external sources,
 	// independently of the sample's label or analysis verdict.
 	feedsOnly bool
+	// traceable has hopper keep only what falloutTraceable admits: a
+	// package, or a URL off the malwareSites. Fallout reads every hostile
+	// catch of a week, most of them corpus files it would drop anyway.
+	traceable bool
 }
 
 // feedCacheKey produces a deterministic cache key from the feed-query
@@ -2739,11 +2758,16 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.sighted {
 		sighted = "1"
 	}
-	return "feed-v16:eco=" + a.ecosystem + ":dom=" + a.domain +
+	traceable := "0"
+	if a.traceable {
+		traceable = "1"
+	}
+	return "feed-v17:eco=" + a.ecosystem + ":src=" + a.source +
 		":crit=" + a.criticality + ":formula=" + a.formula + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
 		":label=" + a.label + ":xlabel=" + a.exceptLabels + ":sighted=" + sighted +
+		":traceable=" + traceable +
 		":from=" + timeKey(a.since) + ":to=" + timeKey(a.until)
 }
 
@@ -2769,45 +2793,82 @@ func feedCacheTTLFor(a *feedQueryArgs) time.Duration {
 	return feedCacheTTL
 }
 
+// feedRefreshing holds the keys loadFeedSnapshot is rebuilding in the
+// background, so a burst of visitors to an expired view starts one rebuild,
+// not one goroutine each waiting on the same flight.
+var feedRefreshing sync.Map
+
 // loadFeedSnapshot fetches a feed page, caching every query for feedCacheTTL.
 // All concurrent requests for the same filter set share one hopper round-
 // trip via fido's built-in singleflight. Pre-cached variants (default +
 // criticality) stay hot via feedPrecacheLoop so high-traffic views never
-// hit a cold loader on the request path. The returned queryDiag reports
-// whether the data came from cache, how long the fetch took, the snapshot's
-// age, and its row/byte counts.
+// hit a cold loader on the request path. When the working entry has expired
+// but a last-known-good copy remains, that copy is served at once and the
+// rebuild runs in the background: only a view never built in feedStaleTTL
+// waits on hopper. The returned queryDiag reports whether the data came from
+// cache, how long the fetch took, the snapshot's age, and its row/byte counts.
 func loadFeedSnapshot(ctx context.Context, a *feedQueryArgs, reqLogger *slog.Logger, bypass bool) (cachedFeedSnapshot, queryDiag, error) {
 	feedPopular.record(a) // learn which views to keep hot
 	start := time.Now()
+	key := feedCacheKey(a)
 	diag := queryDiag{Name: "index", Source: "postgres", Params: feedDiagParams(a)}
-	var snapshot cachedFeedSnapshot
-	var err error
-	if feedCache == nil {
-		snapshot, err = buildFeedSnapshot(ctx, a)
-	} else {
-		// A hard refresh drops the cached entry first so FetchTTL rebuilds it
-		// live and repopulates the cache for the next visitor.
-		if bypass {
-			if delErr := feedCache.Delete(ctx, feedCacheKey(a)); delErr != nil {
-				reqLogger.Debug("hard refresh: feed cache invalidation failed", "error", delErr)
-			}
-		}
-		fromCache := true
-		snapshot, err = feedCache.FetchTTL(ctx, feedCacheKey(a), feedCacheTTLFor(a), func(lctx context.Context) (cachedFeedSnapshot, error) {
-			fromCache = false
-			// Detach the shared rebuild from the caller's request context.
-			// FetchTTL coalesces concurrent callers onto one loader, and lctx
-			// is the *first* caller's request context — if that client
-			// disconnects, cancelling lctx would abort the rebuild for every
-			// waiter, the feed can never repopulate under load, and the cache
-			// stays cold (the 2026-06-18 outage). WithoutCancel keeps trace
-			// context and values but drops cancellation; a fresh deadline
-			// still bounds a genuinely stuck rebuild.
+	// fetch reads the working cache, rebuilding on a miss. The rebuild is
+	// detached from ctx: FetchTTL coalesces concurrent callers onto one
+	// loader, and lctx is the *first* caller's context — if that client
+	// disconnects, cancelling lctx would abort the rebuild for every waiter,
+	// the feed can never repopulate under load, and the cache stays cold (the
+	// 2026-06-18 outage). WithoutCancel keeps trace context and values but
+	// drops cancellation; a fresh deadline still bounds a stuck rebuild.
+	fetch := func(ctx context.Context) (snap cachedFeedSnapshot, cached bool, err error) {
+		cached = true
+		snap, err = feedCache.FetchTTL(ctx, key, feedCacheTTLFor(a), func(lctx context.Context) (cachedFeedSnapshot, error) {
+			cached = false
 			bctx, cancel := context.WithTimeout(context.WithoutCancel(lctx), feedRebuildTimeout)
 			defer cancel()
 			return buildFeedSnapshot(bctx, a)
 		})
-		if fromCache {
+		return snap, cached, err
+	}
+	var snapshot cachedFeedSnapshot
+	var err error
+	switch {
+	case feedCache == nil:
+		snapshot, err = buildFeedSnapshot(ctx, a)
+	case bypass:
+		// A hard refresh drops the cached entry first so FetchTTL rebuilds it
+		// live and repopulates the cache for the next visitor.
+		if delErr := feedCache.Delete(ctx, key); delErr != nil {
+			reqLogger.Debug("hard refresh: feed cache invalidation failed", "error", delErr)
+		}
+		snapshot, _, err = fetch(ctx)
+	default:
+		if snap, found, gerr := feedCache.Get(ctx, key); gerr == nil && found {
+			diag.served("cache", start, &snap)
+			return snap, diag, nil
+		}
+		if stale, found, gerr := staleFeed(ctx, key); gerr == nil && found {
+			if _, busy := feedRefreshing.LoadOrStore(key, struct{}{}); !busy {
+				go func() {
+					defer feedRefreshing.Delete(key)
+					if _, _, err := fetch(context.WithoutCancel(ctx)); err != nil {
+						logger.Warn("feed background refresh failed", "key", key, "error", err)
+					}
+				}()
+			}
+			// Twice the working TTL old means rebuilds have been failing, not
+			// merely that the entry lapsed between visits: say so in the UI.
+			source := "cache"
+			if time.Since(stale.GeneratedAt) > 2*feedCacheTTLFor(a) {
+				source = "stale"
+			}
+			reqLogger.Debug("serving last feed snapshot while refreshing",
+				"key", key, "age", time.Since(stale.GeneratedAt).Round(time.Second), "source", source)
+			diag.served(source, start, &stale)
+			return stale, diag, nil
+		}
+		var cached bool
+		snapshot, cached, err = fetch(ctx)
+		if cached {
 			diag.Source = "cache"
 		}
 	}
@@ -2816,25 +2877,35 @@ func loadFeedSnapshot(ctx context.Context, a *feedQueryArgs, reqLogger *slog.Log
 		// blip). Fall back to the last-known-good snapshot so the feed degrades
 		// to slightly-stale rows instead of a 500. diag.Source="stale" tells the
 		// caller to flag the view as degraded in the UI.
-		if feedStaleCache != nil {
-			if stale, found, gerr := feedStaleCache.Get(ctx, feedCacheKey(a)); gerr == nil && found {
-				diag.Source = "stale"
-				diag.Duration = time.Since(start).Round(time.Microsecond).String()
-				diag.Age = time.Since(stale.GeneratedAt).Round(time.Second).String()
-				diag.Rows = len(stale.Rows)
-				diag.Bytes = stale.Bytes
-				reqLogger.Warn("serving stale feed snapshot after live query failure",
-					"error", err, "age", diag.Age, "rows", diag.Rows)
-				return stale, diag, nil
-			}
+		if stale, found, gerr := staleFeed(ctx, key); gerr == nil && found {
+			diag.served("stale", start, &stale)
+			reqLogger.Warn("serving stale feed snapshot after live query failure",
+				"error", err, "age", diag.Age, "rows", diag.Rows)
+			return stale, diag, nil
 		}
 		return cachedFeedSnapshot{}, diag, err
 	}
-	diag.Duration = time.Since(start).Round(time.Microsecond).String()
-	diag.Age = time.Since(snapshot.GeneratedAt).Round(time.Second).String()
-	diag.Rows = len(snapshot.Rows)
-	diag.Bytes = snapshot.Bytes
+	diag.served(diag.Source, start, &snapshot)
 	return snapshot, diag, nil
+}
+
+// staleFeed reads the last-known-good snapshot for key, if the fallback
+// cache is configured.
+func staleFeed(ctx context.Context, key string) (cachedFeedSnapshot, bool, error) {
+	if feedStaleCache == nil {
+		return cachedFeedSnapshot{}, false, nil
+	}
+	return feedStaleCache.Get(ctx, key)
+}
+
+// served completes d for a served snapshot: where it came from, how long
+// serving took, the snapshot's age, and its size.
+func (d *queryDiag) served(source string, start time.Time, s *cachedFeedSnapshot) {
+	d.Source = source
+	d.Duration = time.Since(start).Round(time.Microsecond).String()
+	d.Age = time.Since(s.GeneratedAt).Round(time.Second).String()
+	d.Rows = len(s.Rows)
+	d.Bytes = s.Bytes
 }
 
 // feedDiagParams renders the cache-key dimensions of a feed query into a
@@ -2845,8 +2916,8 @@ func feedDiagParams(a *feedQueryArgs) string {
 		"ecosystem=" + firstNonEmpty(diagSafe(a.ecosystem), "any"),
 		"crit=" + firstNonEmpty(diagSafe(a.criticality), "any"),
 	}
-	if a.domain != "" {
-		parts = append(parts, "domain="+diagSafe(a.domain))
+	if a.source != "" {
+		parts = append(parts, "source="+diagSafe(a.source))
 	}
 	if a.formula != "" {
 		parts = append(parts, "formula="+diagSafe(a.formula))
@@ -2874,6 +2945,9 @@ func feedDiagParams(a *feedQueryArgs) string {
 	}
 	if a.sighted {
 		parts = append(parts, "sighted=1")
+	}
+	if a.traceable {
+		parts = append(parts, "traceable=1")
 	}
 	if !a.since.IsZero() || !a.until.IsZero() {
 		parts = append(parts, "window="+timeKey(a.since)+".."+timeKey(a.until))
@@ -2907,7 +2981,7 @@ func buildFeedSnapshot(ctx context.Context, a *feedQueryArgs) (cachedFeedSnapsho
 		GeneratedAt: time.Now(),
 		Rows:        cachedFeedSamplesFromRows(fetch.rows),
 		Ecosystems:  fetch.ecosystems,
-		Domains:     fetch.domains,
+		Sources:     fetch.sources,
 		Truncated:   fetch.truncated,
 	}
 	if encoded, err := json.Marshal(snap); err == nil {
@@ -2925,7 +2999,7 @@ func buildFeedSnapshot(ctx context.Context, a *feedQueryArgs) (cachedFeedSnapsho
 	return snap, nil
 }
 
-// feedDropdownOptions returns the ecosystem and domain filter options, cached
+// feedDropdownOptions returns the ecosystem and source filter options, cached
 // globally across every feed key. The options don't depend on the query
 // filters, so one cached copy backs every feed render; without this each
 // uncached rebuild — one per distinct ?m=/?q= a crawler mints — would re-run
@@ -2941,13 +3015,11 @@ func feedDropdownOptions(ctx context.Context) (feedDropdowns, error) {
 		}
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(lctx), hopperQueryTimeout)
 		defer cancel()
-		// The domain filter is the feed a file's location came from: hopper's
-		// verdict schema keeps no download domain apart from it.
-		ecosystems, feeds, err := st.Facets(qctx, time.Now().Add(-feedEcosystemWindow))
+		ecosystems, sources, err := st.Facets(qctx, feedFacetMinFiles)
 		if err != nil {
 			return feedDropdowns{}, err
 		}
-		return feedDropdowns{Ecosystems: ecosystems, Domains: feeds}, nil
+		return feedDropdowns{Ecosystems: ecosystems, Sources: sources}, nil
 	})
 }
 
@@ -2959,7 +3031,7 @@ func feedDropdownOptions(ctx context.Context) (feedDropdowns, error) {
 type feedFetch struct {
 	rows       []feedRow
 	ecosystems []string
-	domains    []string
+	sources    []string
 	truncated  bool
 }
 
@@ -2987,7 +3059,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		dbFailed(err)
 		recordDep(ctx, "hopper-db", "feed", "error", feedStart)
 	}
-	// The ecosystem/domain filter options don't depend on the query filters,
+	// The ecosystem/source filter options don't depend on the query filters,
 	// so they come from the global cache and are reused across every feed key
 	// rather than re-scanned on each rebuild.
 	dropdowns, err := feedDropdownOptions(ctx)
@@ -3002,8 +3074,6 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		Version:     args.purlVersion,
 		ClaimName:   args.claimName,
 		ClaimSigner: args.claimSigner,
-		Ecosystem:   args.ecosystem,
-		Feed:        args.domain,
 		// A claim filter searches the whole containment tree: the exe that
 		// carries a signer's claim lives inside its installers, never at the
 		// top level. Every other view keeps the top-level restriction.
@@ -3017,13 +3087,24 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		Since: args.since,
 		Until: args.until,
 	}
+	if args.traceable {
+		q.Traceable, q.UntracedHosts = true, malwareSites
+	}
+	// Each filter is a facet hopper files files under, so it reads only its
+	// own files rather than walking the feed for them.
+	if args.ecosystem != "" {
+		q.Facets = append(q.Facets, "eco:"+args.ecosystem)
+	}
+	if args.source != "" {
+		q.Facets = append(q.Facets, "source:"+args.source)
+	}
 	if args.purlBase == "" {
 		q.Name = ""
 	}
 	if classes, ok := criticalityClasses(args.criticality); ok {
 		q.Classes = classNames(classes)
 	}
-	purls, err := resolvePackageSearch(ctx, st, packageSearchPURLs(q.Search, dropdowns.Ecosystems, dropdowns.Domains))
+	purls, err := resolvePackageSearch(ctx, st, packageSearchPURLs(q.Search, dropdowns.Ecosystems, dropdowns.Sources))
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
@@ -3060,7 +3141,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	out := feedFetch{
 		rows:       make([]feedRow, 0, len(rows)),
 		ecosystems: dropdowns.Ecosystems,
-		domains:    dropdowns.Domains,
+		sources:    dropdowns.Sources,
 		truncated:  truncated,
 	}
 	now := time.Now()
@@ -3202,6 +3283,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Feed:           sample.Feed,
 			Ecosystem:      sample.Ecosystem,
 			EcosystemURL:   ecosystemURL(sample.Ecosystem),
+			Sources:        sample.Sources,
 			Package:        sample.Package,
 			Version:        sample.Version,
 			PURLBase:       sample.PURLBase,
@@ -3379,8 +3461,8 @@ func refreshFeedCacheEntry(ctx context.Context, a *feedQueryArgs, maxAge time.Du
 // feedPopularity tracks how often each structured feed pivot is requested, so
 // the hot pre-cache tier can keep genuinely-popular ecosystem and severity views
 // warm. Free-text searches and formula filters are excluded — their key space is
-// unbounded and one-off, not worth pre-warming — as is the domain dimension, so
-// a /npm/ visit with any domain filter still counts toward the plain /npm/ view.
+// unbounded and one-off, not worth pre-warming — as is the source dimension, so
+// a javascript visit with any source filter still counts toward the plain view.
 type feedPopularity struct {
 	counts map[feedQueryArgs]uint64
 	mu     sync.Mutex
@@ -3395,7 +3477,7 @@ const feedPopularityCap = 512
 var feedPopular = &feedPopularity{counts: make(map[feedQueryArgs]uint64)}
 
 // record bumps the visit count for the structured form of a, ignoring free-text
-// and domain dimensions. A no-op for search/formula queries.
+// and source dimensions. A no-op for search/formula queries.
 func (p *feedPopularity) record(a *feedQueryArgs) {
 	if a.search != "" || a.formula != "" {
 		return
@@ -3458,6 +3540,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Source:         row.Source,
 			Feed:           row.Feed,
 			Ecosystem:      row.Ecosystem,
+			Sources:        row.Sources,
 			Package:        row.Package,
 			Version:        row.Version,
 			PURLBase:       row.PURLBase,
@@ -4163,8 +4246,9 @@ func purlDisplay(res *storedResult) string {
 // /npm/lodash), the package hierarchy servePURL serves. A base carrying an
 // identity qualifier (Open VSX's repository_url survives VersionlessPURL)
 // keeps the ?purl= filter form instead — its "?" would otherwise start the
-// path URL's query string and drop the qualifier on the round-trip. Empty
-// in, empty out.
+// path URL's query string and drop the qualifier on the round-trip. A type
+// no ecosystem answers to keeps its scheme (/pkg:alpm/arch/curl), as only an
+// ecosystem's name opens a package path. Empty in, empty out.
 func purlIndexURL(base string) string {
 	rest, ok := strings.CutPrefix(base, "pkg:")
 	if !ok {
@@ -4173,7 +4257,11 @@ func purlIndexURL(base string) string {
 	if strings.ContainsAny(rest, "?#") {
 		return "/?purl=" + url.QueryEscape(base)
 	}
-	return "/" + strings.TrimPrefix(purlDisplayString(base), "pkg:")
+	path := purlDisplayString(base)
+	if typ, _, _ := strings.Cut(rest, "/"); knownEcosystem(typ) {
+		path = strings.TrimPrefix(path, "pkg:")
+	}
+	return "/" + path
 }
 
 // Citation is one external source that has cited this sample, shown as a chip
@@ -4389,11 +4477,12 @@ func firstNonEmpty(values ...string) string {
 	return "unknown"
 }
 
+// ecosystemURL is the firehose filtered to ecosystem; "" for none.
 func ecosystemURL(ecosystem string) string {
 	if ecosystem == "" {
 		return ""
 	}
-	return "/" + strings.ToLower(urlPathSegment(ecosystem)) + "/"
+	return "/firehose?" + url.Values{"eco": {strings.ToLower(ecosystem)}}.Encode()
 }
 
 // ecosystemColor assigns each ecosystem a badge hue, leaning on the brand
@@ -4470,7 +4559,7 @@ func ecosystemColor(eco string) string {
 // individual URL filters so the box reflects the page's current state on
 // load (and after non-JS form submissions). Mirror of parseQuery() in
 // upload.js — keep the key order and prefixes in sync.
-func composeSearchQuery(crit, purl, eco, domain, formula, q string) string {
+func composeSearchQuery(crit, purl, eco, source, formula, q string) string {
 	var parts []string
 	if crit != "" {
 		parts = append(parts, "crit:"+crit)
@@ -4483,10 +4572,10 @@ func composeSearchQuery(crit, purl, eco, domain, formula, q string) string {
 		parts = append(parts, purl)
 	}
 	if eco != "" {
-		parts = append(parts, "ecosystem:"+eco)
+		parts = append(parts, "eco:"+eco)
 	}
-	if domain != "" {
-		parts = append(parts, "domain:"+domain)
+	if source != "" {
+		parts = append(parts, "source:"+source)
 	}
 	if formula != "" {
 		parts = append(parts, "m:"+desubscriptFormula(formula))
@@ -4607,9 +4696,8 @@ func purlFromSearchQuery(q string) (string, bool) {
 // paste) fold to one identity, and pkgparse.CanonicalizePURL applies the same
 // type/case folding forager used when it wrote purl_base — so old and new
 // spellings compare equal. canonical is the full round-trip form for the search
-// box; a coordinate that isn't a real PURL yields all-empty (no filter), the
-// same drop-to-nothing normalizeDomain uses so a dead filter can't fragment the
-// cache.
+// box; a coordinate that isn't a real PURL yields all-empty (no filter), so a
+// dead filter can't fragment the cache.
 func normalizePURL(raw string) (canonical, base, version string) {
 	s := sanitizeFilter(raw)
 	if s == "" {
@@ -4644,7 +4732,7 @@ func normalizePURL(raw string) (canonical, base, version string) {
 	return canonical, base, version
 }
 
-// maxFilterLen bounds the free-text feed filters (search, domain, formula).
+// maxFilterLen bounds the free-text feed filters (search, formula).
 // It is longer than any real filename, registrable domain, or chemical
 // formula, yet short enough that a hostile value can't drive a giant LIKE
 // scan, bloat the logs, or balloon a snapshot. The cache key is hashed, so
@@ -4695,25 +4783,6 @@ func normalizeSearch(s string) string {
 		return ""
 	}
 	return q
-}
-
-// normalizeDomain canonicalizes the ?domain= filter to the lowercase eTLD+1
-// form hopper stores (so the same domain via dropdown, search box, or URL is
-// one cache key). A value carrying any byte outside the registrable-domain
-// charset can never match a stored value, so it is dropped to "" rather than
-// fragmenting the cache with a filter that returns nothing.
-func normalizeDomain(s string) string {
-	s = strings.ToLower(sanitizeFilter(s))
-	if s == "" {
-		return ""
-	}
-	for i := range len(s) {
-		if c := s[i]; c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' {
-			continue
-		}
-		return ""
-	}
-	return s
 }
 
 // formulaFromQuery reads the cleave formula filter from either ?m= (the form
@@ -4772,29 +4841,87 @@ func resubscriptFormula(formula string) string {
 	return b.String()
 }
 
-func urlPathSegment(value string) string {
-	value = strings.TrimSpace(value)
-	value = strings.ToLower(value)
-	value = strings.ReplaceAll(value, " ", "-")
-	var b strings.Builder
-	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
 func handleFirehose(w http.ResponseWriter, r *http.Request) {
-	renderFeed(w, r, feedScope{})
+	if eco, source, ok := listFilters(w, r, "/firehose"); ok {
+		renderFeed(w, r, feedScope{ecosystem: eco, source: source})
+	}
 }
 
 func handleMalware(w http.ResponseWriter, r *http.Request) {
-	renderFeed(w, r, feedScope{list: malwareList})
+	if eco, source, ok := listFilters(w, r, "/"+malwareList); ok {
+		renderFeed(w, r, feedScope{ecosystem: eco, source: source, list: malwareList})
+	}
 }
 
 func handleReview(w http.ResponseWriter, r *http.Request) {
-	renderFeed(w, r, feedScope{list: reviewList})
+	if eco, source, ok := listFilters(w, r, "/"+reviewList); ok {
+		renderFeed(w, r, feedScope{ecosystem: eco, source: source, list: reviewList})
+	}
+}
+
+// listFilters reads the ecosystem and source filters every list page takes
+// (?eco=, ?source=), canonical: an alias reads as what hopper files it under
+// (npm as javascript, open-vsx.org as openvsx). A query that spells them
+// otherwise, the older ?ecosystem= and ?domain= included, is sent to the
+// page at path with them spelled canonically, so one view has one address
+// and one cache entry; ok is false then, and the response is written.
+func listFilters(w http.ResponseWriter, r *http.Request, path string) (eco, source string, ok bool) {
+	q := r.URL.Query()
+	eco = canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem")))
+	source = pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain")))
+	if !q.Has("ecosystem") && !q.Has("domain") && q.Get("eco") == eco && q.Get("source") == source {
+		return eco, source, true
+	}
+	for _, k := range [...]string{"eco", "ecosystem", "source", "domain"} {
+		q.Del(k)
+	}
+	if eco != "" {
+		q.Set("eco", eco)
+	}
+	if source != "" {
+		q.Set("source", source)
+	}
+	// A fixed path and a re-encoded query: nothing a caller sends reaches the
+	// path or the host.
+	http.Redirect(w, r, (&url.URL{Path: path, RawQuery: q.Encode()}).String(), http.StatusMovedPermanently)
+	return "", "", false
+}
+
+// canonicalEcosystem spells an ecosystem as hopper files it: "npm", "pypi"
+// and "openvsx" read as "javascript", "python" and "vscode". A word no
+// ecosystem answers to is kept, lowercased, so a filter on it shows nothing
+// rather than everything; "" for one no ecosystem could be spelled as.
+func canonicalEcosystem(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if !validEcosystem(s) {
+		return ""
+	}
+	return cmp.Or(pkgparse.NormalizeEcosystem(s), pkgparse.PURLEcosystem(s), s)
+}
+
+// knownEcosystem reports whether hopper files anything under the ecosystem s
+// or one of its aliases.
+func knownEcosystem(s string) bool {
+	return pkgparse.NormalizeEcosystem(s) != "" || pkgparse.PURLEcosystem(s) != ""
+}
+
+// notFound answers a path that names nothing, without asking hopper.
+func notFound(w http.ResponseWriter, r *http.Request) {
+	renderError(w, r, http.StatusNotFound, errorData{Title: "Not found", Message: "No such page."})
+}
+
+// firehoseFor sends a path that names an ecosystem (/npm/, /npm) to the
+// firehose filtered to it, keeping the query; an ecosystem is a filter, not a
+// page. A word hopper files nothing under is not found.
+func firehoseFor(w http.ResponseWriter, r *http.Request, eco string) {
+	if !knownEcosystem(eco) {
+		notFound(w, r)
+		return
+	}
+	q := r.URL.Query()
+	q.Del("ecosystem")
+	q.Set("eco", canonicalEcosystem(eco))
+	http.Redirect(w, r, (&url.URL{Path: "/firehose", RawQuery: q.Encode()}).String(), http.StatusMovedPermanently)
 }
 
 // The fixed lists of hostile files, each its own page at /{list}.
@@ -4828,18 +4955,23 @@ func handleEcosystem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validEcosystem(eco) {
-		http.Redirect(w, r, "/", http.StatusFound)
+		notFound(w, r)
 		return
 	}
-	// A path that continues past the ecosystem is a package coordinate, not a
-	// feed: /npm/lodash@4.17.21 reads as pkg:npm/lodash@4.17.21 and is the
-	// record's URL, extending the hierarchy /npm/ (feed) → /npm/lodash (every
-	// release) → /npm/lodash@4.17.21 (one release).
+	// Only an ecosystem's name opens a path: anything else (/wp-admin/…,
+	// /.env) is not found without asking hopper.
+	if !knownEcosystem(eco) {
+		notFound(w, r)
+		return
+	}
+	// A path that continues past the ecosystem is a package coordinate:
+	// /npm/lodash@4.17.21 reads as pkg:npm/lodash@4.17.21 and is the record's
+	// URL, /npm/lodash every release of it.
 	if coordinate := strings.Trim(r.URL.Path, "/"); strings.Contains(coordinate, "/") {
 		servePURL(w, r, coordinate)
 		return
 	}
-	renderFeed(w, r, feedScope{ecosystem: eco})
+	firehoseFor(w, r, eco)
 }
 
 // servePURL resolves a package coordinate from the URL path, written either
@@ -4911,15 +5043,10 @@ func handleEcosystemRedirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validEcosystem(eco) {
-		http.Redirect(w, r, "/", http.StatusFound)
+		notFound(w, r)
 		return
 	}
-	target := "/" + eco + "/"
-	if r.URL.RawQuery != "" {
-		target += "?" + r.URL.RawQuery
-	}
-	//nolint:gosec // G710: validEcosystem rejects slash, backslash and control bytes, so "/"+eco+"/" cannot become "//host".
-	http.Redirect(w, r, target, http.StatusMovedPermanently)
+	firehoseFor(w, r, eco)
 }
 
 // validEcosystem accepts a conservative subset of characters real package
@@ -4988,7 +5115,8 @@ func paginateFeed(data *feedPageData, r *http.Request) {
 
 // feedScope is what a route pins before the query string has its say.
 type feedScope struct {
-	ecosystem string // /npm/
+	ecosystem string // ?eco=, canonical (listFilters)
+	source    string // ?source=, canonical (listFilters)
 	purl      string // /npm/lodash
 	list      string // /malware, /review: a fixed hostile list, any platform
 }
@@ -5022,12 +5150,8 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	}
 	ecosystem := scope.ecosystem
 	if scope.list != "" {
-		// A fixed list is one question, so its box stays empty; the platform
-		// filter is the page's own and rides the query string.
+		// A fixed list is one question, so its box stays empty.
 		crit, critToken = "hostile", ""
-		if eco := strings.ToLower(query.Get("ecosystem")); validEcosystem(eco) {
-			ecosystem = eco
-		}
 	}
 	// PURL filter: a package path (/npm/lodash) passes the coordinate in
 	// directly and wins. Otherwise JS sends it as ?purl=; a no-JS client or
@@ -5076,7 +5200,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		StyleNonce:      styleNonceFor(r),
 		BuildCommit:     buildCommit,
 		SelectedEco:     ecosystem,
-		SelectedDomain:  normalizeDomain(query.Get("domain")),
+		SelectedSource:  scope.source,
 		SelectedCrit:    crit,
 		SelectedFormula: formulaFromQuery(query),
 		SelectedQ:       normalizeSearch(searchRaw),
@@ -5106,7 +5230,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	}
 	if scope.list == "" {
 		data.SearchQuery = composeSearchQuery(
-			critToken, purlDisplayString(data.SelectedPURL), data.SelectedEco, data.SelectedDomain,
+			critToken, purlDisplayString(data.SelectedPURL), data.SelectedEco, data.SelectedSource,
 			data.SelectedFormula, data.SelectedQ,
 		)
 	}
@@ -5124,7 +5248,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 
 	args := feedQueryArgs{
 		ecosystem:   data.SelectedEco,
-		domain:      data.SelectedDomain,
+		source:      data.SelectedSource,
 		criticality: data.SelectedCrit,
 		formula:     data.SelectedFormula,
 		search:      searchTerm,
@@ -5145,7 +5269,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	case !data.HasHopper:
 	case scope.list != "":
 		data.Rows = data.load(r.Context(), &args, bypass)
-		data.Pills = platformPillsFor(r.Context(), scope.list, ecosystem, data.FeedsOnly)
+		data.Pills = platformPillsFor(r.Context(), scope.list, ecosystem, data.SelectedSource, data.FeedsOnly)
 	default:
 		data.Rows = data.load(r.Context(), &args, bypass)
 		// The index mixes verdicts, so each row says which it got.
@@ -5569,6 +5693,39 @@ func handleFavicon(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 	if _, err := w.Write(faviconSVG); err != nil {
 		logger.Debug("favicon write failed", "error", err)
+	}
+}
+
+// robotsTxt keeps crawlers to one address per page. Every query is another
+// view of a list that changes by the minute, and each one a crawler walks is
+// a fresh hopper query; the fallout archive's weeks are the exception, being
+// fixed. The machine endpoints and the operator's paths are no pages at all.
+const robotsTxt = `User-agent: *
+Allow: /fallout?week=
+Disallow: /*?
+Disallow: /_/
+Disallow: /api/
+Disallow: /file/
+Disallow: /fallout.json
+`
+
+func handleRobots(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if _, err := io.WriteString(w, robotsTxt); err != nil {
+		logger.Debug("robots.txt write failed", "error", err)
+	}
+}
+
+// handleSecurityTxt serves RFC 9116's security.txt. It expires a quarter
+// after it is read, so a running server never serves a lapsed one.
+func handleSecurityTxt(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	expires := time.Now().UTC().AddDate(0, 3, 0).Truncate(24 * time.Hour)
+	if _, err := fmt.Fprintf(w, "Contact: mailto:security@isotope13.io\nExpires: %s\nPreferred-Languages: en\nCanonical: %s.well-known/security.txt\n",
+		expires.Format(time.RFC3339), sha256API); err != nil {
+		logger.Debug("security.txt write failed", "error", err)
 	}
 }
 

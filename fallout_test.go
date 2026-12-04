@@ -27,7 +27,7 @@ var falloutTestNow = time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
 // falloutTestView renders the week containing now, unfiltered, from a snapshot
 // that reached the whole window — what the handler does for a plain /fallout.
 func falloutTestView(rows []feedRow, now time.Time, eco string) falloutView {
-	return buildFalloutView(rows, false, now, falloutWeekOf(now, now), eco, falloutAny)
+	return buildFalloutView(rows, false, now, falloutWeekOf(now, now), eco, "", falloutAny)
 }
 
 // templateFuncsForTest mirrors the FuncMap main() registers, so template
@@ -164,6 +164,35 @@ func TestBuildFalloutViewEcosystemFilter(t *testing.T) {
 	// The strip keeps both sectors so the chips stay navigable.
 	if len(view.Sectors) != 2 {
 		t.Errorf("sectors = %d, want 2 (strip is never filtered)", len(view.Sectors))
+	}
+}
+
+// A source narrows the whole view to its catches: the log, the strip and its
+// counts. The ecosystem filter then narrows within it.
+func TestBuildFalloutViewSourceFilter(t *testing.T) {
+	openvsx := hostileRow(testSHAHero, "vscode", "vsix", "O1(C)", "one", time.Hour)
+	openvsx.Sources = []string{"openvsx"}
+	market := hostileRow(testSHABare, "vscode", "vsix", "O2(CaEu)", "two", 2*time.Hour)
+	market.Sources = []string{"vscode"}
+	npm := hostileRow(testSHARow, "javascript", "javascript", "O3(Fe)", "three", 3*time.Hour)
+	npm.Sources = []string{"npm"}
+	rows := []feedRow{openvsx, market, npm}
+
+	now := falloutTestNow
+	view := buildFalloutView(rows, false, now, falloutWeekOf(now, now), "", "openvsx", falloutAny)
+	if view.WeeklyCount != 1 {
+		t.Errorf("WeeklyCount = %d, want 1: the source's own catches", view.WeeklyCount)
+	}
+	if len(view.Days) != 1 || len(view.Days[0].Rows) != 1 || view.Days[0].Rows[0].SHA256 != testSHAHero {
+		t.Fatalf("log = %+v, want only the Open VSX row", view.Days)
+	}
+	if len(view.Sectors) != 1 || view.Sectors[0].Ecosystem != "vscode" {
+		t.Errorf("sectors = %+v, want only vscode", view.Sectors)
+	}
+
+	view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), "javascript", "openvsx", falloutAny)
+	if len(view.Days) != 0 {
+		t.Errorf("log = %+v, want nothing: no javascript from Open VSX", view.Days)
 	}
 }
 
@@ -379,7 +408,7 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 	// exactly which seven days the page covers.
 	last := falloutWeekOf(falloutTestNow.AddDate(0, 0, -7), falloutTestNow)
 	archived := []feedRow{hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "old", 8*24*time.Hour)}
-	view := buildFalloutView(archived, false, falloutTestNow, last, "", falloutAny)
+	view := buildFalloutView(archived, false, falloutTestNow, last, "", "", falloutAny)
 	if want := "Jul 27 – Aug 2"; view.WindowLabel != want {
 		t.Errorf("archive label = %q, want %q", view.WindowLabel, want)
 	}
@@ -388,7 +417,7 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 	}
 	// A snapshot that gave up before the far edge of the window must not
 	// claim the whole week — it names the oldest day it actually reached.
-	trunc := buildFalloutView(rows, true, falloutTestNow, falloutWeekOf(falloutTestNow, falloutTestNow), "", falloutAny)
+	trunc := buildFalloutView(rows, true, falloutTestNow, falloutWeekOf(falloutTestNow, falloutTestNow), "", "", falloutAny)
 	if want := "since " + falloutTestNow.Add(-30*time.Hour).Format("Jan 2"); trunc.WindowLabel != want {
 		t.Errorf("truncated label = %q, want %q", trunc.WindowLabel, want)
 	}
@@ -736,6 +765,9 @@ func TestFalloutWeekSnapshotArgs(t *testing.T) {
 	if args.exceptLabels != "good" {
 		t.Errorf("exceptLabel = %q, want good: a file cleared as good must stay off the log", args.exceptLabels)
 	}
+	if !args.traceable {
+		t.Error("traceable unset: the week would page through corpus files the log drops")
+	}
 	for _, zone := range []string{"Pacific/Kiritimati", "America/New_York", "Pacific/Midway", "UTC"} {
 		loc, err := time.LoadLocation(zone)
 		if err != nil {
@@ -759,19 +791,20 @@ func TestFalloutWeekSnapshotArgs(t *testing.T) {
 
 func TestFalloutURL(t *testing.T) {
 	for _, tt := range []struct {
-		name, week, eco, verified, want string
+		name, week, eco, source, verified, want string
 	}{
 		{name: "the log's front door", want: "/fallout"},
 		{name: "a week", week: "2026-07-27", want: "/fallout?week=2026-07-27"},
-		{name: "a sector", eco: "npm", want: "/fallout?ecosystem=npm"},
+		{name: "an ecosystem", eco: "vscode", want: "/fallout?eco=vscode"},
+		{name: "a source", source: "openvsx", want: "/fallout?source=openvsx"},
 		{
-			name: "filters ride along with the week", week: "2026-07-27", eco: "npm", verified: "1",
-			want: "/fallout?ecosystem=npm&verified=1&week=2026-07-27",
+			name: "filters ride along with the week", week: "2026-07-27", eco: "vscode", source: "openvsx", verified: "1",
+			want: "/fallout?eco=vscode&source=openvsx&verified=1&week=2026-07-27",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := falloutURL(tt.week, tt.eco, tt.verified); got != tt.want {
-				t.Errorf("falloutURL(%q, %q, %q) = %q, want %q", tt.week, tt.eco, tt.verified, got, tt.want)
+			if got := falloutURL(tt.week, tt.eco, tt.source, tt.verified); got != tt.want {
+				t.Errorf("falloutURL(%q, %q, %q, %q) = %q, want %q", tt.week, tt.eco, tt.source, tt.verified, got, tt.want)
 			}
 		})
 	}
@@ -789,7 +822,7 @@ func TestBuildFalloutViewArchiveWeek(t *testing.T) {
 		hostileRow(testSHARow, "npm", "javascript", "O3(CC)", "long-ago", 30*24*time.Hour),
 	}
 
-	view := buildFalloutView(rows, false, now, last, "", falloutAny)
+	view := buildFalloutView(rows, false, now, last, "", "", falloutAny)
 	if view.WeeklyCount != 1 {
 		t.Fatalf("archive week count = %d, want only last week's catch", view.WeeklyCount)
 	}

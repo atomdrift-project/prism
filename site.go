@@ -129,7 +129,7 @@ func latestFallout(ctx context.Context, now time.Time) []falloutRow {
 		logger.Warn("home: fallout unavailable", "error", err)
 		return nil
 	}
-	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, "", falloutAny)
+	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, "", "", falloutAny)
 	rows := make([]falloutRow, 0, homeRows)
 	for i := range view.Days {
 		day := view.Days[i].Rows
@@ -186,7 +186,7 @@ func (d *feedPageData) load(ctx context.Context, args *feedQueryArgs, bypass boo
 	}
 	d.diags = append(d.diags, diag)
 	d.FeedDegraded = d.FeedDegraded || diag.Source == "stale"
-	d.Domains, d.Ecosystems = snapshot.Domains, snapshot.Ecosystems
+	d.Sources, d.Ecosystems = snapshot.Sources, snapshot.Ecosystems
 	return feedRowsFromSnapshot(snapshot)
 }
 
@@ -231,8 +231,9 @@ func (d *feedPageData) loadPackage(ctx context.Context, args *feedQueryArgs, byp
 
 // platformPillsFor is a fixed list's platform filter: the ecosystems with the
 // most samples in the list's unfiltered snapshot, and the selected one whether
-// or not it ranks. A failed read leaves the bar without pills.
-func platformPillsFor(ctx context.Context, list, selected string, feedsOnly bool) []pill {
+// or not it ranks. Each pill changes only the ecosystem; the source filter
+// rides along. A failed read leaves the bar without pills.
+func platformPillsFor(ctx context.Context, list, selected, source string, feedsOnly bool) []pill {
 	args := hostileListArgs(list, feedsOnly)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
@@ -255,7 +256,10 @@ func platformPillsFor(ctx context.Context, list, selected string, feedsOnly bool
 	link := func(eco string) string {
 		q := url.Values{}
 		if eco != "" {
-			q.Set("ecosystem", eco)
+			q.Set("eco", eco)
+		}
+		if source != "" {
+			q.Set("source", source)
 		}
 		if feedsOnly {
 			q.Set("feeds", "1")

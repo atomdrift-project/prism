@@ -1,10 +1,14 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/atomdrift-project/hopper/pkgparse"
 )
 
 // TestNormalizeSearch covers the ?q= canonicalization: trim, collapse internal
@@ -49,29 +53,37 @@ func TestNormalizeSearchLengthCap(t *testing.T) {
 	}
 }
 
-// TestNormalizeDomain covers the ?domain= canonicalization to the lowercase
-// eTLD+1 form hopper stores, and the drop-to-"" for anything that could never
-// match a stored value (so it can't fragment the cache with a dead filter).
-func TestNormalizeDomain(t *testing.T) {
+// TestListFilters covers the ?eco= and ?source= spelling every list page
+// takes: a canonical query renders, and any other spelling (an alias, a
+// registry host, the older ?ecosystem= and ?domain=, a value no filter could
+// match) is sent to the one address of its view.
+func TestListFilters(t *testing.T) {
 	tests := []struct {
-		name string
-		in   string
-		want string
+		name, query         string
+		wantEco, wantSource string
+		wantLocation        string // "" when the page renders
 	}{
-		{"lowercase", "GitHub.com", "github.com"},
-		{"trim", "  github.com  ", "github.com"},
-		{"punycode allowed", "xn--80ak6aa92e.com", "xn--80ak6aa92e.com"},
-		{"hyphen and digits", "cdn-3.example.org", "cdn-3.example.org"},
-		{"reject slash", "evil.com/path", ""},
-		{"reject space", "two words.com", ""},
-		{"reject nul", "evil\x00.com", ""},
-		{"reject underscore", "a_b.com", ""},
-		{"empty", "", ""},
+		{name: "none", query: ""},
+		{name: "canonical", query: "eco=vscode&source=openvsx", wantEco: "vscode", wantSource: "openvsx"},
+		{name: "an unknown ecosystem stays, to show nothing", query: "eco=zzz", wantEco: "zzz"},
+		{name: "ecosystem alias", query: "eco=npm", wantLocation: "/firehose?eco=javascript"},
+		{name: "source host", query: "source=open-vsx.org&page=2", wantLocation: "/firehose?page=2&source=openvsx"},
+		{name: "older spellings", query: "ecosystem=NPM&domain=npmjs.org", wantLocation: "/firehose?eco=javascript&source=npm"},
+		{name: "junk dropped", query: "eco=%2F%2Fevil&source=a%20b", wantLocation: "/firehose"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeDomain(tt.in); got != tt.want {
-				t.Errorf("normalizeDomain(%q) = %q, want %q", tt.in, got, tt.want)
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/firehose?"+tt.query, http.NoBody)
+			eco, source, ok := listFilters(w, r, "/firehose")
+			if tt.wantLocation != "" {
+				if ok || w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != tt.wantLocation {
+					t.Fatalf("got ok=%v %d %q, want a redirect to %q", ok, w.Code, w.Header().Get("Location"), tt.wantLocation)
+				}
+				return
+			}
+			if !ok || eco != tt.wantEco || source != tt.wantSource {
+				t.Errorf("got ok=%v eco=%q source=%q, want eco=%q source=%q", ok, eco, source, tt.wantEco, tt.wantSource)
 			}
 		})
 	}
@@ -177,8 +189,8 @@ func TestFeedCacheKeyCrossChannelConsistency(t *testing.T) {
 	argsFor := func(eco string, q url.Values) feedQueryArgs {
 		_, purlBase, purlVersion := normalizePURL(q.Get("purl"))
 		return feedQueryArgs{
-			ecosystem:   strings.ToLower(strings.Trim(eco, "/")),
-			domain:      normalizeDomain(q.Get("domain")),
+			ecosystem:   canonicalEcosystem(eco),
+			source:      pkgparse.FeedSource(q.Get("source")),
 			criticality: normalizeCriticality(q.Get("criticality")),
 			formula:     formulaFromQuery(q),
 			search:      normalizeSearch(q.Get("q")),
@@ -189,7 +201,7 @@ func TestFeedCacheKeyCrossChannelConsistency(t *testing.T) {
 
 	// Channel A: tidy, lowercase, canonical (what the JS buildURL emits).
 	a := argsFor("npm", url.Values{
-		"domain":      {"github.com"},
+		"source":      {"github.com"},
 		"criticality": {"hostile"},
 		"m":           {"CHO2"},
 		"q":           {"left-pad"},
@@ -198,8 +210,8 @@ func TestFeedCacheKeyCrossChannelConsistency(t *testing.T) {
 	// Channel B: same intent, hand-typed URL with messy casing, spacing,
 	// the ?formula= alias, uppercase ecosystem path, and a purl pasted
 	// without the pkg: scheme (which normalizePURL prepends).
-	b := argsFor("NPM", url.Values{
-		"domain":      {"GitHub.com"},
+	b := argsFor("NPM ", url.Values{
+		"source":      {"GitHub.com"},
 		"criticality": {"  Hostile "},
 		"formula":     {"CHO2"},
 		"q":           {"  Left-Pad  "},

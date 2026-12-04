@@ -125,9 +125,11 @@ func (rl *rateLimiter) limit(next http.Handler) http.Handler {
 //   - /file/{sha}/members|rum|wait|events|status: JS hydrations of a page already
 //     counted. Crawlers do not run JS, so these are not a scraper vector.
 //   - /_/health, /_/metrik, /_/challenge: probes and the challenge form.
+//   - /robots.txt, /.well-known/security.txt: a throttled crawler most needs
+//     to read the rules.
 func rateLimitExempt(path string) bool {
 	switch path {
-	case "/favicon.ico", "/_/health", "/_/metrik", "/_/challenge", "/_/stats":
+	case "/favicon.ico", "/robots.txt", "/.well-known/security.txt", "/_/health", "/_/metrik", "/_/challenge", "/_/stats":
 		return true
 	}
 	if strings.HasPrefix(path, "/static/") {

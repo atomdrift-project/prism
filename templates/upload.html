@@ -58,7 +58,7 @@
                     {{range .Pills}}<a class="pill" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}{{with .Count}} {{.}}{{end}}</a>{{end}}
                 </nav>
                 {{else if not .List}}
-                <form method="GET" action="{{if .SelectedEco}}/{{.SelectedEco}}/{{else}}/firehose{{end}}" class="filter-form" id="filter-form">
+                <form method="GET" action="/firehose" class="filter-form" id="filter-form">
                     <div class="field">
                         <label class="label" for="criticality">Crit</label>
                         <select name="criticality" id="criticality">
@@ -71,7 +71,7 @@
                     </div>
                     <div class="field">
                         <label class="label" for="ecosystem-filter">Ecosystem</label>
-                        <select id="ecosystem-filter">
+                        <select name="eco" id="ecosystem-filter">
                             <option value="" {{if not .SelectedEco}}selected{{end}}>Any</option>
                             {{range .Ecosystems}}
                             <option value="{{.}}" {{if eq $.SelectedEco .}}selected{{end}}>{{.}}</option>
@@ -79,11 +79,11 @@
                         </select>
                     </div>
                     <div class="field">
-                        <label class="label" for="domain-filter">Domain</label>
-                        <select name="domain" id="domain-filter">
-                            <option value="" {{if not .SelectedDomain}}selected{{end}}>Any</option>
-                            {{range .Domains}}
-                            <option value="{{.}}" {{if eq $.SelectedDomain .}}selected{{end}}>{{.}}</option>
+                        <label class="label" for="source-filter">Source</label>
+                        <select name="source" id="source-filter">
+                            <option value="" {{if not .SelectedSource}}selected{{end}}>Any</option>
+                            {{range .Sources}}
+                            <option value="{{.}}" {{if eq $.SelectedSource .}}selected{{end}}>{{.}}</option>
                             {{end}}
                         </select>
                     </div>
