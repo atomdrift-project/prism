@@ -535,7 +535,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 		row := &snapshot.Rows[i]
 		if row.Classification == "hostile" &&
 			!row.CreatedAt.Before(week.Start) && row.CreatedAt.Before(week.End) &&
-			falloutQualifies(row.Why, row.LLMGrade) && falloutTraceable(row.PURLBase, row.URLHost) &&
+			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
 			n++
 		}
@@ -585,13 +585,14 @@ func malwareSiteHost(host string) bool {
 
 // falloutQualifies gates a hostile catch into the log. Beyond the hostile
 // verdict (which the blend may reach on ML weight alone), the log shows a
-// catch only when the LLM interpretation pass ran, agreed the sample looks
-// hostile (its own grade), and left a summary to display — and only when the
-// catch is on-topic (falloutOffTopic, applied by each caller alongside this
-// bar). The nav badge (weeklyHostileCount) applies the same pair of gates so
-// its count never disagrees with the log the reader lands on.
-func falloutQualifies(why, llmGrade string) bool {
-	return why != "" && llmGrade == "hostile"
+// catch only when a review ruled it bad, or when the LLM interpretation pass
+// ran, agreed the sample looks hostile (its own grade), and left a summary to
+// display — and only when the catch is on-topic (falloutOffTopic, applied by
+// each caller alongside this bar). A reviewed catch with no summary shows its
+// top traits instead. The nav badge (weeklyHostileCount) applies the same
+// gates so its count never disagrees with the log the reader lands on.
+func falloutQualifies(why, llmGrade string, reviewedBad bool) bool {
+	return reviewedBad || why != "" && llmGrade == "hostile"
 }
 
 // malwareCorpusFeeds names the collector channels that are commodity-malware
@@ -800,7 +801,7 @@ func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerif
 		row := rows[i]
 		if row.Classification == "hostile" &&
 			!row.AnalyzedAt.Before(week.Start) && row.AnalyzedAt.Before(week.End) &&
-			falloutQualifies(row.Why, row.LLMGrade) && falloutTraceable(row.PURLBase, row.URLHost) &&
+			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			verified.matches(row.Corroborated) && !falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
 			out = append(out, row)
 		}

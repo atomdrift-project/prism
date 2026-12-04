@@ -592,10 +592,25 @@ func classNames(classes []int) []string {
 	return out
 }
 
-// feedRowFromStore maps one row of the store's feed onto prism's.
+// feedRowFromStore maps one row of the store's feed onto prism's. A review's
+// class takes precedence over atomscan's, as on the detail page
+// (hopper.LookupReview), and drops the scanners' confidence.
 func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 	why, grade, conf := r.LLMWhy, r.LLMClass, 0
+	class, reviewed := r.Class, true
+	switch r.Reviewed {
+	case hopper.ReviewGood:
+		class = "benign"
+	case hopper.ReviewBad:
+		class = "hostile"
+	default:
+		reviewed = false
+	}
 	switch {
+	case reviewed:
+		if why == "" {
+			grade = ""
+		}
 	case why != "" && r.LLMConf != nil:
 		conf = int(*r.LLMConf*100 + 0.5)
 	case why == "":
@@ -640,7 +655,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		SHA256:         sha,
 		SHA256Short:    shortSHA(sha),
 		Filename:       filename,
-		Classification: r.Class,
+		Classification: class,
 		Probability:    probability,
 		SuspiciousT:    0.65,
 		HostileT:       0.887,
@@ -664,6 +679,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		LLMGrade:       grade,
 		Corroborated:   r.Cited,
 		DualUse:        r.Label == hopper.ReviewDualUse,
+		ReviewedBad:    r.Reviewed == hopper.ReviewBad,
 		URLHost:        hostOfURL(r.URL),
 		AnalyzedAt:     r.CreatedAt,
 		AnalyzedDate:   feedDate(r.CreatedAt, now),

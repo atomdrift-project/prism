@@ -310,7 +310,8 @@ func TestFalloutJSONRowsKeepFullPURL(t *testing.T) {
 
 // TestBuildFalloutViewQualifies pins the gate: a hostile catch reaches the log
 // only when the LLM ran, left a summary, and graded the sample hostile itself
-// — a blended-hostile verdict the LLM downgraded (or never scored) stays off.
+// — a blended-hostile verdict the LLM downgraded (or never scored) stays off —
+// or when a review ruled it bad, which needs no LLM to agree.
 func TestBuildFalloutViewQualifies(t *testing.T) {
 	tune := func(pkg, why, grade string) feedRow {
 		r := hostileRow(shaN(byte(len(pkg))), "npm", "javascript", "O1(C)", pkg, time.Hour)
@@ -323,9 +324,12 @@ func TestBuildFalloutViewQualifies(t *testing.T) {
 		tune("no-llm-pass", "summary", ""),              // no LLM verdict at all
 		tune("llm-hostile", "summary", "hostile"),       // LLM agrees — qualifies
 	}
+	reviewed := tune("reviewed-bad", "", "") // no LLM pass, but a review ruled it bad — qualifies
+	reviewed.ReviewedBad = true
+	rows = append(rows, reviewed)
 	view := falloutTestView(rows, falloutTestNow, "")
-	if view.WeeklyCount != 1 {
-		t.Fatalf("WeeklyCount = %d, want 1 (llm-hostile only)", view.WeeklyCount)
+	if view.WeeklyCount != 2 {
+		t.Fatalf("WeeklyCount = %d, want 2 (llm-hostile and reviewed-bad)", view.WeeklyCount)
 	}
 	kept := map[string]bool{}
 	for _, day := range view.Days {
@@ -338,8 +342,10 @@ func TestBuildFalloutViewQualifies(t *testing.T) {
 			t.Errorf("%q should have been gated out of the log", pkg)
 		}
 	}
-	if !kept["llm-hostile"] {
-		t.Error("llm-hostile should have qualified for the log")
+	for _, pkg := range []string{"llm-hostile", "reviewed-bad"} {
+		if !kept[pkg] {
+			t.Errorf("%q should have qualified for the log", pkg)
+		}
 	}
 }
 

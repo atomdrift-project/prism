@@ -1029,7 +1029,10 @@ type feedRow struct {
 	// ShowVerdict labels the row with its verdict, for a list that mixes them.
 	ShowVerdict bool
 	// DualUse is hopper's dual-use review label.
-	DualUse     bool
+	DualUse bool
+	// ReviewedBad marks a file a review ruled bad (hopper's Served), which
+	// settles its verdict as hostile whatever the scanners said.
+	ReviewedBad bool
 	Downloads   int64
 	HostileT    float64
 	SuspiciousT float64
@@ -1413,6 +1416,8 @@ type cachedFeedSample struct {
 	TopTraits    []feedTrait
 	Conf         int
 	Corroborated bool
+	DualUse      bool // see feedRow
+	ReviewedBad  bool // see feedRow
 	Downloads    int64
 	Probability  float64
 	SuspiciousT  float64
@@ -3350,6 +3355,8 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			TopTraits:      sample.TopTraits,
 			LLMGrade:       sample.LLMGrade,
 			Corroborated:   sample.Corroborated,
+			DualUse:        sample.DualUse,
+			ReviewedBad:    sample.ReviewedBad,
 			URLHost:        sample.URLHost,
 			AnalyzedAt:     sample.CreatedAt,
 			AnalyzedDate:   feedDate(sample.CreatedAt, now),
@@ -3607,6 +3614,8 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			TopTraits:      row.TopTraits,
 			LLMGrade:       row.LLMGrade,
 			Corroborated:   row.Corroborated,
+			DualUse:        row.DualUse,
+			ReviewedBad:    row.ReviewedBad,
 			URLHost:        row.URLHost,
 			CreatedAt:      row.AnalyzedAt,
 		})

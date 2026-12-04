@@ -287,6 +287,28 @@ func TestCatalogFeed(t *testing.T) {
 	}
 }
 
+// A review's class takes precedence over atomscan's on a feed row, as on the
+// detail page, and drops the scanners' confidence; dual-use settles no class.
+func TestFeedRowReviewed(t *testing.T) {
+	llmConf := 0.9
+	for _, c := range []struct {
+		class, reviewed, want string
+		conf                  int
+	}{
+		{"hostile", "", "hostile", 90},
+		{"hostile", "good", "benign", 0},
+		{"benign", "bad", "hostile", 0},
+		{"hostile", "bad", "hostile", 0},
+		{"suspicious", "dual-use", "suspicious", 90},
+	} {
+		row := feedRowFromStore(&store.FeedRow{Class: c.class, Reviewed: c.reviewed, LLMWhy: "why", LLMConf: &llmConf}, time.Now())
+		if row.Classification != c.want || row.Conf != c.conf || row.ReviewedBad != (c.reviewed == "bad") {
+			t.Errorf("%s reviewed %q: %s at %d%% (reviewed bad %t), want %s at %d%%",
+				c.class, c.reviewed, row.Classification, row.Conf, row.ReviewedBad, c.want, c.conf)
+		}
+	}
+}
+
 // The Fallout week reads only what the log can show: a corpus file, whose only
 // URL is the malware site it was fetched from, is left in hopper, while the
 // package beside it is read.
@@ -551,5 +573,15 @@ func TestNameParts(t *testing.T) {
 		if got.Head != tt.head || got.Tail != tt.tail {
 			t.Errorf("NameParts(%q) = %q + %q, want %q + %q", tt.name, got.Head, got.Tail, tt.head, tt.tail)
 		}
+	}
+}
+
+// A review's marks survive the feed snapshot: Malware and Fallout render
+// from it, and the dual-use dot and the Fallout gate read them.
+func TestFeedSnapshotKeepsReview(t *testing.T) {
+	rows := []feedRow{{SHA256: testSHABare, DualUse: true}, {SHA256: testSHARow, ReviewedBad: true}}
+	got := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(rows)})
+	if len(got) != 2 || !got[0].DualUse || got[0].ReviewedBad || got[1].DualUse || !got[1].ReviewedBad {
+		t.Errorf("rows %+v", got)
 	}
 }
