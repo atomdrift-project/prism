@@ -158,29 +158,6 @@ func TestPURLFromSearchQuery(t *testing.T) {
 	}
 }
 
-// TestFormulaFromQueryUnifiesAliases locks in that ?m= and ?formula= produce
-// the same subscripted value, so the same formula via either alias (or either
-// casing of the digits) collapses to one stored value and one cache key.
-func TestFormulaFromQueryUnifiesAliases(t *testing.T) {
-	want := "CHO₂"
-	cases := []url.Values{
-		{"m": {"CHO2"}},
-		{"formula": {"CHO2"}},
-		{"m": {"CHO₂"}},                  // already subscripted
-		{"formula": {"CHO₂"}},            // legacy alias, already subscripted
-		{"m": {"  CHO2  "}},              // padded
-		{"m": {""}, "formula": {"CHO2"}}, // empty m falls back to formula
-	}
-	for _, v := range cases {
-		if got := formulaFromQuery(v); got != want {
-			t.Errorf("formulaFromQuery(%v) = %q, want %q", v, got, want)
-		}
-	}
-	if got := formulaFromQuery(url.Values{"formula": {"bad\x00formula"}}); strings.ContainsRune(got, 0) {
-		t.Errorf("formulaFromQuery leaked a NUL byte: %q", got)
-	}
-}
-
 // TestFeedCacheKeyCrossChannelConsistency is the core guarantee: the same
 // logical query, however it arrives (dropdown vs search box vs hand-typed URL,
 // with arbitrary casing and whitespace), must produce one cache key. We build
@@ -193,7 +170,6 @@ func TestFeedCacheKeyCrossChannelConsistency(t *testing.T) {
 			ecosystem:   canonicalEcosystem(eco),
 			source:      pkgparse.FeedSource(q.Get("source")),
 			criticality: normalizeCriticality(q.Get("criticality")),
-			formula:     formulaFromQuery(q),
 			search:      normalizeSearch(q.Get("q")),
 			purlBase:    purlBase,
 			purlVersion: purlVersion,
@@ -204,17 +180,15 @@ func TestFeedCacheKeyCrossChannelConsistency(t *testing.T) {
 	a := argsFor("npm", url.Values{
 		"source":      {"github.com"},
 		"criticality": {"hostile"},
-		"m":           {"CHO2"},
 		"q":           {"left-pad"},
 		"purl":        {"pkg:npm/lodash@4.17.21"},
 	})
 	// Channel B: same intent, hand-typed URL with messy casing, spacing,
-	// the ?formula= alias, uppercase ecosystem path, and a purl pasted
-	// without the pkg: scheme (which normalizePURL prepends).
+	// uppercase ecosystem path, and a purl pasted without the pkg: scheme
+	// (which normalizePURL prepends).
 	b := argsFor("NPM ", url.Values{
 		"source":      {"GitHub.com"},
 		"criticality": {"  Hostile "},
-		"formula":     {"CHO2"},
 		"q":           {"  Left-Pad  "},
 		"purl":        {"npm/lodash@4.17.21"},
 	})

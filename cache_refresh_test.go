@@ -10,7 +10,7 @@ import (
 
 // TestFeedPopularityTopRanks confirms the hot-tier tracker ranks by observed
 // traffic, collapses the source dimension into the plain ecosystem view, and
-// excludes one-off search/formula queries.
+// excludes one-off search queries.
 func TestFeedPopularityTopRanks(t *testing.T) {
 	p := &feedPopularity{counts: make(map[feedQueryArgs]uint64)}
 
@@ -22,13 +22,12 @@ func TestFeedPopularityTopRanks(t *testing.T) {
 	}
 	// A source-filtered npm visit folds into the plain npm/hostile view.
 	p.record(&feedQueryArgs{ecosystem: "npm", criticality: "hostile", source: "urlhaus"})
-	// Free-text and formula queries are never tracked.
+	// Free-text queries are never tracked.
 	p.record(&feedQueryArgs{search: "malware.js"})
-	p.record(&feedQueryArgs{formula: "C6H12O6"})
 
 	top := p.top(10)
 	if len(top) != 2 {
-		t.Fatalf("want 2 tracked pivots (search/formula excluded), got %d: %+v", len(top), top)
+		t.Fatalf("want 2 tracked pivots (search excluded), got %d: %+v", len(top), top)
 	}
 	if top[0].ecosystem != "npm" || top[0].criticality != "hostile" {
 		t.Errorf("top pivot = %+v, want npm/hostile (6 hits)", top[0])

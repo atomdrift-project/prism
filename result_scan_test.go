@@ -42,8 +42,8 @@ func TestResultPageFromRealScan(t *testing.T) {
 			t.Errorf("badge %+v: want a hostile finding described in words", b)
 		}
 	}
-	if !strings.Contains(string(data.Formula), "O") || !strings.Contains(data.FormulaQuery, "Eu2") {
-		t.Errorf("formula = %q / %q, want the scan's tiered formula", data.Formula, data.FormulaQuery)
+	if !strings.Contains(string(data.Formula), "O") || !strings.Contains(desubscriptFormula(string(data.Formula)), "Eu2") {
+		t.Errorf("formula = %q, want the scan's tiered formula", data.Formula)
 	}
 	// The drawing names behaviours, not rule ids: an atom is a trait directory
 	// truncated to maleculeDepth, and its hover text is that directory.
@@ -105,6 +105,9 @@ func TestResultPageFromRealScan(t *testing.T) {
 			t.Errorf("page missing %q", want)
 		}
 	}
+	if strings.Contains(page, "/firehose?m=") {
+		t.Error("page still links to disabled malecule search (/firehose?m=)")
+	}
 	if out := os.Getenv("PRISM_RENDER_OUT"); out != "" {
 		if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
 			t.Fatal(err)
@@ -165,6 +168,9 @@ func TestLnkInZipShowsEvidence(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
 		}
+	}
+	if strings.Contains(page, "/firehose?m=") {
+		t.Error("page still links to disabled malecule search (/firehose?m=)")
 	}
 	if out := os.Getenv("PRISM_LNK_OUT"); out != "" {
 		if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {

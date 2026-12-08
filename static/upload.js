@@ -38,7 +38,6 @@ function setAnalyzingStatus(fileName) {
 //   eco:<v>        → ?eco=<v>           (alias ecosystem:)
 //   source:<v>     → ?source=<v>        (where the bytes came from; alias domain:)
 //   feed:<v>       → ?feed=<v>          (a feed that reported it)
-//   m:<formula>    → ?m=<formula>       (alias malecule:, formula:)
 //   purl:<coord>   → ?purl=<coord>      (package identity; pkg: added by server)
 //   name:<name>    → ?name=<name>      (identity claim; rest of query, spaces OK)
 //   signer:<org>   → ?signer=<org>     (identity claim by signer; rest of query)
@@ -49,9 +48,6 @@ function setAnalyzingStatus(fileName) {
 // Mirror of composeSearchQuery() in main.go — keep the prefixes in sync.
 
 const SHA_RE = /^[a-f0-9]{64}$/i;
-// Heuristic for a chemical formula like "C6H12O6" or "NaCl" — starts with
-// a capital, then alternating element symbols and digit runs, no spaces.
-const FORMULA_RE = /^([A-Z][a-z]?\d*)+$/;
 // "any" is an explicit token: the server defaults a missing ?criticality=
 // to hostile, so the unfiltered view needs criticality=any in the URL.
 const CRIT_NAMES = new Set(["hostile", "suspicious", "benign", "any"]);
@@ -82,7 +78,6 @@ function parseQuery(text) {
     eco: "",
     source: "",
     feed: "",
-    m: "",
     q: "",
     sha: "",
     purl: "",
@@ -128,12 +123,6 @@ function parseQuery(text) {
         case "feed":
           out.feed = val.toLowerCase();
           continue;
-        case "m":
-        case "malecule":
-        case "molecule":
-        case "formula":
-          out.m = val;
-          continue;
         case "purl":
           // The value keeps any pkg: scheme (sliced after the first colon
           // only); the server prepends it when absent and canonicalizes.
@@ -154,13 +143,9 @@ function parseQuery(text) {
           continue;
       }
     }
-    // Bare token. SHA paste > formula heuristic > free text.
+    // Bare token. SHA paste > free text.
     if (SHA_RE.test(tok)) {
       out.sha = tok.toLowerCase();
-      continue;
-    }
-    if (!out.m && FORMULA_RE.test(tok) && /\d/.test(tok)) {
-      out.m = tok;
       continue;
     }
     free.push(tok);
@@ -180,7 +165,6 @@ function composeQueryString(parsed) {
   if (parsed.eco) parts.push(`eco:${parsed.eco}`);
   if (parsed.source) parts.push(`source:${parsed.source}`);
   if (parsed.feed) parts.push(`feed:${parsed.feed}`);
-  if (parsed.m) parts.push(`m:${parsed.m}`);
   if (parsed.q) parts.push(parsed.q);
   return parts.join(" ");
 }
@@ -196,7 +180,6 @@ function buildURL(parsed) {
   if (parsed.purl) url.searchParams.set("purl", parsed.purl);
   if (parsed.name) url.searchParams.set("name", parsed.name);
   if (parsed.signer) url.searchParams.set("signer", parsed.signer);
-  if (parsed.m) url.searchParams.set("m", parsed.m);
   if (parsed.q) url.searchParams.set("q", parsed.q);
   return url.toString();
 }

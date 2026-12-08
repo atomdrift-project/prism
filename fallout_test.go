@@ -38,7 +38,6 @@ func templateFuncsForTest() template.FuncMap {
 		"buildCommit":      func() string { return "abcdef0123456789" },
 		"buildCommitShort": func() string { return "abcde" },
 		"mul":              func(a, b float64) float64 { return a * b },
-		"formulaQuery":     func(s string) string { return s },
 		"deref": func(p *int) int {
 			if p == nil {
 				return 0

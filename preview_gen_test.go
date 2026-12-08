@@ -23,7 +23,6 @@ func TestGenerateContentPreview(t *testing.T) {
 		"buildCommit":      func() string { return "preview" },
 		"buildCommitShort": func() string { return "prev" },
 		"mul":              func(a, b float64) float64 { return a * b },
-		"formulaQuery":     func(s string) string { return s },
 		"deref": func(p *int) int {
 			if p == nil {
 				return 0

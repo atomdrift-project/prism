@@ -707,7 +707,6 @@ type resultData struct {
 	SHA256         string
 	Verdict        string
 	Formula        template.HTML
-	FormulaQuery   string // raw formula with subscript digits desubscripted, for ?m=… links
 	CSRFToken      string // signed CSRF token for operator actions (refresh)
 	Chrome         chrome // the shared header
 	// DownloadToken is a separate CSRF token bound to the "download" action.
@@ -849,12 +848,11 @@ type resultData struct {
 	Provenance []ProvenanceGroup
 	// Badges are the traits the header names outright; Summary is the line
 	// under the title; ShortProv is the rail's provenance; MaleculeSVG is the
-	// compound drawing; CompoundURL finds other samples with this formula.
+	// compound drawing.
 	Badges      []topTrait
 	Summary     string
 	ShortProv   []ProvenanceRow
 	MaleculeSVG template.HTML
-	CompoundURL string
 	// Parents lists archives that contain this file (extracted or unpacked
 	// members). Populated only on standalone child pages (non-archive views)
 	// so the user can navigate up to the archive context the file came from.
@@ -1305,12 +1303,11 @@ type feedPageData struct {
 	Lede        string // one line under it; may be empty
 	// List names the fixed hostile list the page is, "malware" or "review";
 	// empty on every other list.
-	List            string
-	SelectedSource  string
-	SelectedFeed    string
-	SelectedFormula string
-	SelectedCrit    string
-	SelectedQ       string
+	List           string
+	SelectedSource string
+	SelectedFeed   string
+	SelectedCrit   string
+	SelectedQ      string
 	// SelectedPURL is the canonical full PURL (pkg:type/name@version) behind an
 	// active purl: filter, echoed back into the search box; empty when unset.
 	SelectedPURL string
@@ -2118,7 +2115,6 @@ func main() {
 		"buildCommit":      func() string { return buildCommit },
 		"buildCommitShort": shortBuildCommit,
 		"mul":              func(a, b float64) float64 { return a * b },
-		"formulaQuery":     desubscriptFormula,
 		// deref unwraps an optional int so templates can compare it: html/template's
 		// eq/ne operate on basic kinds only and error on a raw *int, which aborts
 		// rendering mid-page. A nil pointer reads as 0 (no caller relies on that case).
@@ -2754,7 +2750,6 @@ type feedQueryArgs struct {
 	source      string
 	feed        string
 	criticality string
-	formula     string
 	// search resolves a bare package name to its indexed PURL identities first.
 	// If none exists, it falls back to a bounded filename-substring search.
 	// A full SHA is redirected to the file page before entering this pipeline.
@@ -2812,7 +2807,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 		traceable = "1"
 	}
 	return "feed-v18:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
-		":crit=" + a.criticality + ":formula=" + a.formula + ":feeds=" + feeds +
+		":crit=" + a.criticality + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
 		":label=" + a.label + ":xlabel=" + a.exceptLabels + ":sighted=" + sighted +
@@ -2970,9 +2965,6 @@ func feedDiagParams(a *feedQueryArgs) string {
 	}
 	if a.feed != "" {
 		parts = append(parts, "feed="+diagSafe(a.feed))
-	}
-	if a.formula != "" {
-		parts = append(parts, "formula="+diagSafe(a.formula))
 	}
 	if a.purlBase != "" {
 		parts = append(parts, "purl="+diagSafe(a.purlBase))
@@ -3229,11 +3221,6 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 			if !ok || !slices.Contains(classes, rowClass) {
 				continue
 			}
-		}
-		// The molecule is in each file's report, which a feed never reads, so
-		// a formula filter has nothing to match.
-		if args.formula != "" && row.Formula != args.formula {
-			continue
 		}
 		out.rows = append(out.rows, row)
 	}
@@ -3538,9 +3525,9 @@ const feedPopularityCap = 512
 var feedPopular = &feedPopularity{counts: make(map[feedQueryArgs]uint64)}
 
 // record bumps the visit count for the structured form of a, ignoring free-text
-// and source dimensions. A no-op for search/formula queries.
+// and source dimensions. A no-op for search queries.
 func (p *feedPopularity) record(a *feedQueryArgs) {
-	if a.search != "" || a.formula != "" {
+	if a.search != "" {
 		return
 	}
 	key := feedQueryArgs{
@@ -4624,7 +4611,7 @@ func ecosystemColor(eco string) string {
 // individual URL filters so the box reflects the page's current state on
 // load (and after non-JS form submissions). Mirror of parseQuery() in
 // upload.js — keep the key order and prefixes in sync.
-func composeSearchQuery(crit, purl string, f listFilter, formula, q string) string {
+func composeSearchQuery(crit, purl string, f listFilter, q string) string {
 	var parts []string
 	if crit != "" {
 		parts = append(parts, "crit:"+crit)
@@ -4644,9 +4631,6 @@ func composeSearchQuery(crit, purl string, f listFilter, formula, q string) stri
 	}
 	if f.feed != "" {
 		parts = append(parts, "feed:"+f.feed)
-	}
-	if formula != "" {
-		parts = append(parts, "m:"+desubscriptFormula(formula))
 	}
 	if q != "" {
 		parts = append(parts, q)
@@ -4708,7 +4692,7 @@ func claimTokenFromSearchQuery(q string) (key, value string, ok bool) {
 // answer. The fallout log reads week / ecosystem / verified; anything else in
 // this list belongs to the feed.
 func feedQueryPresent(q url.Values) bool {
-	for _, k := range [...]string{"q", "purl", "criticality", "domain", "m", "name", "signer", "feeds", "page"} {
+	for _, k := range [...]string{"q", "purl", "criticality", "domain", "name", "signer", "feeds", "page"} {
 		if q.Has(k) {
 			return true
 		}
@@ -4853,60 +4837,12 @@ func normalizeSearch(s string) string {
 	return q
 }
 
-// formulaFromQuery reads the cleave formula filter from either ?m= (the form
-// the search box emits) or the legacy ?formula= alias, and routes both through
-// the same subscripting so "CHO2" and "CHO₂" resolve to one stored value and
-// one cache key — formula is matched exactly. Chemical formulas carry no
-// whitespace, so internal spaces are stripped.
-func formulaFromQuery(values url.Values) string {
-	raw := values.Get("m")
-	if strings.TrimSpace(raw) == "" {
-		raw = values.Get("formula")
-	}
-	raw = sanitizeFilter(raw)
-	if raw == "" {
-		return ""
-	}
-	return resubscriptFormula(strings.ReplaceAll(raw, " ", ""))
-}
-
 func desubscriptFormula(formula string) string {
 	replacer := strings.NewReplacer(
 		"₀", "0", "₁", "1", "₂", "2", "₃", "3", "₄", "4",
 		"₅", "5", "₆", "6", "₇", "7", "₈", "8", "₉", "9",
 	)
 	return replacer.Replace(formula)
-}
-
-func resubscriptFormula(formula string) string {
-	var b strings.Builder
-	for _, r := range formula {
-		switch r {
-		case '0':
-			b.WriteRune('₀')
-		case '1':
-			b.WriteRune('₁')
-		case '2':
-			b.WriteRune('₂')
-		case '3':
-			b.WriteRune('₃')
-		case '4':
-			b.WriteRune('₄')
-		case '5':
-			b.WriteRune('₅')
-		case '6':
-			b.WriteRune('₆')
-		case '7':
-			b.WriteRune('₇')
-		case '8':
-			b.WriteRune('₈')
-		case '9':
-			b.WriteRune('₉')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 func handleFirehose(w http.ResponseWriter, r *http.Request) {
@@ -5271,23 +5207,22 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		}
 	}
 	data := feedPageData{
-		Chrome:          newChrome(r, ""),
-		FeedsOnly:       parseBoolQuery(query.Get("feeds")),
-		Nonce:           nonceFor(r),
-		StyleNonce:      styleNonceFor(r),
-		BuildCommit:     buildCommit,
-		SelectedEco:     ecosystem,
-		SelectedSource:  scope.filter.source,
-		SelectedFeed:    scope.filter.feed,
-		SelectedCrit:    crit,
-		SelectedFormula: formulaFromQuery(query),
-		SelectedQ:       normalizeSearch(searchRaw),
-		SelectedPURL:    purlCanonical,
-		Title:           "Firehose",
-		Heading:         "Firehose",
-		Lede:            "Every new file.",
-		HasHopper:       hopperStore.Load() != nil,
-		List:            scope.list,
+		Chrome:         newChrome(r, ""),
+		FeedsOnly:      parseBoolQuery(query.Get("feeds")),
+		Nonce:          nonceFor(r),
+		StyleNonce:     styleNonceFor(r),
+		BuildCommit:    buildCommit,
+		SelectedEco:    ecosystem,
+		SelectedSource: scope.filter.source,
+		SelectedFeed:   scope.filter.feed,
+		SelectedCrit:   crit,
+		SelectedQ:      normalizeSearch(searchRaw),
+		SelectedPURL:   purlCanonical,
+		Title:          "Firehose",
+		Heading:        "Firehose",
+		Lede:           "Every new file.",
+		HasHopper:      hopperStore.Load() != nil,
+		List:           scope.list,
 	}
 	data.Chrome.Refresh = query.Get("refresh") == "1"
 	if scope.list == "" && scope.purl == "" {
@@ -5309,7 +5244,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	if scope.list == "" {
 		data.SearchQuery = composeSearchQuery(
 			critToken, purlDisplayString(data.SelectedPURL), listFilter{data.SelectedEco, data.SelectedSource, data.SelectedFeed},
-			data.SelectedFormula, data.SelectedQ,
+			data.SelectedQ,
 		)
 	}
 	data.Chrome.Query = data.SearchQuery
@@ -5329,7 +5264,6 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		source:      data.SelectedSource,
 		feed:        data.SelectedFeed,
 		criticality: data.SelectedCrit,
-		formula:     data.SelectedFormula,
 		search:      searchTerm,
 		purlBase:    purlBase,
 		purlVersion: purlVersion,
@@ -8512,8 +8446,6 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		formula = "∅"
 	}
 	data.Formula = template.HTML(html.EscapeString(formula)) //nolint:gosec // html.EscapeString sanitizes the input before conversion
-	data.FormulaQuery = desubscriptFormula(formula)
-	data.CompoundURL = "/firehose?m=" + url.QueryEscape(data.FormulaQuery)
 	data.Badges = resultBadges(data.TopTraits, report.Files)
 	data.ShortProv = shortProvenance(data.Provenance)
 	// The drawing is the top-level file's own behaviours: an archive's members
