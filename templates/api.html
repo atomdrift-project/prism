@@ -15,7 +15,8 @@
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
-        .verb { color: var(--toxic-dark); font-weight: 600; }
+        .verb { display: inline-block; min-width: 44px; text-align: center; margin-right: 10px; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; background: var(--toxic-dim); color: var(--toxic-dark); border: 1px solid var(--toxic-border); }
+        .verb-post { background: #eff6ff; color: var(--blue); border-color: #bfdbfe; }
         .try { display: flex; flex-direction: column; gap: 12px; padding: 0 20px 20px; }
         .try + .try { border-top: 1px solid var(--rule); }
         .try-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -24,6 +25,20 @@
         .run { min-height: 44px; padding: 0 18px; border: 1px solid var(--toxic); border-radius: 8px; background: var(--toxic); color: var(--ink); font-family: inherit; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.2s; }
         .run:hover { background: var(--toxic-muted); border-color: var(--toxic-muted); }
         .run:disabled { background: #ffffff; border-color: var(--rule); color: var(--ink-light); cursor: progress; }
+        .table-wrap { overflow-x: auto; }
+        .api-table { width: 100%; border-collapse: collapse; }
+        .api-table tr { border-top: 1px solid var(--rule); transition: background 0.15s; }
+        .api-table tr:hover { background: var(--cream); }
+        .api-table td { padding: 12px 20px; vertical-align: middle; }
+        .api-table td:first-child { width: 1%; white-space: nowrap; padding-right: 28px; font-family: var(--mono); font-size: 13px; color: var(--ink); }
+        .api-table td:last-child { color: var(--ink-mid); }
+        .api-table a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--field); text-underline-offset: 3px; }
+        .api-table a:hover { color: var(--blue); text-decoration-color: var(--blue); }
+        .api-table tr.cta, .api-table tr.cta:hover { background: var(--toxic-dim); border-top-color: var(--toxic-border); box-shadow: inset 3px 0 0 var(--toxic-muted); }
+        .api-table tr.cta td { padding-block: 14px; color: var(--ink); font-weight: 500; }
+        .api-table tr.cta td:first-child { font-weight: 600; }
+        .api-table tr.cta a { color: var(--ink); font-weight: 600; text-decoration-color: var(--toxic-dark); }
+        .api-table tr.cta a:hover { color: var(--blue); text-decoration-color: var(--blue); }
     </style>
 </head>
 <body>
@@ -50,21 +65,29 @@
         </section>
         <section class="card">
             <h2>Full API</h2>
-            <ul class="kv">
-                <li><span><span class="verb">GET</span> <a href="https://api.atomdrift.org/#lookup-purl">api.atomdrift.org/v1/lookup?purl=pkg:npm/axios@1.19.0</a></span><span>Look up a package by PURL (batch up to 50).</span></li>
-                <li><span><span class="verb">GET</span> <a href="https://api.atomdrift.org/#lookup-url">api.atomdrift.org/v1/lookup?url=https://…</a></span><span>Look up an exact download URL.</span></li>
-                <li><span><span class="verb">POST</span> <a href="https://api.atomdrift.org/#analyze-purl">api.atomdrift.org/v1/analyze?purl=pkg:cargo/tokio@1.40.0</a></span><span>Analyze a PURL or <code>?url=</code> on demand (streams NDJSON).</span></li>
-                <li><span><span class="verb">POST</span> <a href="https://api.atomdrift.org/#content-upload">api.atomdrift.org/v1/analyze</a></span><span>Upload a file (<code>--data-binary @sample.tgz</code>, up to 100 MiB).</span></li>
-                <li><span><a href="https://api.atomdrift.org/">api.atomdrift.org</a></span><span>Full interactive reference — tokens, <code>?follow=</code>, and <code>?false_positive_budget=</code>.</span></li>
-            </ul>
+            <div class="table-wrap">
+                <table class="api-table" aria-label="Full API endpoints">
+                    <tbody>
+                        <tr><td><span class="verb">GET</span><a href="https://api.atomdrift.org/#lookup-purl">api.atomdrift.org/v1/lookup?purl=pkg:npm/axios@1.19.0</a></td><td>Look up by PURL (batch up to 50).</td></tr>
+                        <tr><td><span class="verb">GET</span><a href="https://api.atomdrift.org/#lookup-url">api.atomdrift.org/v1/lookup?url=https://…</a></td><td>Look up a download URL.</td></tr>
+                        <tr><td><span class="verb verb-post">POST</span><a href="https://api.atomdrift.org/#analyze-purl">api.atomdrift.org/v1/analyze?purl=pkg:cargo/tokio@1.40.0</a></td><td>Analyze a PURL or URL.</td></tr>
+                        <tr><td><span class="verb verb-post">POST</span><a href="https://api.atomdrift.org/#content-upload">api.atomdrift.org/v1/analyze</a></td><td>Upload a file (up to 100MB).</td></tr>
+                        <tr class="cta"><td><a href="https://api.atomdrift.org/">api.atomdrift.org</a></td><td><a href="https://api.atomdrift.org/">Full API documentation &rarr;</a></td></tr>
+                    </tbody>
+                </table>
+            </div>
         </section>
         <section class="card">
             <h2>Limits</h2>
-            <ul class="kv">
-                <li><span>1,024 requests a day (anonymous)</span><span>Per address, UTC day.</span></li>
-                <li><span>2,048 requests a day (<a href="https://console.atomdrift.com/">with token</a>)</span><span>Free Community plan, UTC day.</span></li>
-                <li><span>Need more?</span><span>Check out our <a href="https://console.atomdrift.com/plans">individual and team plans</a>, starting at $5/mo.</span></li>
-            </ul>
+            <div class="table-wrap">
+                <table class="api-table" aria-label="API limits">
+                    <tbody>
+                        <tr><td>1,024 requests a day (anonymous)</td><td>Per address, UTC day.</td></tr>
+                        <tr><td>2,048 requests a day (<a href="https://console.atomdrift.com/">with token</a>)</td><td>Free Community plan, UTC day.</td></tr>
+                        <tr class="cta"><td>Need more?</td><td>Check out our <a href="https://console.atomdrift.com/plans">individual and team plans</a>, starting at $5/mo.</td></tr>
+                    </tbody>
+                </table>
+            </div>
         </section>
     </main>
     {{template "footer" .}}

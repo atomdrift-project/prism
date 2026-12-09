@@ -380,6 +380,9 @@ func TestStaticPages(t *testing.T) {
 		`href="https://api.atomdrift.org/#lookup-url"`,
 		`href="https://api.atomdrift.org/#analyze-purl"`,
 		`href="https://api.atomdrift.org/#content-upload"`,
+		"Upload a file (up to 100MB).",
+		"Full API documentation",
+		`<tr class="cta"><td>Need more?</td>`,
 		`href="https://api.atomdrift.org/"`,
 	} {
 		if !strings.Contains(api, want) {
