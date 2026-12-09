@@ -49,15 +49,13 @@
             </div>
         </section>
         <section class="card">
-            <h2>Response</h2>
+            <h2>Full API</h2>
             <ul class="kv">
-                <li><span>status</span><span>analyzed, unanalyzed, unavailable</span></li>
-                <li><span>severity</span><span>benign, suspicious, hostile, unknown</span></li>
-                <li><span>fires_at</span><span>Tightest false-positive budget at which this is hostile. -1: never.</span></li>
-                <li><span>findings</span><span>At most three: id, crit, desc.</span></li>
-                <li><span>sha256</span><span>What was answered.</span></li>
-                <li><span>purl</span><span>Its package, when known.</span></li>
-                <li><span>engine_version, analyzed_at</span><span>Present when an engine ran.</span></li>
+                <li><span><span class="verb">GET</span> <a href="https://api.atomdrift.org/#lookup-purl">api.atomdrift.org/v1/lookup?purl=pkg:npm/axios@1.19.0</a></span><span>Look up a package by PURL (batch up to 50).</span></li>
+                <li><span><span class="verb">GET</span> <a href="https://api.atomdrift.org/#lookup-url">api.atomdrift.org/v1/lookup?url=https://…</a></span><span>Look up an exact download URL.</span></li>
+                <li><span><span class="verb">POST</span> <a href="https://api.atomdrift.org/#analyze-purl">api.atomdrift.org/v1/analyze?purl=pkg:cargo/tokio@1.40.0</a></span><span>Analyze a PURL or <code>?url=</code> on demand (streams NDJSON).</span></li>
+                <li><span><span class="verb">POST</span> <a href="https://api.atomdrift.org/#content-upload">api.atomdrift.org/v1/analyze</a></span><span>Upload a file (<code>--data-binary @sample.tgz</code>, up to 100 MiB).</span></li>
+                <li><span><a href="https://api.atomdrift.org/">api.atomdrift.org</a></span><span>Full interactive reference — tokens, <code>?follow=</code>, and <code>?false_positive_budget=</code>.</span></li>
             </ul>
         </section>
         <section class="card">
@@ -66,14 +64,6 @@
                 <li><span>1,024 requests a day (anonymous)</span><span>Per address, UTC day.</span></li>
                 <li><span>2,048 requests a day (<a href="https://console.atomdrift.com/">with token</a>)</span><span>Free Community plan, UTC day.</span></li>
                 <li><span>Need more?</span><span>Check out our <a href="https://console.atomdrift.com/plans">individual and team plans</a>, starting at $5/mo.</span></li>
-            </ul>
-        </section>
-        <section class="card">
-            <h2>Full API</h2>
-            <ul class="kv">
-                <li><span><span class="verb">GET</span> <a href="https://api.atomdrift.org/#lookup">api.atomdrift.org/v1/lookup</a></span><span>Look up by PURL, URL, or batch of up to 50.</span></li>
-                <li><span><span class="verb">POST</span> <a href="https://api.atomdrift.org/#analyze">api.atomdrift.org/v1/analyze</a></span><span>Analyze a package, URL, or uploaded file (up to 100 MiB).</span></li>
-                <li><span>Full reference</span><span><a href="https://api.atomdrift.org/">api.atomdrift.org</a> — tokens, follow policies, and false-positive budgets.</span></li>
             </ul>
         </section>
     </main>

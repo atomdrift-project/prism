@@ -376,15 +376,17 @@ func TestStaticPages(t *testing.T) {
 		"1,024 requests a day (anonymous)",
 		`2,048 requests a day (<a href="https://console.atomdrift.com/">with token</a>)`,
 		`href="https://console.atomdrift.com/plans"`,
-		`href="https://api.atomdrift.org/#lookup"`,
-		`href="https://api.atomdrift.org/#analyze"`,
+		`href="https://api.atomdrift.org/#lookup-purl"`,
+		`href="https://api.atomdrift.org/#lookup-url"`,
+		`href="https://api.atomdrift.org/#analyze-purl"`,
+		`href="https://api.atomdrift.org/#content-upload"`,
 		`href="https://api.atomdrift.org/"`,
 	} {
 		if !strings.Contains(api, want) {
 			t.Errorf("api page missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"429 quota_exceeded", "SHA-256 only"} {
+	for _, unwanted := range []string{"<h2>Response</h2>", "429 quota_exceeded", "SHA-256 only"} {
 		if strings.Contains(api, unwanted) {
 			t.Errorf("api page unexpectedly contains %q", unwanted)
 		}
