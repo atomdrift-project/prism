@@ -4,13 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {{template "favicon"}}
-    <title>API - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
+    <title>JSON API - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
     <link rel="canonical" href="/api" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="{{if isPublic}}OpenHash{{else}}litmus{{end}}" />
-    <meta property="og:title" content="API — {{if isPublic}}OpenHash{{else}}litmus{{end}}" />
-    <meta property="og:description" content="JSON. No key." />
-    <meta name="description" content="JSON. No key." />
+    <meta property="og:title" content="JSON API — {{if isPublic}}OpenHash{{else}}litmus{{end}}" />
+    <meta property="og:description" content="Single file shortcut. No API key necessary." />
+    <meta name="description" content="Single file shortcut. No API key necessary." />
     <meta name="twitter:card" content="summary" />
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
@@ -47,13 +47,12 @@
     <main class="page" id="main">
         <div class="page-head">
             <div>
-                <h1>API</h1>
-                <p class="lede">JSON. No key.</p>
+                <h1>JSON API</h1>
             </div>
         </div>
         <section class="card">
             <ul class="kv first">
-                <li><span><span class="verb">GET</span> {{.Links.SHA256}}{sha256}</span><span>One file.</span></li>
+                <li><span><span class="verb">GET</span>{{.Links.SHA256}}{sha256}</span><span>Single file shortcut. No API key necessary.</span></li>
             </ul>
             <div class="try" data-url="{{.Links.SHA256}}c2f4dc64aec4631540a568e88932b61daebbfb7e8281b812fa01b7215f9be9ea">
                 <div class="try-line">
@@ -68,6 +67,7 @@
             <div class="table-wrap">
                 <table class="api-table" aria-label="Full API endpoints">
                     <tbody>
+                        <tr><td><span class="verb">GET</span><a href="https://api.atomdrift.org/#lookup-sha256">api.atomdrift.org/v1/lookup?sha256={sha256}</a></td><td>Look up by SHA-256 (batch up to 50).</td></tr>
                         <tr><td><span class="verb">GET</span><a href="https://api.atomdrift.org/#lookup-purl">api.atomdrift.org/v1/lookup?purl=pkg:npm/axios@1.19.0</a></td><td>Look up by PURL (batch up to 50).</td></tr>
                         <tr><td><span class="verb">GET</span><a href="https://api.atomdrift.org/#lookup-url">api.atomdrift.org/v1/lookup?url=https://…</a></td><td>Look up a download URL.</td></tr>
                         <tr><td><span class="verb verb-post">POST</span><a href="https://api.atomdrift.org/#analyze-purl">api.atomdrift.org/v1/analyze?purl=pkg:cargo/tokio@1.40.0</a></td><td>Analyze a PURL or URL.</td></tr>

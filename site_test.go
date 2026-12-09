@@ -370,12 +370,15 @@ func TestStaticPages(t *testing.T) {
 
 	api := get("/api")
 	for _, want := range []string{
+		"<h1>JSON API</h1>",
+		"Single file shortcut. No API key necessary.",
 		sha256API + "{sha256}",
 		"/static/js/api.js",
 		`<a href="/api" aria-current="page">API</a>`,
 		"1,024 requests a day (anonymous)",
 		`2,048 requests a day (<a href="https://console.atomdrift.com/">with token</a>)`,
 		`href="https://console.atomdrift.com/plans"`,
+		`href="https://api.atomdrift.org/#lookup-sha256"`,
 		`href="https://api.atomdrift.org/#lookup-purl"`,
 		`href="https://api.atomdrift.org/#lookup-url"`,
 		`href="https://api.atomdrift.org/#analyze-purl"`,
