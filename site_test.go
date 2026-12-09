@@ -373,6 +373,9 @@ func TestStaticPages(t *testing.T) {
 		sha256API + "{sha256}",
 		"/static/js/api.js",
 		`<a href="/api" aria-current="page">API</a>`,
+		"1,024 requests a day (anonymous)",
+		"2,048 requests a day (with token)",
+		`href="https://console.atomdrift.com/plans"`,
 	} {
 		if !strings.Contains(api, want) {
 			t.Errorf("api page missing %q", want)
