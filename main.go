@@ -134,8 +134,8 @@ const (
 	// view at once. The 30-minute envelope keeps the long tail of distinct
 	// search terms cheap and gives the pre-cache loop a wide safety margin: at
 	// a 5-minute refresh, a hot key survives several missed ticks before it can
-	// expire. The high-traffic default and criticality views are kept fresher
-	// than this by refreshFeedCacheLoop.
+	// expire. The views people actually read are kept fresher than this by
+	// refreshFeedCacheLoop.
 	feedCacheTTL = 30 * time.Minute
 	// feedStaleTTL is how long a last-known-good snapshot stays servable as the
 	// degraded-mode fallback (feedStaleCache). It is much longer than
@@ -170,7 +170,17 @@ const (
 	// a degraded hopper-db can't pin a request goroutine indefinitely, and
 	// to give the circuit breaker a timely failure to trip on.
 	hopperQueryTimeout = 60 * time.Second
-	// The feed pre-cache runs in two tiers. The hot tier re-warms the views
+	// The live tier keeps the views the Atom feeds and the front page are cut
+	// from — the Malware list and the fallout week in progress — current. Every
+	// feedHeadInterval it re-reads their last feedHeadWindow and splices that
+	// over the cached rows, so a new catch shows within a minute at the cost
+	// of an hour's read; every feedLivePrecacheInterval it rebuilds them in
+	// full, which is what picks up a relabel, or a verdict that landed more
+	// than feedHeadWindow after its file arrived.
+	feedHeadInterval         = time.Minute
+	feedHeadWindow           = time.Hour
+	feedLivePrecacheInterval = 5 * time.Minute
+	// The rest of the feed pre-cache runs in two tiers. The hot tier re-warms the views
 	// people actually hit (the top feedHotPrecacheCount structured pivots, by
 	// observed traffic) every feedHotPrecacheInterval, so popular ecosystem and
 	// severity pages stay fresh. The static tier sweeps a fixed baseline set —
@@ -1016,7 +1026,10 @@ type feedRow struct {
 	// `llm.grade`). It is the LLM's opinion alone, before the blend that
 	// produces Classification — the fallout log gates on it so a catch shows
 	// only when the LLM itself agrees the sample looks hostile.
-	LLMGrade  string
+	LLMGrade string
+	// FiresAt is atomscan's level — lower is stricter, -1 is benign — nil
+	// when it gave none.
+	FiresAt   *int
 	TopTraits []feedTrait
 	Conf      int
 	// Corroborated marks a sample an external threat feed, scanner, blog, or
@@ -1031,6 +1044,12 @@ type feedRow struct {
 	// ReviewedBad marks a file a review ruled bad (hopper's Served), which
 	// settles its verdict as hostile whatever the scanners said.
 	ReviewedBad bool
+	// LabelBad marks a file hopper labels bad, by a review or a pool.
+	LabelBad bool
+	// Accusers counts the distinct sources whose malicious or suspicious claim
+	// names the file or its release (see accuses). Only a view that asks for
+	// it reads it (feedQueryArgs.accusers); it is zero everywhere else.
+	Accusers    int
 	Downloads   int64
 	HostileT    float64
 	SuspiciousT float64
@@ -1410,11 +1429,14 @@ type cachedFeedSample struct {
 	Why string
 	// LLMGrade is the LLM pass's own raw verdict; see feedRow.
 	LLMGrade     string
+	FiresAt      *int // see feedRow
 	TopTraits    []feedTrait
 	Conf         int
 	Corroborated bool
 	DualUse      bool // see feedRow
 	ReviewedBad  bool // see feedRow
+	LabelBad     bool // see feedRow
+	Accusers     int  // see feedRow
 	Downloads    int64
 	Probability  float64
 	SuspiciousT  float64
@@ -2787,6 +2809,10 @@ type feedQueryArgs struct {
 	// a coarse cut of what falloutTraceable admits. Fallout reads every
 	// hostile catch of a week, most of them corpus files it would drop anyway.
 	traceable bool
+	// accusers reads the cited suspicious files beside the classes criticality
+	// names, and counts every cited row's accusing sources (feedRow.Accusers):
+	// what the fallout log's grade (falloutGraded) needs.
+	accusers bool
 }
 
 // feedCacheKey produces a deterministic cache key from the feed-query
@@ -2806,12 +2832,16 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.traceable {
 		traceable = "1"
 	}
-	return "feed-v18:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	accusers := "0"
+	if a.accusers {
+		accusers = "1"
+	}
+	return "feed-v19:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
 		":label=" + a.label + ":xlabel=" + a.exceptLabels + ":sighted=" + sighted +
-		":traceable=" + traceable +
+		":traceable=" + traceable + ":accusers=" + accusers +
 		":from=" + timeKey(a.since) + ":to=" + timeKey(a.until)
 }
 
@@ -2993,6 +3023,9 @@ func feedDiagParams(a *feedQueryArgs) string {
 	if a.traceable {
 		parts = append(parts, "traceable=1")
 	}
+	if a.accusers {
+		parts = append(parts, "accusers=1")
+	}
 	if !a.since.IsZero() || !a.until.IsZero() {
 		parts = append(parts, "window="+timeKey(a.since)+".."+timeKey(a.until))
 	}
@@ -3161,28 +3194,48 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	if len(purls) > 0 {
 		q.Search, q.Names = "", purls
 	}
-	sightedQ := q // catalogFeedInWindow pages a windowed q in place
+	base := q // catalogFeedInWindow pages a windowed q in place
+	unwindowed := base.Since.IsZero() && base.Until.IsZero()
 	rows, truncated, err := catalogFeedInWindow(ctx, st, &q)
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
 	}
-	// admitted holds the rows the sightings ledger let in at a class the
-	// criticality filter below would otherwise drop.
-	var admitted map[string]bool
+	// admitted holds the rows let in at a class the criticality filter below
+	// would otherwise drop: by the sightings ledger, or for the grade to judge.
+	admitted := map[string]bool{}
 	if args.sighted {
-		extra, extraTruncated, err := loadSightedRows(ctx, st, &sightedQ)
+		extra, extraTruncated, err := loadSightedRows(ctx, st, &base)
 		if err != nil {
 			fail(err)
 			return feedFetch{}, err
 		}
-		admitted = make(map[string]bool, len(extra))
 		for i := range extra {
 			admitted[string(extra[i].SHA256)] = true
 		}
-		rows = mergeFeedRows(rows, extra, sightedQ.Since.IsZero() && sightedQ.Until.IsZero())
+		rows = mergeFeedRows(rows, extra, unwindowed)
 		truncated = truncated || extraTruncated
 		logger.Debug("feed: sighted rows merged", "sighted", len(extra), "rows", len(rows))
+	}
+	var accusers map[string]int
+	if args.accusers {
+		cq := base
+		cq.Cited, cq.Classes = true, classNames([]int{1})
+		extra, extraTruncated, err := catalogFeedInWindow(ctx, st, &cq)
+		if err != nil {
+			fail(err)
+			return feedFetch{}, err
+		}
+		for i := range extra {
+			admitted[string(extra[i].SHA256)] = true
+		}
+		rows = mergeFeedRows(rows, extra, unwindowed)
+		truncated = truncated || extraTruncated
+		if accusers, err = accuserCounts(ctx, st, rows); err != nil {
+			fail(err)
+			return feedFetch{}, err
+		}
+		logger.Debug("feed: accusers counted", "cited_suspicious", len(extra), "accused", len(accusers), "rows", len(rows))
 	}
 	dbBreaker.success()
 	recordDep(ctx, "hopper-db", "feed", "ok", feedStart)
@@ -3207,6 +3260,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		// feed shows is derivable from it, so there is no need to consult (and
 		// churn) the shared per-SHA result cache.
 		row := feedRowFromStore(&rows[i], now)
+		row.Accusers = accusers[string(rows[i].SHA256)]
 		// Belt-and-suspenders check that the row's class falls into the
 		// requested set even after hopper's SQL filter. The criticality
 		// argument may be a named band ("hostile") or a comparison
@@ -3244,52 +3298,111 @@ func loadSightedRows(ctx context.Context, st *store.Store, base *store.FeedQuery
 	if err != nil || len(rows) == 0 {
 		return nil, truncated, err
 	}
+	accused, err := accuserCounts(ctx, st, rows)
+	if err != nil {
+		return nil, truncated, err
+	}
+	kept := slices.DeleteFunc(rows, func(r store.FeedRow) bool {
+		return r.Label == "good" || accused[string(r.SHA256)] == 0
+	})
+	return kept, truncated, nil
+}
+
+// sightingBatch is how many subjects one ledger read asks about. hopper caps
+// a read at ledgerRowCap rows, so a batch stays well under it even when a
+// release is cited a dozen times over.
+const (
+	sightingBatch = 200
+	ledgerRowCap  = 4096 // hopper store's ledgerRows
+)
+
+// accuserCounts counts, for each cited row, the distinct sources whose
+// malicious or suspicious claim names its file or its release (see accuses),
+// keyed by raw sha256. An uncited row has no ledger rows to read; a row no
+// claim accuses has no entry.
+func accuserCounts(ctx context.Context, st *store.Store, rows []store.FeedRow) (map[string]int, error) {
 	subjects := make([]string, 0, 2*len(rows))
 	for i := range rows {
+		if !rows[i].Cited {
+			continue
+		}
 		subjects = append(subjects, hex.EncodeToString(rows[i].SHA256))
 		if strings.HasPrefix(rows[i].Name, "pkg:") {
 			subjects = append(subjects, rows[i].Name)
 		}
 	}
 	slices.Sort(subjects)
-	ledger, err := st.Sightings(ctx, slices.Compact(subjects))
-	if err != nil {
-		return nil, truncated, err
-	}
-	kept := rows[:0]
-	for i := range rows {
-		r := &rows[i]
-		if r.Label == "good" {
-			continue
+	subjects = slices.Compact(subjects)
+	ledger := make(map[string][]store.Sighting, len(subjects))
+	for batch := range slices.Chunk(subjects, sightingBatch) {
+		got, err := st.Sightings(ctx, batch)
+		if err != nil {
+			return nil, err
 		}
-		if accuses(ledger[hex.EncodeToString(r.SHA256)], "") || accuses(ledger[r.Name], r.Version) {
-			kept = append(kept, *r)
+		n := 0
+		for subject, claims := range got {
+			ledger[subject] = claims
+			n += len(claims)
+		}
+		if n >= ledgerRowCap {
+			logger.Warn("sightings: ledger read hit its row cap; counts may be short",
+				"subjects", len(batch), "rows", n)
 		}
 	}
-	return kept, truncated, nil
+	return countAccusers(rows, ledger), nil
 }
 
-// accuses reports whether a malicious or suspicious claim among claims names
-// the release at version. A digest claim names its one file. A package claim
-// counts when it covers every release (Affected empty or "*") or lists this version
-// exactly; a range needs the ledger's covers(), which a feed read does not
-// reach, so a range never admits a file here.
-func accuses(claims []store.Sighting, version string) bool {
-	for i := range claims {
-		g := &claims[i]
-		if g.Claim != "malicious" && g.Claim != "suspicious" {
+// countAccusers counts, for each cited row, the distinct sources among ledger
+// whose claim accuses its file or its release, keyed by raw sha256. ledger is
+// keyed by subject, as Store.Sightings returns it.
+func countAccusers(rows []store.FeedRow, ledger map[string][]store.Sighting) map[string]int {
+	counts := make(map[string]int)
+	for i := range rows {
+		r := &rows[i]
+		if !r.Cited {
 			continue
 		}
-		if !strings.HasPrefix(g.Subject, "pkg:") || g.Affected == "" || g.Affected == "*" {
-			return true
-		}
-		if version == "" {
-			continue
-		}
-		for v := range strings.SplitSeq(g.Affected, ",") {
-			if strings.TrimSpace(v) == version {
-				return true
+		var by []string
+		claims := ledger[hex.EncodeToString(r.SHA256)]
+		for j := range claims {
+			if accuses(&claims[j], "") {
+				by = append(by, claims[j].Source)
 			}
+		}
+		if strings.HasPrefix(r.Name, "pkg:") {
+			claims = ledger[r.Name]
+			for j := range claims {
+				if accuses(&claims[j], r.Version) {
+					by = append(by, claims[j].Source)
+				}
+			}
+		}
+		slices.Sort(by)
+		if n := len(slices.Compact(by)); n > 0 {
+			counts[string(r.SHA256)] = n
+		}
+	}
+	return counts
+}
+
+// accuses reports whether g is a malicious or suspicious claim naming the
+// release at version. A digest claim names its one file. A package claim
+// counts when it covers every release (Affected empty or "*") or lists this
+// version exactly; a range needs the ledger's covers(), which a feed read does
+// not reach, so a range never admits a file here.
+func accuses(g *store.Sighting, version string) bool {
+	if g.Claim != "malicious" && g.Claim != "suspicious" {
+		return false
+	}
+	if !strings.HasPrefix(g.Subject, "pkg:") || g.Affected == "" || g.Affected == "*" {
+		return true
+	}
+	if version == "" {
+		return false
+	}
+	for v := range strings.SplitSeq(g.Affected, ",") {
+		if strings.TrimSpace(v) == version {
+			return true
 		}
 	}
 	return false
@@ -3344,6 +3457,9 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Corroborated:   sample.Corroborated,
 			DualUse:        sample.DualUse,
 			ReviewedBad:    sample.ReviewedBad,
+			LabelBad:       sample.LabelBad,
+			FiresAt:        sample.FiresAt,
+			Accusers:       sample.Accusers,
 			URLHost:        sample.URLHost,
 			AnalyzedAt:     sample.CreatedAt,
 			AnalyzedDate:   feedDate(sample.CreatedAt, now),
@@ -3362,13 +3478,12 @@ var feedStaticPrecacheEcosystems = []string{
 }
 
 // feedPrecacheVariants enumerates the baseline feed views the static tier
-// sweeps: Malware (also the home page and the Atom feed), the unfiltered "any"
-// view, the criticality views, the feeds-only views, and each static
-// ecosystem's hostile view. The hot tier adds whatever pivots real traffic
-// favors; everything else is cached on demand.
+// sweeps: the unfiltered "any" view, the criticality views, the feeds-only
+// views, and each static ecosystem's hostile view. The live tier owns the
+// Malware list; the hot tier adds whatever pivots real traffic favors;
+// everything else is cached on demand.
 var feedPrecacheVariants = func() []feedQueryArgs {
 	v := []feedQueryArgs{
-		hostileListArgs(malwareList, false),
 		{criticality: "hostile"},
 		{},
 		{criticality: "suspicious"},
@@ -3383,16 +3498,127 @@ var feedPrecacheVariants = func() []feedQueryArgs {
 	return v
 }()
 
-// refreshFeedCacheLoop runs the two-tier feed pre-cache: a hot loop that keeps
-// the most-visited views fresh, and a static loop that sweeps the baseline set.
+// refreshFeedCacheLoop runs the feed pre-cache: a live loop that keeps the
+// Atom feeds and the front page current, a hot loop that keeps the
+// most-visited views fresh, and a static loop that sweeps the baseline set.
 // It is the single entry point launched at startup; each tier runs in its own
-// goroutine so a slow sweep in one can't stall the other.
+// goroutine so a slow sweep in one can't stall the others.
 func refreshFeedCacheLoop(ctx context.Context) {
 	if feedCache == nil {
 		return
 	}
+	go feedLivePrecacheLoop(ctx)
 	go feedHotPrecacheLoop(ctx)
 	feedStaticPrecacheLoop(ctx)
+}
+
+// liveFeedArgs are the views the live tier keeps current at now: the Malware
+// list, and every fallout week some reader's zone is in. That is the UTC week,
+// plus its neighbour while the zone padding still reaches across a Monday —
+// a reader west of UTC is in last week until Monday afternoon UTC, one far
+// east is in next week from Sunday morning.
+func liveFeedArgs(now time.Time) []feedQueryArgs {
+	live := []feedQueryArgs{hostileListArgs(malwareList, false)}
+	for _, days := range []int{-7, 0, 7} {
+		args := falloutWeekOf(now.AddDate(0, 0, days), now).snapshotArgs()
+		if !now.Before(args.since) && now.Before(args.until) {
+			live = append(live, args)
+		}
+	}
+	return live
+}
+
+// feedLivePrecacheLoop keeps liveFeedArgs current: a head splice every
+// feedHeadInterval, and a full rebuild every feedLivePrecacheInterval —
+// counted in ticks, not by the snapshot's age, since an entry built on one
+// tick is always a little younger than the interval at the next. A view with
+// no snapshot to splice into, or whose head read was cut short, is rebuilt in
+// full. Runs once immediately so the views are warm at startup.
+func feedLivePrecacheLoop(ctx context.Context) {
+	fullEvery := int(feedLivePrecacheInterval / feedHeadInterval)
+	ticker := time.NewTicker(feedHeadInterval)
+	defer ticker.Stop()
+	for tick := 0; ; tick++ {
+		now := time.Now().UTC()
+		live := liveFeedArgs(now)
+		for i := range live {
+			a := &live[i]
+			if tick%fullEvery != 0 {
+				spliced, err := spliceFeedHead(ctx, a, now)
+				if err != nil {
+					logger.Warn("feed head refresh failed", "key", feedCacheKey(a), "error", err)
+					continue
+				}
+				if spliced {
+					continue
+				}
+			}
+			if err := storeFeedSnapshot(ctx, a); err != nil {
+				logger.Warn("feed live pre-cache refresh failed", "key", feedCacheKey(a), "error", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// spliceFeedHead re-reads the rows of a's view that arrived in the last
+// feedHeadWindow and puts them in place of the cached snapshot's rows from
+// the same span, leaving the older rows as the last full build read them. The
+// two spans split on created_at exactly as hopper's since bound does, so no
+// row is lost or doubled. It reports false, changing nothing, when there is
+// no snapshot to splice into or the head read stopped short of its window.
+func spliceFeedHead(ctx context.Context, a *feedQueryArgs, now time.Time) (bool, error) {
+	key := feedCacheKey(a)
+	snap, found, err := feedCache.Get(ctx, key)
+	if err != nil || !found {
+		return false, nil //nolint:nilerr // a miss or a cache fault: the caller rebuilds in full
+	}
+	head := *a
+	if since := now.Add(-feedHeadWindow); since.After(head.since) {
+		head.since = since
+	}
+	fetch, err := loadFeedRowsFromHopper(ctx, &head)
+	if err != nil {
+		return false, err
+	}
+	if fetch.truncated {
+		return false, nil
+	}
+	rows := spliceFeedRows(cachedFeedSamplesFromRows(fetch.rows), snap.Rows, head.since, a.since.IsZero() && a.until.IsZero())
+	snap.Rows, snap.GeneratedAt = rows, time.Now()
+	if encoded, err := json.Marshal(snap); err == nil {
+		snap.Bytes = len(encoded)
+	}
+	if err := feedCache.SetTTL(ctx, key, snap, feedCacheTTLFor(a)); err != nil {
+		return false, err
+	}
+	if feedStaleCache != nil {
+		if err := feedStaleCache.SetTTL(context.WithoutCancel(ctx), key, snap, feedStaleTTL); err != nil {
+			logger.Debug("feed stale-cache store failed", "key", key, "error", err)
+		}
+	}
+	logger.Debug("feed head spliced", "key", key, "head", len(fetch.rows), "rows", len(rows))
+	return true, nil
+}
+
+// spliceFeedRows is head, every row created at or after since, followed by
+// the rows of old created before it. capped trims the result to feedLimit,
+// the length a view read without a window holds.
+func spliceFeedRows(head, old []cachedFeedSample, since time.Time, capped bool) []cachedFeedSample {
+	rows := slices.Grow(head, len(old))
+	for i := range old {
+		if old[i].CreatedAt.Before(since) {
+			rows = append(rows, old[i])
+		}
+	}
+	if capped && len(rows) > feedLimit {
+		rows = rows[:feedLimit]
+	}
+	return rows
 }
 
 // falloutPrecacheWeeks is how many weeks of the log are kept warm: the current
@@ -3405,10 +3631,10 @@ const falloutPrecacheWeeks = 4
 // point of the refresh is to survive a cache eviction, not to see new data.
 const falloutArchiveWarmAge = 12 * time.Hour
 
-// feedStaticPrecacheLoop sweeps feedPrecacheVariants — the frontpage, the
-// criticality views, and the static ecosystem list — every
-// feedStaticPrecacheInterval, refreshing any entry older than that. Runs once
-// immediately so the baseline is warm at startup.
+// feedStaticPrecacheLoop sweeps feedPrecacheVariants — the criticality views
+// and the static ecosystem list — every feedStaticPrecacheInterval, refreshing
+// any entry older than that, along with the fallout weeks behind the current
+// one. Runs once immediately so the baseline is warm at startup.
 func feedStaticPrecacheLoop(ctx context.Context) {
 	sweep := func() {
 		for i := range feedPrecacheVariants {
@@ -3417,33 +3643,21 @@ func feedStaticPrecacheLoop(ctx context.Context) {
 				logger.Warn("feed static pre-cache refresh failed", "key", feedCacheKey(v), "error", err)
 			}
 		}
-		// The fallout log's current week. It cannot live in the static list:
-		// the week it names moves every Monday. Warming it here is what lets
-		// the index page's badge read the count out of cache instead of
-		// building a week of rows on the request path — and what keeps the
-		// first visitor to the log off a cold loader.
-		// The current week and the handful behind it. The week query is the
-		// whole cost of a fallout render (14s cold on a busy archive week,
-		// against 6ms to build the view from its rows), and "‹ Older week" is
-		// the one link the page offers — so the reader who follows it should
-		// not be the one who pays for the query.
+		// The weeks behind the current one, which the live tier keeps. The
+		// week query is the whole cost of a fallout render (14s cold on a
+		// busy archive week, against 6ms to build the view from its rows),
+		// and "‹ Older week" is the one link the page offers — so the reader
+		// who follows it should not be the one who pays for the query. A
+		// finished week does not change, so it is warmed once and then left
+		// alone.
 		now := time.Now().UTC()
 		week := falloutWeekOf(now, now)
-		for i := range falloutPrecacheWeeks {
-			// The week in progress still gains rows, so it refreshes on the
-			// sweep interval. A finished week does not change, and its query
-			// costs 15-30 seconds, so it is warmed once and then left alone —
-			// re-running it every sweep would be pure load for an identical
-			// answer.
-			maxAge := feedStaticPrecacheInterval
-			if i > 0 {
-				maxAge = falloutArchiveWarmAge
-			}
+		for range falloutPrecacheWeeks - 1 {
+			week = falloutWeekOf(week.Start.AddDate(0, 0, -1), now)
 			args := week.snapshotArgs()
-			if err := refreshFeedCacheEntry(ctx, &args, maxAge); err != nil {
+			if err := refreshFeedCacheEntry(ctx, &args, falloutArchiveWarmAge); err != nil {
 				logger.Warn("fallout week pre-cache refresh failed", "key", feedCacheKey(&args), "error", err)
 			}
-			week = falloutWeekOf(week.Start.AddDate(0, 0, -1), now)
 		}
 	}
 	sweep()
@@ -3489,12 +3703,17 @@ func feedHotPrecacheLoop(ctx context.Context) {
 // through their own fido.Fetch path; both produce consistent snapshots, so the
 // rare duplicate hopper query is benign.
 func refreshFeedCacheEntry(ctx context.Context, a *feedQueryArgs, maxAge time.Duration) error {
-	key := feedCacheKey(a)
-	if snapshot, found, err := feedCache.Get(ctx, key); err == nil && found {
+	if snapshot, found, err := feedCache.Get(ctx, feedCacheKey(a)); err == nil && found {
 		if time.Since(snapshot.GeneratedAt) <= maxAge {
 			return nil
 		}
 	}
+	return storeFeedSnapshot(ctx, a)
+}
+
+// storeFeedSnapshot runs the live hopper query for a and caches the result.
+func storeFeedSnapshot(ctx context.Context, a *feedQueryArgs) error {
+	key := feedCacheKey(a)
 	snapshot, err := buildFeedSnapshot(ctx, a)
 	if err != nil {
 		return err
@@ -3603,6 +3822,9 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Corroborated:   row.Corroborated,
 			DualUse:        row.DualUse,
 			ReviewedBad:    row.ReviewedBad,
+			LabelBad:       row.LabelBad,
+			FiresAt:        row.FiresAt,
+			Accusers:       row.Accusers,
 			URLHost:        row.URLHost,
 			CreatedAt:      row.AnalyzedAt,
 		})

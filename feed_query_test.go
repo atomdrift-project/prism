@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestPackageSearchPURLs(t *testing.T) {
@@ -35,5 +36,46 @@ func TestPackageSearchPURLs(t *testing.T) {
 		if got := packageSearchPURLs(term, nil, nil); len(got) != 0 {
 			t.Errorf("free text %q produced identities %v", term, got)
 		}
+	}
+}
+
+// TestSpliceFeedRows checks that a head splice replaces exactly the span the
+// head read covers: a row the head no longer returns drops out, older rows
+// are kept as they were, and nothing is doubled.
+func TestSpliceFeedRows(t *testing.T) {
+	since := time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC)
+	row := func(sha string, at time.Time) cachedFeedSample {
+		return cachedFeedSample{SHA256: sha, CreatedAt: at}
+	}
+	old := []cachedFeedSample{
+		row("relabeled", since.Add(30*time.Minute)), // in the head span, gone from the head read
+		row("kept", since.Add(10*time.Minute)),      // in the head span, read again
+		row("boundary", since),                      // at since: the head's, by hopper's >= bound
+		row("older", since.Add(-time.Minute)),
+		row("oldest", since.Add(-time.Hour)),
+	}
+	head := []cachedFeedSample{
+		row("new", since.Add(50*time.Minute)),
+		row("kept", since.Add(10*time.Minute)),
+		row("boundary", since),
+	}
+	got := spliceFeedRows(head, old, since, false)
+	var shas []string
+	for i := range got {
+		shas = append(shas, got[i].SHA256)
+	}
+	if want := []string{"new", "kept", "boundary", "older", "oldest"}; !slices.Equal(shas, want) {
+		t.Errorf("spliced = %v, want %v", shas, want)
+	}
+
+	long := make([]cachedFeedSample, feedLimit)
+	for i := range long {
+		long[i] = row("old", since.Add(-time.Duration(i+1)*time.Second))
+	}
+	if got := spliceFeedRows(head, long, since, true); len(got) != feedLimit {
+		t.Errorf("capped splice = %d rows, want %d", len(got), feedLimit)
+	}
+	if got := spliceFeedRows(head, long, since, false); len(got) != feedLimit+len(head) {
+		t.Errorf("windowed splice = %d rows, want %d", len(got), feedLimit+len(head))
 	}
 }

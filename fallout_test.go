@@ -64,10 +64,10 @@ func uploadTemplateForTest(t *testing.T) *template.Template {
 	return tmpl
 }
 
-// hostileRow builds a row that clears the fallout gate (falloutQualifies): a
-// hostile verdict with an LLM summary and a hostile LLM grade, fetched from a
-// registry URL like every package catch. Tests that probe the gate itself
-// override Why/LLMGrade/URLHost.
+// hostileRow builds a row that clears the fallout gate (falloutQualifies and
+// falloutGraded): a hostile verdict atomscan fired at L1, with an LLM summary
+// and a hostile LLM grade, fetched from a registry URL like every package
+// catch. Tests that probe the gate itself override Why/LLMGrade/URLHost.
 func hostileRow(sha, eco, fileType, formula, pkg string, age time.Duration) feedRow {
 	return feedRow{
 		SHA256:         sha,
@@ -79,6 +79,7 @@ func hostileRow(sha, eco, fileType, formula, pkg string, age time.Duration) feed
 		Formula:        formula,
 		Why:            "exfiltrates credentials on install",
 		LLMGrade:       "hostile",
+		FiresAt:        new(1),
 		URLHost:        "registry.npmjs.org",
 		AnalyzedAt:     falloutTestNow.Add(-age),
 	}
@@ -991,5 +992,76 @@ func TestFormulaTiers(t *testing.T) {
 	}
 	if got := formulaTiers(""); got != nil {
 		t.Errorf("empty formula = %+v, want nil", got)
+	}
+}
+
+// TestLiveFeedArgs pins which fallout weeks the live pre-cache tier keeps
+// current: the UTC week always, and a neighbour only while some reader's zone
+// is still (or already) in it.
+func TestLiveFeedArgs(t *testing.T) {
+	tests := []struct {
+		name string
+		now  time.Time
+		want []string // week dates, after the Malware list
+	}{
+		{"midweek", time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC), []string{"2026-12-07"}},
+		{"monday morning, west still in last week", time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC), []string{"2026-11-30", "2026-12-07"}},
+		{"monday afternoon, every zone moved on", time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC), []string{"2026-12-07"}},
+		{"sunday noon, far east in next week", time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC), []string{"2026-12-07", "2026-12-14"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := liveFeedArgs(tc.now)
+			if len(got) != len(tc.want)+1 {
+				t.Fatalf("got %d views, want %d", len(got), len(tc.want)+1)
+			}
+			if malware := hostileListArgs(malwareList, false); feedCacheKey(&got[0]) != feedCacheKey(&malware) {
+				t.Errorf("first view = %q, want the Malware list", feedCacheKey(&got[0]))
+			}
+			for i, date := range tc.want {
+				day, err := time.Parse(falloutWeekLayout, date)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := falloutWeekOf(day, tc.now).snapshotArgs()
+				if feedCacheKey(&got[i+1]) != feedCacheKey(&want) {
+					t.Errorf("view %d = %q, want week %s", i+1, feedCacheKey(&got[i+1]), date)
+				}
+			}
+		})
+	}
+}
+
+// TestFalloutGraded pins the fallout grade: the fewer distinct sources accuse
+// a catch, the stricter atomscan's level must be, and a bad label needs none.
+func TestFalloutGraded(t *testing.T) {
+	tests := []struct {
+		name     string
+		class    string
+		level    *int
+		labelBad bool
+		accusers int
+		want     bool
+	}{
+		{"L3 alone", "hostile", new(3), false, 0, true},
+		{"L4 alone", "hostile", new(4), false, 0, false},
+		{"L5 with one accuser", "hostile", new(5), false, 1, true},
+		{"L6 with one accuser", "hostile", new(6), false, 1, false},
+		{"suspicious with two accusers", "suspicious", new(900), false, 2, true},
+		{"hostile with two accusers, no level", "hostile", nil, false, 2, true},
+		{"suspicious with one accuser", "suspicious", new(900), false, 1, false},
+		{"labelled bad, loose level", "hostile", new(25), true, 0, true},
+		{"labelled bad, no level", "hostile", nil, true, 0, true},
+		{"no level alone", "hostile", nil, false, 0, false},
+		{"benign sentinel with one accuser", "hostile", new(-1), false, 1, false},
+		{"benign class, labelled bad", "benign", new(1), true, 3, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := falloutGraded(tc.class, tc.level, tc.labelBad, tc.accusers); got != tc.want {
+				t.Errorf("falloutGraded(%q, %v, %v, %d) = %v, want %v",
+					tc.class, tc.level, tc.labelBad, tc.accusers, got, tc.want)
+			}
+		})
 	}
 }

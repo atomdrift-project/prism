@@ -160,6 +160,7 @@ func (w falloutWeek) snapshotArgs() feedQueryArgs {
 		criticality:  "hostile",
 		exceptLabels: "good",
 		traceable:    true,
+		accusers:     true,
 		since:        day.Add(-falloutZonePad),
 		until:        day.AddDate(0, 0, 7).Add(falloutZonePad),
 	}
@@ -503,7 +504,7 @@ func validTZName(s string) bool {
 // zone. It never builds: a miss means the week's snapshot is not warm yet, and
 // the callers — the index page's badge and the reliability gauges — must not
 // be the ones to pay for a week of hopper queries on the request path. The
-// pre-cache loop keeps this entry warm (see feedStaticPrecacheLoop), and the
+// pre-cache loop keeps this entry warm (see feedLivePrecacheLoop), and the
 // first visitor to the log builds it if it isn't.
 func falloutCurrentWeek(ctx context.Context, loc *time.Location) (cachedFeedSnapshot, falloutWeek, bool) {
 	now := time.Now().In(loc)
@@ -532,7 +533,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	n := 0
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
-		if row.Classification == "hostile" &&
+		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers) &&
 			!row.CreatedAt.Before(week.Start) && row.CreatedAt.Before(week.End) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
@@ -583,6 +584,41 @@ var malwareSites = []string{
 // gates so its count never disagrees with the log the reader lands on.
 func falloutQualifies(why, llmGrade string, reviewedBad bool) bool {
 	return reviewedBad || why != "" && llmGrade == "hostile"
+}
+
+// The fallout grade's level bars: how strict atomscan's level must be with no
+// accusing source behind it, and with one.
+const (
+	falloutLevelAlone   = 3
+	falloutLevelAccused = 5
+)
+
+// falloutGraded is the fallout log's detection bar, stricter than the
+// suspicious and hostile verdicts themselves: the less independent evidence
+// stands behind a catch, the stricter atomscan's level must be. A catch makes
+// the grade when it is
+//
+//   - labelled bad, or
+//   - accused by two or more distinct sources, or
+//   - accused by one and fired at falloutLevelAccused or stricter, or
+//   - fired at falloutLevelAlone or stricter.
+//
+// Only a suspicious or hostile catch is graded at all. A catch with no level
+// (none given, or the -1 benign sentinel) passes on its label or its accusers
+// alone. falloutQualifies, applied beside this, still asks the LLM to agree.
+func falloutGraded(class string, level *int, labelBad bool, accusers int) bool {
+	switch {
+	case class != "hostile" && class != "suspicious":
+		return false
+	case labelBad || accusers >= 2:
+		return true
+	case level == nil || *level < 0:
+		return false
+	case accusers == 1:
+		return *level <= falloutLevelAccused
+	default:
+		return *level <= falloutLevelAlone
+	}
 }
 
 // malwareCorpusFeeds names the collector channels that are commodity-malware
@@ -789,7 +825,7 @@ func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerif
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
 		row := rows[i]
-		if row.Classification == "hostile" &&
+		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers) &&
 			!row.AnalyzedAt.Before(week.Start) && row.AnalyzedAt.Before(week.End) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			verified.matches(row.Corroborated) && !falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {

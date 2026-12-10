@@ -43,13 +43,17 @@
 //
 // TTLs live in the const block near the top of main.go:
 //
-//   - feedCacheTTL        5 minutes (every feed query)
-//   - feedPrecacheInterval 90 seconds (how often the pre-warm loop ticks)
-//   - auxCacheTTL         5 minutes (report, parent archives)
+//   - feedCacheTTL               30 minutes (every feed query)
+//   - feedHeadInterval            1 minute (Malware list and fallout week in
+//     progress — the Atom feeds and the front page — re-read their last
+//     feedHeadWindow, 1 hour)
+//   - feedLivePrecacheInterval    5 minutes (the same views, rebuilt in full)
+//   - feedHotPrecacheInterval     5 minutes (most-requested pivots)
+//   - feedStaticPrecacheInterval 15 minutes (criticality and ecosystem views)
+//   - auxCacheTTL                24 hours (report, parent archives)
 //
-// The pre-warm goroutine (refreshFeedCacheLoop) only covers the high-
-// traffic feed variants (default + 3 criticalities). Everything else
-// caches on first request and stays for one TTL window.
+// The pre-warm goroutines (refreshFeedCacheLoop) cover only those views.
+// Everything else caches on first request and stays for one TTL window.
 //
 // If you find yourself wanting a query that can't fit this pattern, ask
 // before merging — the answer is almost always a new cache, not a

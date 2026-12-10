@@ -176,7 +176,9 @@ func writeAtomFeed(w http.ResponseWriter, r *http.Request, feed atomFeed, rows [
 		return
 	}
 	w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	// The live tier refreshes the rows every feedHeadInterval; a max-age no
+	// longer than that keeps a reader's cache from doubling their age.
+	w.Header().Set("Cache-Control", "public, max-age=60")
 	body := append([]byte(xml.Header), out...)
 	if _, err := w.Write(body); err != nil {
 		logger.Debug("atom feed: write failed", "feed", feed.Path, "error", err)

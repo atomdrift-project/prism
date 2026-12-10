@@ -612,3 +612,36 @@ func TestCatalogFPRPolicy(t *testing.T) {
 		t.Fatalf("display lost per-file policy: %+v", response)
 	}
 }
+
+// TestCountAccusers checks that a fallout catch's accusers are distinct
+// sources: a source counts once however many claims it files, about the digest
+// or the release, and a claim that accuses nothing (a vulnerability, another
+// release) counts not at all.
+func TestCountAccusers(t *testing.T) {
+	sha := bytes.Repeat([]byte{0xab}, 32)
+	digest := hex.EncodeToString(sha)
+	rows := []store.FeedRow{
+		{SHA256: sha, Name: "pkg:npm/evil", Version: "1.2.3", Cited: true},
+		{SHA256: bytes.Repeat([]byte{0xcd}, 32), Name: "pkg:npm/quiet", Cited: false},
+	}
+	ledger := map[string][]store.Sighting{
+		digest: {
+			{Subject: digest, Source: "aikido", Claim: "malicious"},
+			{Subject: digest, Source: "osm", Claim: "suspicious"},
+		},
+		"pkg:npm/evil": {
+			{Subject: "pkg:npm/evil", Source: "aikido", Claim: "malicious", Affected: "1.2.3"},  // aikido again
+			{Subject: "pkg:npm/evil", Source: "datadog", Claim: "malicious", Affected: "1.2.4"}, // another release
+			{Subject: "pkg:npm/evil", Source: "ghsa", Claim: "vulnerable"},                      // not an accusation
+			{Subject: "pkg:npm/evil", Source: "socket", Claim: "malicious", Affected: "*"},
+		},
+		"pkg:npm/quiet": {{Subject: "pkg:npm/quiet", Source: "aikido", Claim: "malicious"}},
+	}
+	got := countAccusers(rows, ledger)
+	if n := got[string(sha)]; n != 3 {
+		t.Errorf("accusers = %d, want 3 (aikido, osm, socket)", n)
+	}
+	if len(got) != 1 {
+		t.Errorf("counted %d rows, want only the cited one", len(got))
+	}
+}
