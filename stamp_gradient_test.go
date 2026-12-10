@@ -89,32 +89,38 @@ func TestStampGradientVersionDispatch(t *testing.T) {
 // badge. It mirrors scan::engine::level_confidence: 99% at L0, 60% at the
 // hostile cutoff (L25), 30% at the suspicious ceiling (L2500).
 func TestLevelConfidence(t *testing.T) {
-	cases := []struct {
+	legacy := []struct {
 		level *int
 		want  int
 	}{
 		{nil, 99},    // manual-threshold hostile
 		{new(-1), 0}, // benign sentinel
 		{new(0), 99}, // strictest cutoff; never 100
-		{new(1), 91},
-		{new(5), 78},
-		{new(10), 70},
-		{new(CriticalLevel), 60},
-		{new(CriticalLevel + 1), 60},
-		{new(100), 51},
-		{new(500), 40},
-		{new(suspiciousCeiling(CriticalLevel)), 30},
-		{new(5000), 25},
-		{new(gridMax), 15},
-		{new(50000), 10},
+		{new(CriticalLevel), 99},
+		{new(500), 82},
+		{new(suspiciousCeiling(CriticalLevel)), 29},
+		{new(gridMax), 1},
+		{new(50000), 1},
 	}
-	for _, c := range cases {
+	for _, c := range legacy {
 		if got := levelConfidence(c.level); got != c.want {
 			name := "nil"
 			if c.level != nil {
 				name = strconv.Itoa(*c.level)
 			}
 			t.Errorf("levelConfidence(%s) = %d, want %d", name, got, c.want)
+		}
+	}
+	calibrated := []struct {
+		level int
+		want  int
+	}{
+		{0, 99}, {188, 99}, {750, 97}, {1500, 93}, {3000, 82},
+		{6000, 63}, {12000, 37}, {24000, 17}, {65535, 4},
+	}
+	for _, c := range calibrated {
+		if got := levelConfidenceFor(&c.level, 6000); got != c.want {
+			t.Errorf("levelConfidenceFor(%d, 6000) = %d, want %d", c.level, got, c.want)
 		}
 	}
 }

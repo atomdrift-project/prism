@@ -187,12 +187,20 @@ func weakSighting(rec *hopper.LookupRecord) bool {
 // opinionFPR reads the producer's policy from the atomscan opinion summary.
 func opinionFPR(atom store.Opinion) (budget, ceilingMax int, calibrated bool) {
 	var policy struct {
+		Cutoff  *uint16 `json:"cutoff"`
 		Default *uint16 `json:"default_fpr"`
 	}
-	if json.Unmarshal(atom.Summary, &policy) != nil || policy.Default == nil {
+	if json.Unmarshal(atom.Summary, &policy) != nil {
 		return CriticalLevel, gridMax, false
 	}
-	return int(*policy.Default), maxFalsePositiveBudget, true
+	chosen := policy.Cutoff
+	if chosen == nil {
+		chosen = policy.Default
+	}
+	if chosen == nil {
+		return CriticalLevel, gridMax, false
+	}
+	return int(*chosen), maxFalsePositiveBudget, true
 }
 
 // assignedOpinionClass keeps explicit non-model evidence when nothing has
@@ -342,8 +350,12 @@ func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report [
 	}
 	ml := []mlFile{{ID: 0, L: level, Prob: prob(sample.Opinions["ml"])}}
 	displayClasses := map[int]int{}
+	defaultFPRs := map[int]int{}
 	if displayClass != nil {
 		displayClasses[0] = *displayClass
+	}
+	if rootDefault, _, ok := opinionFPR(sample.Opinions["atomscan"]); ok {
+		defaultFPRs[0] = rootDefault
 	}
 	for i := range members {
 		m := &members[i]
@@ -374,8 +386,11 @@ func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report [
 		member := memberLevel(opinions[m.ID])
 		ml = append(ml, mlFile{ID: id, L: member, Prob: prob(opinions[m.ID]["ml"])})
 		atom := opinions[m.ID]["atomscan"]
-		_, _, calibrated := opinionFPR(atom)
+		memberDefault, _, calibrated := opinionFPR(atom)
 		_, assigned := assignedOpinionClass(atom, member)
+		if calibrated {
+			defaultFPRs[id] = memberDefault
+		}
 		if calibrated || assigned {
 			displayClasses[id] = catalogClass(atom, member)
 		}
@@ -391,6 +406,9 @@ func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report [
 	section := map[string]any{"v": "7", "lvl": level, "files": ml}
 	if len(displayClasses) > 0 {
 		section["display_classes"] = displayClasses
+	}
+	if len(defaultFPRs) > 0 {
+		section["default_fprs"] = defaultFPRs
 	}
 	if mlOp, ok := sample.Opinions["ml"]; ok {
 		var m struct {

@@ -9469,6 +9469,7 @@ type litmusMlResponse struct {
 	Level          *int        `json:"-"` // v=5 only; kept for back-compat parsing
 	Classification int         `json:"-"`
 	DisplayClasses map[int]int `json:"-"`
+	DefaultFPRs    map[int]int `json:"-"`
 	Probability    float64     `json:"-"`
 	// RawClass is the model's *pre-interpretation* verdict — the most severe
 	// class across the per-route detection modules (`ml.mods[].cls`), before any
@@ -9492,6 +9493,7 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 		L              *int        `json:"lvl"`
 		OldL           *int        `json:"l"`
 		DisplayClasses map[int]int `json:"display_classes"`
+		DefaultFPRs    map[int]int `json:"default_fprs"`
 		V              string      `json:"v"`
 		Version        string      `json:"version"`
 		AnalyzedAt     string      `json:"analyzed_at"`
@@ -9567,14 +9569,19 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	r.AnalyzedAt = current.AnalyzedAt
 	r.Probability = current.Prob
 	r.DisplayClasses = current.DisplayClasses
+	r.DefaultFPRs = current.DefaultFPRs
 	r.L = current.L
 	r.Level = legacy.Level
 	r.Thresholds = legacy.Thresholds
 	r.Threshold = legacy.Threshold
+	rootDefaultFPR := CriticalLevel
+	if d, ok := r.DefaultFPRs[0]; ok {
+		rootDefaultFPR = d
+	}
 	if isCurrentWire(current.V, current.L) {
-		r.Confidence = levelConfidence(current.L)
+		r.Confidence = levelConfidenceFor(current.L, rootDefaultFPR)
 	} else {
-		r.Confidence = levelConfidence(legacy.Level)
+		r.Confidence = levelConfidenceFor(legacy.Level, rootDefaultFPR)
 	}
 
 	// Derive Classification from v6/v7 `L` when available; fall back to the
@@ -9605,7 +9612,11 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 			var conf *int
 			if f.L != nil {
 				memberClass = envelopeClass(f.L)
-				conf = new(levelConfidence(f.L))
+				memberDefault := rootDefaultFPR
+				if d, ok := r.DefaultFPRs[f.ID]; ok {
+					memberDefault = d
+				}
+				conf = new(levelConfidenceFor(f.L, memberDefault))
 			}
 			if c, ok := r.DisplayClasses[f.ID]; ok {
 				memberClass = c
@@ -9871,17 +9882,15 @@ func isCurrentWire(version string, level *int) bool {
 	return version == "6" || version == "7" || level != nil
 }
 
-// levelConfidence maps a level marker to the confidence percentage the
-// verdict badge shows: how sure a reader should be the file is hostile. It is
-// a projection of the level axis, not a model probability. Keep it in lockstep
-// with scan::engine::level_confidence: two log-scale segments meet at the
-// hostile cutoff, L0 = 99%, CriticalLevel = 60%, then 15 points per decade, so
-// the suspicious ceiling (L2500) reads 30%. 60% and up is hostile, 30% to 60%
-// suspicious. Nothing reads 100%.
+// levelConfidenceFor maps a firing marker and its bundle's default FPR to an
+// estimated hostile probability (1–99%) under a 0.1% (1-in-1,000) reference
+// base rate, derived from Bayes' rule with the ladder's 10%-per-recall-point
+// elasticity: P(hostile | L, Ld) = 1 / (1 + (L/10000) * sqrt(L/max(Ld, 1))).
+// Keep in lockstep with scan::engine::level_confidence_for. Nothing reads 100%.
 //
 // The stored ml.conf is ignored: envelopes written under the old ladder render
 // on this scale like fresh ones.
-func levelConfidence(level *int) int {
+func levelConfidenceFor(level *int, defaultFPR int) int {
 	switch {
 	case level == nil:
 		return 99 // hostile under manual thresholds: no level to place it by
@@ -9889,13 +9898,13 @@ func levelConfidence(level *int) int {
 		return 0
 	}
 	n := float64(*level)
-	var pct float64
-	if n <= CriticalLevel {
-		pct = 99 - 39*math.Log1p(n)/math.Log1p(CriticalLevel)
-	} else {
-		pct = 60 - 15*math.Log10(n/CriticalLevel)
-	}
+	ld := float64(max(defaultFPR, 1))
+	pct := 100.0 / (1.0 + (n/10000.0)*math.Sqrt(n/ld))
 	return int(min(max(math.Round(pct), 1), 99))
+}
+
+func levelConfidence(level *int) int {
+	return levelConfidenceFor(level, CriticalLevel)
 }
 
 // stampGradient picks the verdict-stamp gradient for one file, dispatching on

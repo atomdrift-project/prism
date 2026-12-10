@@ -186,7 +186,7 @@ func TestStoredResultFromFullUnconcluded(t *testing.T) {
 func TestStoredResultFromFullUsesModelDefault(t *testing.T) {
 	const sha = "0638f184fda2b090f38a8437b723233c2174ffac5085c59270f80dfae70f332f"
 	body := fullBody(t, "testdata/beamline-full-shell.ndjson")
-	body = bytes.Replace(body, []byte(`"scan":{`), []byte(`"scan":{"default_fpr":3000,`), 1)
+	body = bytes.Replace(body, []byte(`"scan":{`), []byte(`"scan":{"cutoff":3000,`), 1)
 	body = bytes.Replace(body, []byte(`"fires_at":-1`), []byte(`"fires_at":1000`), 1)
 	res, err := storedResultFromFull(body, "probe.sh", sha)
 	if err != nil {

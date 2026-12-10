@@ -31,15 +31,15 @@ const defaultFalsePositiveBudget = CriticalLevel
 
 // maxFalsePositiveBudget is the loosest budget a caller may ask for, as
 // beamline bounds it.
-const maxFalsePositiveBudget = 65535
+const maxFalsePositiveBudget = 32767
 
 // lookupAnswer is one artifact as beamline's /v1/lookup reports it. Fields
 // with nothing to say are omitted; findings is always present.
 type lookupAnswer struct {
-	FiresAt                *int `json:"fires_at,omitempty"`
-	DefaultFPR             *int `json:"default_fpr,omitempty"`
-	EffectiveFPR           *int `json:"effective_fpr,omitempty"`
-	UncorroboratedSighting bool `json:"uncorroborated_sighting,omitempty"`
+	FiresAt                *int     `json:"fires_at,omitempty"`
+	Cutoff                 *int     `json:"cutoff,omitempty"`
+	Likelihood             *float64 `json:"likelihood,omitempty"`
+	UncorroboratedSighting bool     `json:"uncorroborated_sighting,omitempty"`
 	// Reviewed is the review that settled the verdict, as hopper reports it;
 	// omitted when none did.
 	Reviewed      *hopper.LookupReview `json:"reviewed,omitempty"`
@@ -88,7 +88,7 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 	if err != nil || !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{
 			"code":    "invalid_false_positive_budget",
-			"message": "Supply one level (0–9), fpr or false_positive_budget (0–65535).",
+			"message": "Supply one level (0–9), fpr or false_positive_budget (0–32767).",
 		}})
 		return
 	}
@@ -98,7 +98,7 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 		"sha256", sha,
 		"status", a.Status,
 		"severity", a.Severity,
-		"budget", a.EffectiveFPR,
+		"cutoff", a.Cutoff,
 		"client_ip", clientIP(r),
 		"user_agent", r.UserAgent(),
 		"duration_ms", time.Since(start).Milliseconds(),
@@ -148,6 +148,33 @@ func (s fprSelection) budget(recommendation, maximum int) int {
 	}
 	shift := 5 - s.value
 	return min(maximum, max(1, (recommendation+(1<<(shift-1)))>>shift))
+}
+
+func hostileLikelihood(firesAt *int, defaultFPR int, reviewed *hopper.LookupReview, assigned, lone bool) *float64 {
+	if reviewed != nil {
+		switch reviewed.Label {
+		case hopper.ReviewBad:
+			v := 1.0
+			return &v
+		case hopper.ReviewGood:
+			v := 0.0
+			return &v
+		case hopper.ReviewDualUse:
+			return nil
+		}
+	}
+	if assigned || firesAt == nil {
+		return nil
+	}
+	if *firesAt < 0 {
+		if lone {
+			return nil
+		}
+		v := 0.0
+		return &v
+	}
+	v := float64(levelConfidenceFor(firesAt, defaultFPR)) / 100.0
+	return &v
 }
 
 // lookupRecord reads the record hopper's /v1/lookup serves for sha, gated by
@@ -224,7 +251,7 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 	recommendation, maximum, calibrated := opinionFPR(atom)
 	budget := selection.budget(recommendation, maximum)
 	if calibrated {
-		a.DefaultFPR, a.EffectiveFPR = &recommendation, &budget
+		a.Cutoff = &recommendation
 	}
 	a.FiresAt = rec.FiresAt
 	lone := weakSighting(rec)
@@ -232,7 +259,8 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 		a.FiresAt = rec.OwnFiresAt
 		a.UncorroboratedSighting = true
 	}
-	if _, assigned := assignedOpinionClass(atom, a.FiresAt); assigned && rec.Reviewed == nil && len(rec.RaisedBy) == 0 {
+	_, assigned := assignedOpinionClass(atom, a.FiresAt)
+	if assigned && rec.Reviewed == nil && len(rec.RaisedBy) == 0 {
 		a.Severity = atom.Class
 	} else if a.FiresAt != nil {
 		a.Severity = severityWithin(*a.FiresAt, budget, fprCeiling(budget, maximum))
@@ -247,6 +275,7 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 	if a.Reviewed != nil && a.Reviewed.Label == hopper.ReviewDualUse {
 		a.Severity = "dual-use"
 	}
+	a.Likelihood = hostileLikelihood(a.FiresAt, recommendation, a.Reviewed, assigned && len(rec.RaisedBy) == 0, lone)
 	a.EngineVersion = derefString(rec.EngineVersion)
 	a.AnalyzedAt = derefString(rec.AnalyzedAt)
 	for _, f := range rec.Findings {

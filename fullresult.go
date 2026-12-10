@@ -33,6 +33,7 @@ const fullResultVersion = 8
 type fullStamp struct {
 	At         time.Time `json:"at"`
 	Ruleset    string    `json:"ruleset"`
+	Cutoff     *uint16   `json:"cutoff"`
 	DefaultFPR *uint16   `json:"default_fpr"`
 }
 
@@ -132,10 +133,14 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 		if len(obj) == 0 || string(obj) == "null" || json.Unmarshal(obj, &o) != nil {
 			continue
 		}
-		if name == "atomscan" && stamp.DefaultFPR != nil {
+		chosen := stamp.Cutoff
+		if chosen == nil {
+			chosen = stamp.DefaultFPR
+		}
+		if name == "atomscan" && chosen != nil {
 			var summary map[string]json.RawMessage
 			if json.Unmarshal(obj, &summary) == nil {
-				summary["default_fpr"] = json.RawMessage(strconv.FormatUint(uint64(*stamp.DefaultFPR), 10))
+				summary["default_fpr"] = json.RawMessage(strconv.FormatUint(uint64(*chosen), 10))
 				if encoded, err := json.Marshal(summary); err == nil {
 					obj = encoded
 				}

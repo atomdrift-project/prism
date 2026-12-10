@@ -31,7 +31,7 @@ func TestPrepareResultDataV6Envelope(t *testing.T) {
 			ml:        `{"v":"6","prob":0.97,"l":50,"conf":90,"fs":[{"id":0,"prob":0.97,"l":50,"conf":90}]}`,
 			wantLevel: new(50),
 			wantClass: "hostile",
-			wantConf:  55, // from l; past the L25 anchor, so below 60
+			wantConf:  99, // Bayesian PPV at L50 with legacy default 25 (~99.3%, clamped to 99)
 		},
 		{
 			name:      "hostile via manual threshold (l == null)",
@@ -78,8 +78,8 @@ func TestPrepareResultDataV7Envelope(t *testing.T) {
 	if data.Level == nil || *data.Level != 50 {
 		t.Fatalf("Level = %v, want 50", data.Level)
 	}
-	if data.LevelConfidence != 55 {
-		t.Errorf("LevelConfidence = %d, want 55", data.LevelConfidence)
+	if data.LevelConfidence != 99 {
+		t.Errorf("LevelConfidence = %d, want 99", data.LevelConfidence)
 	}
 	if data.Formula != template.HTML("K") {
 		t.Errorf("Formula = %q, want K", data.Formula)

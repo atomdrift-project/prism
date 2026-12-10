@@ -88,8 +88,8 @@ func TestParseFPRSelection(t *testing.T) {
 		{"level=9", 5000, true},
 		{"level=0", 94, true},
 		{"fpr=0", 0, true},
-		{"false_positive_budget=65535", 65535, true},
-		{"fpr=65536", 0, false},
+		{"false_positive_budget=32767", 32767, true},
+		{"fpr=32768", 0, false},
 		{"fpr=", 0, false},
 		{"fpr=+1", 0, false},
 		{"fpr=2.5", 0, false},
@@ -114,12 +114,12 @@ func TestSHAAnswerUsesStoredFPRAndKeepsWeakSightingSuspicious(t *testing.T) {
 	for _, tt := range []struct {
 		preset int
 		want   string
-		budget int
 	}{
-		{4, "suspicious", 1500}, {5, "hostile", 3000},
+		{4, "suspicious"}, {5, "hostile"},
 	} {
 		got := answerAtPolicy(shaRouteTestSHA, rec, nil, atom, fprSelection{value: tt.preset, preset: true})
-		if got.Severity != tt.want || got.EffectiveFPR == nil || *got.EffectiveFPR != tt.budget {
+		if got.Severity != tt.want || got.Cutoff == nil || *got.Cutoff != 3000 ||
+			got.Likelihood == nil || *got.Likelihood != 0.81 {
 			t.Fatalf("level %d got %+v", tt.preset, got)
 		}
 	}
@@ -280,16 +280,15 @@ func TestSHARouteReadsFPRPolicyFromHopper(t *testing.T) {
 		"ml":      map[string]any{"outcome": "ok", "class": "suspicious", "fires_at": 1000, "prob": 0.9},
 	}}
 	body := bytes.Replace(resultBody(t, files, []string{report}), []byte(`"level":25`),
-		[]byte(`"default_fpr":3000`), 1)
+		[]byte(`"cutoff":3000`), 1)
 	writeResultBody(t, w, body)
 	for _, tc := range []struct {
 		query    string
-		budget   int
 		severity string
 	}{
-		{"", 3000, "hostile"},
-		{"?fpr=100", 100, "suspicious"},
-		{"?fpr=0", 0, "benign"},
+		{"", "hostile"},
+		{"?fpr=100", "suspicious"},
+		{"?fpr=0", "benign"},
 	} {
 		rr := httptest.NewRecorder()
 		newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/"+sha+tc.query, http.NoBody))
@@ -297,8 +296,8 @@ func TestSHARouteReadsFPRPolicyFromHopper(t *testing.T) {
 		if err := json.Unmarshal(rr.Body.Bytes(), &answer); err != nil {
 			t.Fatal(err)
 		}
-		if rr.Code != http.StatusOK || answer.DefaultFPR == nil || *answer.DefaultFPR != 3000 ||
-			answer.EffectiveFPR == nil || *answer.EffectiveFPR != tc.budget || answer.Severity != tc.severity {
+		if rr.Code != http.StatusOK || answer.Cutoff == nil || *answer.Cutoff != 3000 ||
+			answer.Likelihood == nil || *answer.Likelihood != 0.95 || answer.Severity != tc.severity {
 			t.Errorf("GET %s got %d %s", tc.query, rr.Code, rr.Body.String())
 		}
 	}
@@ -309,7 +308,7 @@ func TestLookupPreservesAssignedClassAcrossFPRs(t *testing.T) {
 	atom := store.Opinion{Class: "suspicious", FiresAt: &level,
 		Summary: json.RawMessage(`{"by":"floor","default_fpr":3000}`)}
 	rec := &hopper.LookupRecord{State: hopper.StateAnalyzed, FiresAt: &level}
-	for _, budget := range []int{0, 3000, 65535} {
+	for _, budget := range []int{0, 3000, 32767} {
 		a := answerAtPolicy("test", rec, nil, atom, fprSelection{value: budget})
 		if a.Severity != "suspicious" {
 			t.Fatalf("FPR %d yields %+v, want assigned suspicious", budget, a)
