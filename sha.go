@@ -25,10 +25,6 @@ import (
 // "unavailable" and left to retry.
 const lookupTimeout = 5 * time.Second
 
-// defaultFalsePositiveBudget is beamline's default false_positive_budget,
-// which is prism's hostile cutoff.
-const defaultFalsePositiveBudget = CriticalLevel
-
 // maxFalsePositiveBudget is the loosest budget a caller may ask for, as
 // beamline bounds it.
 const maxFalsePositiveBudget = 32767
@@ -36,10 +32,9 @@ const maxFalsePositiveBudget = 32767
 // lookupAnswer is one artifact as beamline's /v1/lookup reports it. Fields
 // with nothing to say are omitted; findings is always present.
 type lookupAnswer struct {
-	FiresAt                *int     `json:"fires_at,omitempty"`
-	Cutoff                 *int     `json:"cutoff,omitempty"`
-	Likelihood             *float64 `json:"likelihood,omitempty"`
-	UncorroboratedSighting bool     `json:"uncorroborated_sighting,omitempty"`
+	FiresAt    *int     `json:"fires_at,omitempty"`
+	Cutoff     *int     `json:"cutoff,omitempty"`
+	Likelihood *float64 `json:"likelihood,omitempty"`
 	// Reviewed is the review that settled the verdict, as hopper reports it;
 	// omitted when none did.
 	Reviewed      *hopper.LookupReview `json:"reviewed,omitempty"`
@@ -52,6 +47,8 @@ type lookupAnswer struct {
 	EngineVersion string               `json:"engine_version,omitempty"`
 	AnalyzedAt    string               `json:"analyzed_at,omitempty"`
 	Findings      []lookupFinding      `json:"findings"`
+	// UncorroboratedSighting is last only to keep the struct compact.
+	UncorroboratedSighting bool `json:"uncorroborated_sighting,omitempty"`
 }
 
 type lookupFinding struct {
@@ -260,11 +257,12 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 		a.UncorroboratedSighting = true
 	}
 	_, assigned := assignedOpinionClass(atom, a.FiresAt)
-	if assigned && rec.Reviewed == nil && len(rec.RaisedBy) == 0 {
-		a.Severity = atom.Class
-	} else if a.FiresAt != nil {
+	// An assigned class nobody reviewed or raised stands as atomscan put it;
+	// otherwise the level decides, and the class only when there is none.
+	pinned := assigned && rec.Reviewed == nil && len(rec.RaisedBy) == 0
+	if a.FiresAt != nil && !pinned {
 		a.Severity = severityWithin(*a.FiresAt, budget, fprCeiling(budget, maximum))
-	} else if atom.Class != "" {
+	} else if pinned || atom.Class != "" {
 		a.Severity = atom.Class
 	}
 	if lone && a.Severity != "hostile" {

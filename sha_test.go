@@ -305,8 +305,10 @@ func TestSHARouteReadsFPRPolicyFromHopper(t *testing.T) {
 
 func TestLookupPreservesAssignedClassAcrossFPRs(t *testing.T) {
 	level := 100
-	atom := store.Opinion{Class: "suspicious", FiresAt: &level,
-		Summary: json.RawMessage(`{"by":"floor","default_fpr":3000}`)}
+	atom := store.Opinion{
+		Class: "suspicious", FiresAt: &level,
+		Summary: json.RawMessage(`{"by":"floor","default_fpr":3000}`),
+	}
 	rec := &hopper.LookupRecord{State: hopper.StateAnalyzed, FiresAt: &level}
 	for _, budget := range []int{0, 3000, 32767} {
 		a := answerAtPolicy("test", rec, nil, atom, fprSelection{value: budget})

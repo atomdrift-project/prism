@@ -115,8 +115,15 @@ func TestLevelConfidence(t *testing.T) {
 		level int
 		want  int
 	}{
-		{0, 99}, {188, 99}, {750, 97}, {1500, 93}, {3000, 82},
-		{6000, 63}, {12000, 37}, {24000, 17}, {65535, 4},
+		{0, 99},
+		{188, 99},
+		{750, 97},
+		{1500, 93},
+		{3000, 82},
+		{6000, 63},
+		{12000, 37},
+		{24000, 17},
+		{65535, 4},
 	}
 	for _, c := range calibrated {
 		if got := levelConfidenceFor(&c.level, 6000); got != c.want {

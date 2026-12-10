@@ -971,8 +971,8 @@ type feedRow struct {
 	// discovery from a commodity-malware corpus (see malwareCorpusFeeds).
 	Feed string
 	// URLHost is the host hopper fetched the sample from, empty when it was
-	// only ever uploaded. The fallout log wants a URL or a PURL, and a URL
-	// from a malware download site does not count (falloutTraceable).
+	// only ever uploaded. The fallout log wants a PURL or a URL on one of
+	// forager's registries (falloutTraceable).
 	URLHost string
 	// Sources are where hopper says its bytes came from ("npm", "openvsx",
 	// "virusshare"), what ?source= matches; Feeds the feeds that reported it
@@ -2783,9 +2783,9 @@ type feedQueryArgs struct {
 	// feedsOnly restricts the stream to samples cited by external sources,
 	// independently of the sample's label or analysis verdict.
 	feedsOnly bool
-	// traceable has hopper keep only what falloutTraceable admits: a
-	// package, or a URL off the malwareSites. Fallout reads every hostile
-	// catch of a week, most of them corpus files it would drop anyway.
+	// traceable has hopper keep a package, or a URL off the malwareSites:
+	// a coarse cut of what falloutTraceable admits. Fallout reads every
+	// hostile catch of a week, most of them corpus files it would drop anyway.
 	traceable bool
 }
 

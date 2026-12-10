@@ -1,0 +1,262 @@
+# Source sites: the hosts forager collects packages and releases from.
+#
+# A Fallout catch with no PURL is listed only when hopper fetched it from one
+# of these (falloutTraceable). Anything else, such as a malware corpus, a bare
+# IP or a dropper's host on URLhaus, is no supply chain.
+#
+# Copied from forager's non-test sources (pkg/registry, pkg/goodfeed,
+# pkg/osimage, pkg/fedorarepo, pkg/vendor). Add a host here when forager gains
+# a source. Each entry is a bare lowercase host and covers its subdomains, so
+# list a registrable domain only when its owner controls every name under it;
+# otherwise list the exact host (github.io, google.com, microsoft.com).
+#
+# Left out on purpose: metadata and directory APIs (socket.dev, vulnetix,
+# winget.run, claudemarketplaces.com, crandb.r-pkg.org), archives that mirror
+# any URL (web.archive.org, archive.softwareheritage.org) and the malware
+# corpora (abuse.ch, tria.ge, malshare, virussign, virustotal, filescan).
+
+languages:
+  - anaconda.org
+  - clojars.org
+  - cpan.org
+  - cran.r-project.org
+  - crates.io
+  - go.dev
+  - golang.org
+  - hackage.haskell.org
+  - hex.pm
+  - jsr.io
+  - luarocks.org
+  - maven.org
+  - metacpan.org
+  - npmjs.com
+  - npmjs.org
+  - nuget.org
+  - packagist.org
+  - pub.dev
+  - pypi.org
+  - pythonhosted.org
+  - repo.maven.apache.org
+  - rubygems.org
+  - static.rust-lang.org
+  - rustup.rs
+  - nodejs.org
+  - bun.sh
+  - deno.com
+  - julialang.org
+
+# Registry mirrors forager falls back to.
+mirrors:
+  - cdn.jsdelivr.net
+  - gems.ruby-china.com
+  - goproxy.bj.bcebos.com
+  - goproxy.cn
+  - maven.aliyun.com
+  - packagist.kr
+  - proxy.golang.com.cn
+  - pypi.tuna.tsinghua.edu.cn
+  - r.cnpmjs.org
+  - registry.npmmirror.com
+  - rsproxy.cn
+  - unpkg.com
+
+code-hosts:
+  - github.com
+  - githubusercontent.com
+  - gitlab.com
+  - gitlab.manjaro.org
+  - sourceforge.net
+
+# Extension, plugin and app stores.
+marketplaces:
+  - addons.mozilla.org
+  - chocolatey.org
+  - chromewebstore.google.com
+  - clients2.google.com
+  - clients2.googleusercontent.com
+  - update.googleapis.com
+  - edge.microsoft.com
+  - microsoftedge.microsoft.com
+  - marketplace.cursorapi.com
+  - marketplace.visualstudio.com
+  - vsassets.io
+  - open-vsx.org
+  - plugins.jetbrains.com
+  - powershellgallery.com
+  - wordpress.org
+  - macupdate.com
+  - portableapps.com
+  - apps.apple.com
+  - swcdn.apple.com
+  - swscan.apple.com
+  - appflare.dev
+
+# Model, agent and infrastructure registries.
+registries:
+  - clawhub.ai
+  - comfy.org
+  - dify.ai
+  - huggingface.co
+  - ollama.ai
+  - ollama.com
+  - registry.modelcontextprotocol.io
+  - smithery.ai
+  - skills.sh
+  - terraform.io
+  - docker.com
+  - docker.io
+  - ghcr.io
+  - central.sonatype.com
+
+# OS package repositories and install images.
+os:
+  - 9front.org
+  - alpinelinux.org
+  - almalinux.org
+  - amazonlinux.com
+  - archlinux.org
+  - brew.sh
+  - debian.org
+  - devuan.org
+  - dragonflybsd.org
+  - fedoraproject.org
+  - flatcar-linux.net
+  - flatcar.org
+  - freebsd.org
+  - gentoo.org
+  - getsol.us
+  - ghostbsd.org
+  - gnu.org
+  - ibiblio.org
+  - kali.org
+  - kde.org
+  - macports.org
+  - netbsd.org
+  - nixos.org
+  - omnios.org
+  - openbsd.org
+  - openindiana.org
+  - opensuse.org
+  - packages.broadcom.com
+  - parrot.sh
+  - pkgbuild.com
+  - proxmox.com
+  - qubes-os.org
+  - raspberrypi.com
+  - raspberrypi.org
+  - redox-os.org
+  - rockylinux.org
+  - rpmfusion.org
+  - slackware.com
+  - snapcraft.io
+  - stream.centos.org
+  - tails.net
+  - ubuntu.com
+  - voidlinux.org
+  - wolfi.dev
+  - yum.oracle.com
+  - cachyos.org
+  - mirror.alpix.eu
+  - mirrors.aliyun.com
+  - mirrors.bfsu.edu.cn
+  - mirrors.cloud.tencent.com
+  - mirror.nju.edu.cn
+  - mirrors.kernel.org
+  - mirrors.edge.kernel.org
+  - mirrors.mit.edu
+  - mirrors.rit.edu
+  - mirrors.tuna.tsinghua.edu.cn
+  - mirrors.ustc.edu.cn
+  - repo.huaweicloud.com
+  - www.microsoft.com
+  - ov-df.microsoft.com
+  - vlscppe.microsoft.com
+
+# Upstream vendors forager probes for releases (pkg/vendor).
+vendors:
+  - 7-zip.org
+  - adoptium.net
+  - angryip.org
+  - audacityteam.org
+  - beekeeperstudio.io
+  - bits.avcdn.net
+  - bitwarden.com
+  - ccleaner.com
+  - conemu.github.io
+  - cpuid.com
+  - cutter.re
+  - cyberduck.io
+  - dbeaver.io
+  - element.io
+  - etcher.balena.io
+  - freemacsoft.net
+  - frida.re
+  - getfoundry.sh
+  - ghidra-sre.org
+  - ghostty.org
+  - gitforwindows.org
+  - handbrake.fr
+  - helix-editor.com
+  - hugovk.github.io
+  - hwinfo.com
+  - iina.io
+  - insomnia.rest
+  - iperf.fr
+  - iterm2.com
+  - jan.ai
+  - k3d.io
+  - keepassxc.org
+  - khoj.dev
+  - kind.sigs.k8s.io
+  - lapce.dev
+  - librehardwaremonitor.org
+  - mattermost.com
+  - minikube.sigs.k8s.io
+  - mpv.io
+  - mremoteng.org
+  - mullvad.net
+  - multipass.run
+  - netnewswire.com
+  - nmap.org
+  - nomic.ai
+  - notepad-plus-plus.org
+  - npcap.com
+  - nssm.cc
+  - obsproject.com
+  - orbstack.dev
+  - owasp-amass.github.io
+  - paradigmxyz.github.io
+  - peazip.github.io
+  - pinokio.computer
+  - podman-desktop.io
+  - projectdiscovery.io
+  - protonvpn.com
+  - proxyman.com
+  - qbittorrent.org
+  - rada.re
+  - rancherdesktop.io
+  - ranchero.com
+  - rclone.org
+  - rectangleapp.com
+  - rizin.re
+  - rufus.ie
+  - sigmaprime.io
+  - signal.org
+  - sqlitebrowser.org
+  - systeminformer.sourceforge.io
+  - tabby.sh
+  - tableplus.com
+  - tailscale.com
+  - telegram.org
+  - unetbootin.github.io
+  - usebruno.com
+  - vagrantup.com
+  - ventoy.net
+  - videolan.org
+  - virustotal.github.io
+  - winmerge.org
+  - winscp.net
+  - wireshark.org
+  - x64dbg.com
+  - zaproxy.org
+  - zed.dev

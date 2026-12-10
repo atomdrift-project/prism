@@ -593,8 +593,10 @@ func TestFeedSnapshotKeepsReview(t *testing.T) {
 
 func TestCatalogFPRPolicy(t *testing.T) {
 	level := 1000
-	atom := store.Opinion{Class: "suspicious", FiresAt: &level,
-		Summary: json.RawMessage(`{"default_fpr":3000}`)}
+	atom := store.Opinion{
+		Class: "suspicious", FiresAt: &level,
+		Summary: json.RawMessage(`{"default_fpr":3000}`),
+	}
 	if got := catalogClass(atom, verdictLevel(atom, nil)); got != 2 {
 		t.Fatalf("at the bundle default, got class %d, want hostile", got)
 	}

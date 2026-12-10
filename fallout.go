@@ -31,7 +31,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -543,19 +542,24 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	return n
 }
 
-// falloutTraceable reports a catch someone else can trace: a package with a
-// PURL, or a file fetched from a URL. A sighting alone does not count: the
-// sightings ledger also cites reconstructions, so it is too noisy to vouch for
-// anything in the wild. Neither does a URL on a malware download site: that is
-// where a collector picked the file up by hash, not where anyone published it.
-// A PURL still admits such a file, since a registry did publish it.
+// falloutTraceable reports a catch someone else can trace to a supply chain:
+// a package with a PURL, or a file fetched from one of the registries,
+// mirrors or vendor sites forager collects from (sourceSites). A sighting alone does not
+// count: the sightings ledger also cites reconstructions, so it is too noisy
+// to vouch for anything in the wild. Neither does any other URL: a malware
+// download site is where a collector picked the file up by hash, and a bare
+// IP or a dropper's host (URLhaus) is where a botnet serves its payload, not
+// where anyone published a package.
 func falloutTraceable(purlBase, urlHost string) bool {
-	return purlBase != "" || urlHost != "" && !malwareSiteHost(urlHost)
+	return purlBase != "" || hostUnder(urlHost, sourceSites)
 }
 
 // malwareSites are the malware download sites: the corpora forager pulls
 // samples from by hash (see malwareCorpusFeeds), and the other public sample
-// stores. Each entry covers its subdomains.
+// stores. hopper drops their URLs before prism sees a row (FeedQuery's
+// UntracedHosts), which keeps the bulk of a week's corpus files off the wire;
+// falloutTraceable then admits only sourceSites. Each entry covers its
+// subdomains.
 var malwareSites = []string{
 	"abuse.ch", // MalwareBazaar, URLhaus
 	"filescan.io",
@@ -567,20 +571,6 @@ var malwareSites = []string{
 	"virussign.com",
 	"virustotal.com",
 	"vx-underground.org",
-}
-
-// malwareSiteHost reports whether host is, or is under, a malware download site.
-func malwareSiteHost(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	for _, site := range malwareSites {
-		if host == site || strings.HasSuffix(host, "."+site) {
-			return true
-		}
-	}
-	return false
 }
 
 // falloutQualifies gates a hostile catch into the log. Beyond the hostile

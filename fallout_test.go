@@ -251,10 +251,11 @@ func TestFalloutNeedsAPURLOrURL(t *testing.T) {
 	}
 }
 
-// A URL on a malware download site is where a collector picked the file up by
-// hash, so it does not put a catch in the log. A PURL still does. The URLs are
-// the ones forager records for each corpus.
-func TestFalloutDropsMalwareSiteURLs(t *testing.T) {
+// Only a URL on one of forager's registries puts a catch in the log. A
+// malware download site is where a collector picked the file up by hash, and
+// a botnet's own host (the Mirai MIPS build at 5.231.240.207 that URLhaus
+// listed) is no supply chain. A PURL still counts.
+func TestFalloutKeepsOnlySourceURLs(t *testing.T) {
 	var rows []feedRow
 	for i, raw := range []string{
 		"https://mb-api.abuse.ch/api/v1/",
@@ -266,24 +267,43 @@ func TestFalloutDropsMalwareSiteURLs(t *testing.T) {
 		"https://www.filescan.io/api/files/" + shaN(0) + "?type=base64",
 		"https://data.reversinglabs.com/api/oss/community/v2/free",
 		"https://MB-API.ABUSE.CH:443/api/v1/",
+		"http://5.231.240.207/bins/mips",
+		"https://notnpmjs.org/x.tgz", // shares a suffix, not the registry
+		"https://npmjs.org.evil.example/x.tgz",
+		"https://evil.github.io/x.tgz", // github.io is listed per project
 	} {
-		r := hostileRow(shaN(byte(i)), "", "tar.gz", "O1(C)", "corpus", time.Hour)
+		r := hostileRow(shaN(byte(i)), "", "tar.gz", "O1(C)", "dropped", time.Hour)
 		r.URLHost = hostOfURL(raw)
 		rows = append(rows, r)
 	}
-	published := hostileRow(shaN(10), "npm", "javascript", "O1(C)", "published", time.Hour)
-	lookalike := hostileRow(shaN(11), "", "tar.gz", "O1(C)", "lookalike", time.Hour)
-	lookalike.URLHost = "notabuse.ch" // shares a suffix, not the site
-	packaged := hostileRow(shaN(12), "npm", "javascript", "O1(C)", "packaged", time.Hour)
+	var want []string
+	for i, raw := range []string{
+		"https://registry.npmjs.org/x/-/x-1.0.0.tgz",
+		"https://files.pythonhosted.org/packages/x.whl",
+		"https://open-vsx.org/api/x/y/1.0.0/file/x.vsix",
+		"https://Clients2.Google.com:443/service/update2/crx",
+		"https://huggingface.co/x/y/resolve/main/model.bin",
+		"https://github.com/owasp-amass/amass/releases/download/v4.2.0/amass_Linux_amd64.zip",
+		"https://aur.archlinux.org/cgit/aur.git/snapshot/x.tar.gz",
+		"https://updates.signal.org/desktop/apt/pool/s/signal-desktop/signal-desktop_8.28.0_amd64.deb",
+		"https://2.na.dl.wireshark.org/win64/Wireshark-5.0.0-x64.exe",
+	} {
+		r := hostileRow(shaN(byte(20+i)), "", "tar.gz", "O1(C)", hostOfURL(raw), time.Hour)
+		r.URLHost = hostOfURL(raw)
+		rows = append(rows, r)
+		want = append(want, r.Package)
+	}
+	packaged := hostileRow(shaN(30), "npm", "javascript", "O1(C)", "packaged", time.Hour)
 	packaged.URLHost, packaged.PURLBase = "mb-api.abuse.ch", "pkg:npm/packaged"
-	rows = append(rows, published, lookalike, packaged)
+	rows = append(rows, packaged)
+	want = append(want, "packaged")
 
 	got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny)
 	var kept []string
 	for i := range got {
 		kept = append(kept, got[i].Package)
 	}
-	if want := []string{"published", "lookalike", "packaged"}; !slices.Equal(kept, want) {
+	if !slices.Equal(kept, want) {
 		t.Errorf("kept %q, want %q", kept, want)
 	}
 }

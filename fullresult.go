@@ -32,9 +32,9 @@ const fullResultVersion = 8
 
 type fullStamp struct {
 	At         time.Time `json:"at"`
-	Ruleset    string    `json:"ruleset"`
 	Cutoff     *uint16   `json:"cutoff"`
 	DefaultFPR *uint16   `json:"default_fpr"`
+	Ruleset    string    `json:"ruleset"`
 }
 
 type fullHeader struct {
