@@ -53,15 +53,15 @@ type atomEntry struct {
 }
 
 // atomReview is how an entry carries a review's ruling, as list rows do with
-// a red flag or a green check: a mark leading the title, which every reader
+// a red flag or a green check: a mark closing the title, which every reader
 // shows, and a category a reader can filter on. ok is false for a row no
 // review settled.
 func atomReview(row *feedRow) (mark string, category atomCategory, ok bool) {
 	switch {
 	case row.ReviewedBad:
-		return "🚩 ", atomCategory{Term: "reviewed-bad", Label: "Reviewed: bad"}, true
+		return " 🚩", atomCategory{Term: "reviewed-bad", Label: "Reviewed: bad"}, true
 	case row.ReviewedGood:
-		return "✅ ", atomCategory{Term: "reviewed-good", Label: "Reviewed: good"}, true
+		return " ✅", atomCategory{Term: "reviewed-good", Label: "Reviewed: good"}, true
 	}
 	return "", atomCategory{}, false
 }
@@ -129,7 +129,7 @@ func buildAtomFeed(feed atomFeed, rows []feedRow, base string, now time.Time) ([
 			Summary: summary,
 		}
 		if mark, category, ok := atomReview(row); ok {
-			entry.Title = mark + entry.Title
+			entry.Title += mark
 			entry.Categories = []atomCategory{category}
 		}
 		doc.Entries = append(doc.Entries, entry)

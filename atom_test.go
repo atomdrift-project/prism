@@ -52,7 +52,7 @@ func TestBuildAtomFeed(t *testing.T) {
 	}
 	got := string(out)
 	for _, want := range []string{
-		"<title>🚩 Volume Max 5.2.1 (hostile · chrome)</title>",
+		"<title>Volume Max 5.2.1 (hostile · chrome) 🚩</title>",
 		`<category term="reviewed-bad" label="Reviewed: bad"></category>`,
 		`<category term="reviewed-good" label="Reviewed: good"></category>`,
 		"urn:sha256:" + testSHAHero,
@@ -82,8 +82,8 @@ func TestBuildAtomFeed(t *testing.T) {
 	if e := doc.Entries[2]; strings.ContainsAny(e.Title, "🚩✅") || len(e.Categories) != 0 {
 		t.Errorf("unreviewed entry = %q with %d categories, want no review mark", e.Title, len(e.Categories))
 	}
-	if !strings.HasPrefix(doc.Entries[1].Title, "✅ ") {
-		t.Errorf("reviewed-good title = %q, want a leading check", doc.Entries[1].Title)
+	if !strings.HasSuffix(doc.Entries[1].Title, ") ✅") {
+		t.Errorf("reviewed-good title = %q, want a closing check", doc.Entries[1].Title)
 	}
 
 	// The entry cap bounds the document, not the snapshot.
