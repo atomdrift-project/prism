@@ -44,6 +44,8 @@ github.com/atomdrift-project/hopper v0.0.0-20261204150411-ec62b56f77d2 h1:iUkD9V
 github.com/atomdrift-project/hopper v0.0.0-20261204150411-ec62b56f77d2/go.mod h1:XzJYqdIELR4lhVS5viAhE6WkSAV0hW/E7O4weBuh758=
 github.com/atomdrift-project/hopper v0.0.0-20261207155735-737e6b094475 h1:AGp1LNu+A6Ps7G6gQsJkxfw39Lk4DhfZVpjzAEAcDfM=
 github.com/atomdrift-project/hopper v0.0.0-20261207155735-737e6b094475/go.mod h1:XzJYqdIELR4lhVS5viAhE6WkSAV0hW/E7O4weBuh758=
+github.com/atomdrift-project/hopper v0.0.0-20261210015018-f553e8c075e7 h1:gtXy1ACn9iOiL8fwGqP0BsoCr0optbAL+UiON8zJjzA=
+github.com/atomdrift-project/hopper v0.0.0-20261210015018-f553e8c075e7/go.mod h1:XzJYqdIELR4lhVS5viAhE6WkSAV0hW/E7O4weBuh758=
 github.com/atomdrift-project/obs v0.0.0-20260819141836-f9e00a0e1174 h1:wHU2OZLm25uOfuhczNK9eCtLFbaL0w1r0l8jTrXVYQg=
 github.com/atomdrift-project/obs v0.0.0-20260819141836-f9e00a0e1174/go.mod h1:9k/ifvPZ6fqp+qG/02fKMxCnA5C1SbUytmygMFHomBw=
 github.com/atomdrift-project/obs v0.0.0-20261023154452-132705424564 h1:nBtVuXbEz3LLp3LxL8AFPcQ5Q4CpIXCE4AvrWbXk1oY=
