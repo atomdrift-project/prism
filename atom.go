@@ -38,12 +38,32 @@ type atomAuthor struct {
 	Name string `xml:"name"`
 }
 
+type atomCategory struct {
+	Term  string `xml:"term,attr"`
+	Label string `xml:"label,attr,omitempty"`
+}
+
 type atomEntry struct {
-	Title   string   `xml:"title"`
-	ID      string   `xml:"id"`
-	Updated string   `xml:"updated"`
-	Link    atomLink `xml:"link"`
-	Summary string   `xml:"summary"`
+	Title      string         `xml:"title"`
+	ID         string         `xml:"id"`
+	Updated    string         `xml:"updated"`
+	Link       atomLink       `xml:"link"`
+	Summary    string         `xml:"summary"`
+	Categories []atomCategory `xml:"category"`
+}
+
+// atomReview is how an entry carries a review's ruling, as list rows do with
+// a red flag or a green check: a mark leading the title, which every reader
+// shows, and a category a reader can filter on. ok is false for a row no
+// review settled.
+func atomReview(row *feedRow) (mark string, category atomCategory, ok bool) {
+	switch {
+	case row.ReviewedBad:
+		return "🚩 ", atomCategory{Term: "reviewed-bad", Label: "Reviewed: bad"}, true
+	case row.ReviewedGood:
+		return "✅ ", atomCategory{Term: "reviewed-good", Label: "Reviewed: good"}, true
+	}
+	return "", atomCategory{}, false
 }
 
 type atomDoc struct {
@@ -101,13 +121,18 @@ func buildAtomFeed(feed atomFeed, rows []feedRow, base string, now time.Time) ([
 			summary += " Marketplace reach: " + row.Users + " installs."
 		}
 		summary += " sha256: " + row.SHA256
-		doc.Entries = append(doc.Entries, atomEntry{
+		entry := atomEntry{
 			Title:   title,
 			ID:      "urn:sha256:" + row.SHA256,
 			Updated: row.AnalyzedAt.UTC().Format(time.RFC3339),
 			Link:    atomLink{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"},
 			Summary: summary,
-		})
+		}
+		if mark, category, ok := atomReview(row); ok {
+			entry.Title = mark + entry.Title
+			entry.Categories = []atomCategory{category}
+		}
+		doc.Entries = append(doc.Entries, entry)
 	}
 	return xml.MarshalIndent(doc, "", "  ")
 }

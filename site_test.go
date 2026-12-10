@@ -440,3 +440,32 @@ func TestCSPAllowsTheAPI(t *testing.T) {
 		t.Errorf("CSP = %q, want it to contain %q", csp, want)
 	}
 }
+
+// TestReviewMarks checks that list and preview rows mark a review's ruling —
+// a red flag for bad, a green check for good — and nothing else.
+func TestReviewMarks(t *testing.T) {
+	tmpl := parseForTest(t, "home.html")
+	for _, tc := range []struct {
+		name      string
+		row       feedRow
+		want, not string
+	}{
+		{"bad", feedRow{ReviewedBad: true}, `aria-label="Reviewed: bad"`, `Reviewed: good`},
+		{"good", feedRow{ReviewedGood: true}, `aria-label="Reviewed: good"`, `Reviewed: bad`},
+		{"unreviewed", feedRow{}, "", `Reviewed:`},
+	} {
+		for _, def := range []string{"listrow", "homerow"} {
+			t.Run(tc.name+"/"+def, func(t *testing.T) {
+				row := tc.row
+				row.SHA256, row.Package = testSHAHero, "left-pad"
+				var b strings.Builder
+				if err := tmpl.ExecuteTemplate(&b, def, row); err != nil {
+					t.Fatalf("execute: %v", err)
+				}
+				if got := b.String(); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
+					t.Errorf("%s row: want %q and no %q in\n%s", tc.name, tc.want, tc.not, got)
+				}
+			})
+		}
+	}
+}

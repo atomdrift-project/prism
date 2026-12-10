@@ -1042,8 +1042,10 @@ type feedRow struct {
 	// DualUse is hopper's dual-use review label.
 	DualUse bool
 	// ReviewedBad marks a file a review ruled bad (hopper's Served), which
-	// settles its verdict as hostile whatever the scanners said.
-	ReviewedBad bool
+	// settles its verdict as hostile whatever the scanners said; ReviewedGood
+	// one a review ruled good. A pool's label is neither. Lists mark both.
+	ReviewedBad  bool
+	ReviewedGood bool
 	// LabelBad marks a file hopper labels bad, by a review or a pool.
 	LabelBad bool
 	// Accusers counts the distinct sources whose malicious or suspicious claim
@@ -1435,6 +1437,7 @@ type cachedFeedSample struct {
 	Corroborated bool
 	DualUse      bool // see feedRow
 	ReviewedBad  bool // see feedRow
+	ReviewedGood bool // see feedRow
 	LabelBad     bool // see feedRow
 	Accusers     int  // see feedRow
 	Downloads    int64
@@ -3457,6 +3460,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Corroborated:   sample.Corroborated,
 			DualUse:        sample.DualUse,
 			ReviewedBad:    sample.ReviewedBad,
+			ReviewedGood:   sample.ReviewedGood,
 			LabelBad:       sample.LabelBad,
 			FiresAt:        sample.FiresAt,
 			Accusers:       sample.Accusers,
@@ -3822,6 +3826,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Corroborated:   row.Corroborated,
 			DualUse:        row.DualUse,
 			ReviewedBad:    row.ReviewedBad,
+			ReviewedGood:   row.ReviewedGood,
 			LabelBad:       row.LabelBad,
 			FiresAt:        row.FiresAt,
 			Accusers:       row.Accusers,

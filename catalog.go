@@ -795,6 +795,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		Corroborated:   r.Cited,
 		DualUse:        r.Label == hopper.ReviewDualUse,
 		ReviewedBad:    r.Reviewed == hopper.ReviewBad,
+		ReviewedGood:   r.Reviewed == hopper.ReviewGood,
 		LabelBad:       r.Label == hopper.ReviewBad,
 		FiresAt:        r.FiresAt,
 		URLHost:        hostOfURL(r.URL),

@@ -2,7 +2,7 @@
 {{define "homerow"}}
             <a class="hrow" href="/{{.SHA256}}">
                 <span class="hrow-main">
-                    <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{with .Ecosystem}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
+                    <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{template "reviewed" .}}{{with .Ecosystem}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                     <span class="hrow-desc">{{if .Why}}<span class="why" title="{{.Why}}">{{.Why}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{else}}{{.Desc}}{{end}}{{end}}</span>
                 </span>
                 <span class="hrow-when">{{.AnalyzedDate}}</span>
@@ -58,7 +58,7 @@
         .hrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
         .hrow-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
         .hrow-name b { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hrow-name .eco-badge { flex: none; }
+        .hrow-name .eco-badge, .hrow-name svg { flex: none; }
         .hrow-desc, .hrow-desc .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .hrow-desc { font-size: 13px; color: var(--ink-mid); }
         .hrow-desc .why { display: block; }

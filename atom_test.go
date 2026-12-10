@@ -23,6 +23,7 @@ func TestBuildAtomFeed(t *testing.T) {
 			Classification: "hostile",
 			Ecosystem:      "chrome",
 			Why:            "posts every visited URL to a hardcoded endpoint",
+			ReviewedBad:    true,
 			AnalyzedAt:     now.Add(-2 * time.Hour),
 		},
 		// No LLM rationale: the summary degrades to the trait chips.
@@ -31,6 +32,7 @@ func TestBuildAtomFeed(t *testing.T) {
 			Filename:       testSHABare + ".elf",
 			Classification: "hostile",
 			Ecosystem:      "linux",
+			ReviewedGood:   true,
 			TopTraits: []feedTrait{
 				{ID: "persist.systemd-unit", Full: "objectives/persist/systemd-unit", Crit: "hostile"},
 			},
@@ -50,7 +52,9 @@ func TestBuildAtomFeed(t *testing.T) {
 	}
 	got := string(out)
 	for _, want := range []string{
-		"Volume Max 5.2.1 (hostile · chrome)",
+		"<title>🚩 Volume Max 5.2.1 (hostile · chrome)</title>",
+		`<category term="reviewed-bad" label="Reviewed: bad"></category>`,
+		`<category term="reviewed-good" label="Reviewed: good"></category>`,
 		"urn:sha256:" + testSHAHero,
 		"https://sha256.is/" + testSHAHero,
 		"<title>OpenHash: Malware</title>",
@@ -73,6 +77,13 @@ func TestBuildAtomFeed(t *testing.T) {
 	}
 	if len(doc.Entries) != 3 {
 		t.Fatalf("entries = %d, want 3", len(doc.Entries))
+	}
+	// A row no review settled carries neither mark nor category.
+	if e := doc.Entries[2]; strings.ContainsAny(e.Title, "🚩✅") || len(e.Categories) != 0 {
+		t.Errorf("unreviewed entry = %q with %d categories, want no review mark", e.Title, len(e.Categories))
+	}
+	if !strings.HasPrefix(doc.Entries[1].Title, "✅ ") {
+		t.Errorf("reviewed-good title = %q, want a leading check", doc.Entries[1].Title)
 	}
 
 	// The entry cap bounds the document, not the snapshot.
