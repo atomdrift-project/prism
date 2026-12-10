@@ -322,10 +322,10 @@ if (input && form) {
 
 // --- "Files indexed" counter ---------------------------------------------
 //
-// The masthead shows the last exact count the server published, with a
-// trailing "+" standing in for whatever has landed since. There is no ingest
-// rate and no client-side projection: the digits change only when the server
-// hands us a new number, which it does every 20 minutes. /_/stats is a cached
+// The masthead shows the server's last published total rounded down to whole
+// millions ("312 million"), the same as roundedCount renders it. There is no
+// ingest rate and no client-side projection: the figure changes only when the
+// server hands us a new number, which it does every 20 minutes. /_/stats is a cached
 // pointer read, so this poll never touches the database. Progressive
 // enhancement: the server already rendered the value, so this exists only to
 // keep a long-lived tab current. Guarded so it no-ops on pages without the
@@ -340,7 +340,11 @@ if (input && form) {
 
   const render = (total) => {
     if (!Number.isFinite(total)) return;
-    numEl.textContent = `${Math.floor(total).toLocaleString("en-US")}+`;
+    const millions = Math.floor(total / 1e6);
+    numEl.textContent =
+      millions > 0
+        ? `${millions.toLocaleString("en-US")} million`
+        : Math.floor(total).toLocaleString("en-US");
   };
 
   const poll = () => {

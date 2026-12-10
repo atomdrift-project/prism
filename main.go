@@ -1309,7 +1309,7 @@ func (r feedRow) DependencyTraits() []feedTrait {
 }
 
 type feedPageData struct {
-	// Stats seeds the "files indexed" counter with the latest exact snapshot
+	// Stats seeds the "files indexed" counter with the latest snapshot
 	// published by statsPollLoop (nil until the first poll — the client's
 	// /_/stats poll fills it in either way). A lock-free pointer read, so it
 	// never adds a query to the feed's hot path.
@@ -2091,6 +2091,7 @@ func main() {
 		reportCache = openNullCache[cachedReport]("report cache")
 		parentArchiveCache = openNullCache[cachedParents]("parent-archive cache")
 		membersCache = openNullCache[cachedMembers]("members cache")
+		statsCache = openNullCache[indexWatermark]("index stats cache")
 	} else {
 		cacheDir := os.Getenv("CACHE_DIR")
 		if cacheDir == "" {
@@ -2124,6 +2125,9 @@ func main() {
 		// sample set — persisting these survives restarts and keeps warmed
 		// archive pages instant.
 		membersCache = openLocalFSCache[cachedMembers]("prism-members", cacheDir, "members cache")
+		// One key: the masthead counter's watermark, so a restart resumes
+		// counting from it instead of waiting on a full table count.
+		statsCache = openLocalFSCache[indexWatermark]("prism-stats", cacheDir, "index stats cache")
 	}
 	// verdictCache is always memory-only: a key is one lookup to rebuild, and
 	// one kept across a restart could only be staler.
@@ -2151,7 +2155,7 @@ func main() {
 		},
 		"ecoColor":     ecosystemColor,
 		"chromaCSS":    func() template.CSS { return chromaStylesheet },
-		"commaInt":     commaInt,
+		"roundedCount": roundedCount,
 		"formulaTiers": formulaTiers,
 		"tierName":     tierName,
 	}
@@ -2304,6 +2308,11 @@ func main() {
 		if membersCache != nil {
 			if err := membersCache.Close(); err != nil {
 				logger.Error("failed to close fido members cache", "error", err)
+			}
+		}
+		if statsCache != nil {
+			if err := statsCache.Close(); err != nil {
+				logger.Error("failed to close fido index stats cache", "error", err)
 			}
 		}
 

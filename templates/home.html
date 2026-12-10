@@ -73,7 +73,7 @@
     <header class="topbar">
         <div class="counter" id="index-counter">
             {{if .HasHopper}}<span class="live-dot" aria-hidden="true"></span>
-            <span><span id="counter-num">{{with .Stats}}{{commaInt .Total}}+{{end}}</span> files indexed</span>{{end}}
+            <span><span id="counter-num">{{with .Stats}}{{roundedCount .Total}}{{end}}</span> files indexed</span>{{end}}
         </div>
         {{template "sitenav" .Chrome}}
     </header>

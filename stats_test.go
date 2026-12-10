@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,26 @@ func TestCommaInt(t *testing.T) {
 	for _, tc := range cases {
 		if got := commaInt(tc.in); got != tc.want {
 			t.Errorf("commaInt(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestRoundedCount pins the masthead figure: whole millions, rounded down so
+// it never claims more than was counted, and exact below a million.
+func TestRoundedCount(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in   int64
+		want string
+	}{
+		{0, "0"},
+		{999_999, "999,999"},
+		{1_000_000, "1 million"},
+		{312_999_999, "312 million"},
+		{1_312_400_000, "1,312 million"},
+	} {
+		if got := roundedCount(tc.in); got != tc.want {
+			t.Errorf("roundedCount(%d) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
@@ -105,8 +126,8 @@ func TestHandleStatsWarm(t *testing.T) {
 
 // TestHandleStatsDoesNotProject pins the contract that replaced the old
 // between-poll projection: however stale the snapshot is, /_/stats returns the
-// counted total unchanged. The trailing "+" in the masthead is what stands in
-// for rows ingested since — the server never invents digits.
+// counted total unchanged. The masthead rounds it down to whole millions; the
+// server never invents digits.
 func TestHandleStatsDoesNotProject(t *testing.T) {
 	old := statsLatest.Load()
 	statsLatest.Store(&indexStats{
@@ -161,11 +182,42 @@ func TestUploadTemplateRendersCounter(t *testing.T) {
 	for _, want := range []string{
 		`id="index-counter"`,
 		`data-total="2847213"`, // published total, for the client's first paint
-		`2,847,213+`,           // commaInt-formatted value with the "+" suffix
+		`2 million`,            // rounded down to whole millions
 		"Files indexed",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered masthead is missing %q", want)
 		}
+	}
+}
+
+// TestStatsResumeFromWatermark checks that a restart serves the saved total at
+// once instead of waiting on a full table count: with hopper unreachable the
+// delta read fails, and the counter still shows the watermark it resumed from.
+func TestStatsResumeFromWatermark(t *testing.T) {
+	oldStats, oldCache, oldStore := statsLatest.Load(), statsCache, hopperStore.Load()
+	t.Cleanup(func() {
+		statsLatest.Store(oldStats)
+		statsCache = oldCache
+		hopperStore.Store(oldStore)
+	})
+	statsLatest.Store(nil)
+	hopperStore.Store(nil)
+	statsCache = openNullCache[indexWatermark]("test stats cache")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	counted := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC)
+	publishStats(ctx, &indexStats{GeneratedAt: counted, Total: 122_100_000, maxID: 130_000_000})
+	statsLatest.Store(nil) // a fresh process: nothing published yet
+
+	cancel() // the loop resumes, fails its delta read, and returns at once
+	statsPollLoop(ctx)
+
+	got, ok := cachedIndexStats()
+	if !ok {
+		t.Fatal("no snapshot after resuming from a saved watermark")
+	}
+	if got.Total != 122_100_000 || got.maxID != 130_000_000 || !got.GeneratedAt.Equal(counted) {
+		t.Errorf("resumed %+v, want total 122100000, maxID 130000000, counted %v", got, counted)
 	}
 }

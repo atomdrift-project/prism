@@ -10,12 +10,16 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/codeGROOVE-dev/fido"
 )
 
-// indexStats is the exact number of rows in `samples`, published to the
-// masthead counter. There is deliberately no ingest rate and no projection:
-// the counter renders the last polled figure with a trailing "+", which is
-// true between polls without the client or the server inventing digits.
+// indexStats is the number of rows in `samples`, published to the masthead
+// counter: a lower bound, exact but for the rare row that commits after a
+// poll has counted past its id (see queryDeltaSince). The masthead shows it
+// rounded down to whole millions (roundedCount), where that shortfall never
+// shows; /_/stats and the metrics serve it as counted. There is no ingest
+// rate and no projection: neither the client nor the server invents digits.
 type indexStats struct {
 	GeneratedAt time.Time // when Total was last refreshed (server clock, UTC)
 	Total       int64     // exact row count as of GeneratedAt
@@ -30,24 +34,41 @@ type indexStats struct {
 // this pointer, so a client never triggers or blocks on a query.
 var statsLatest atomic.Pointer[indexStats]
 
+// indexWatermark is a published total and the id it counted up to, as
+// statsCache keeps it. A restart resumes counting forward from it, so the
+// counter is back within one cheap delta read rather than waiting on the full
+// recount, which on a busy replica can outrun statsBaselineQueryTimeout and
+// leave the masthead blank for hours.
+type indexWatermark struct {
+	CountedAt time.Time
+	Total     int64
+	MaxID     int64
+}
+
+// statsCache persists the latest indexWatermark across restarts (on disk when
+// localfs is enabled). Nil, or a miss, falls back to the full recount.
+var statsCache *fido.TieredCache[string, indexWatermark]
+
 const (
 	// statsPollInterval is how often the published total moves. Each poll is
 	// the incremental query below, not a full count.
 	statsPollInterval = 20 * time.Minute
-	// statsBaselineInterval bounds how often the full COUNT(*) re-runs. The
-	// incremental poll is exact for inserts but cannot see a delete below the
-	// watermark, so a periodic recount reconciles any drift. `samples` is
-	// effectively insert-only (n_tup_del = 0 on the replica), so this is a
-	// safety net rather than a correction that is expected to find anything.
-	statsBaselineInterval = 24 * time.Hour
-	// statsBaselineQueryTimeout bounds the full count. Counting the current
-	// replica is a ~208 GB sequential scan, measured at 80-90 s, so this is
-	// deliberately generous.
+	// statsBaselineQueryTimeout bounds the full count, which runs only when
+	// there is no saved watermark to resume from. Counting the replica is a
+	// ~208 GB sequential scan, measured at 80-90 s and far longer under load,
+	// so this is deliberately generous. It is never re-run on a schedule:
+	// besides the I/O, its snapshot holds back vacuum on every replica table
+	// for as long as it runs, and the drift it would correct (see
+	// queryDeltaSince) stays far below the million the masthead rounds to.
 	statsBaselineQueryTimeout = 10 * time.Minute
 	// statsDeltaQueryTimeout bounds the incremental poll. That query is a
 	// primary-key range scan over one interval's worth of new rows (~40 k),
 	// so it should finish in milliseconds; the timeout only catches a wedge.
 	statsDeltaQueryTimeout = 30 * time.Second
+	// statsCacheKey/statsCacheTTL name and bound the persisted watermark. Each
+	// poll saves it again, so it lapses only after a month without one.
+	statsCacheKey = "index-watermark"
+	statsCacheTTL = 30 * 24 * time.Hour
 )
 
 // statsPollLoop keeps the published total exact and cheap. It counts the table
@@ -64,10 +85,10 @@ func statsPollLoop(ctx context.Context) {
 		defer cancel()
 		total, maxID, err := queryExactTotal(qctx)
 		if err != nil {
-			logger.Debug("baseline stats poll failed", "error", err)
+			logger.Warn("baseline stats poll failed", "error", err)
 			return
 		}
-		statsLatest.Store(&indexStats{
+		publishStats(ctx, &indexStats{
 			GeneratedAt: time.Now().UTC(),
 			Total:       total,
 			maxID:       maxID,
@@ -83,28 +104,33 @@ func statsPollLoop(ctx context.Context) {
 		defer cancel()
 		added, maxID, err := queryDeltaSince(qctx, previous.maxID)
 		if err != nil {
-			logger.Debug("incremental stats poll failed", "error", err)
+			logger.Warn("incremental stats poll failed", "error", err)
 			return
 		}
-		statsLatest.Store(&indexStats{
+		publishStats(ctx, &indexStats{
 			GeneratedAt: time.Now().UTC(),
 			Total:       previous.Total + added,
 			maxID:       maxID,
 		})
 	}
-	refreshBaseline() // establish the baseline; it may take a couple of minutes
-	pollTicker := time.NewTicker(statsPollInterval)
-	defer pollTicker.Stop()
-	baselineTicker := time.NewTicker(statsBaselineInterval)
-	defer baselineTicker.Stop()
+	// Resume from the last watermark when there is one: it is a true lower
+	// bound at once, and one delta read makes it current. Only a first start,
+	// or a watermark past its TTL, waits on the full recount.
+	if w, ok := savedWatermark(ctx); ok {
+		statsLatest.Store(&indexStats{GeneratedAt: w.CountedAt, Total: w.Total, maxID: w.MaxID})
+		logger.Info("index stats resumed from saved watermark", "total", w.Total, "max_id", w.MaxID, "counted_at", w.CountedAt)
+		refreshDelta()
+	} else {
+		refreshBaseline() // establish the baseline; it may take a couple of minutes
+	}
+	ticker := time.NewTicker(statsPollInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-pollTicker.C:
+		case <-ticker.C:
 			refreshDelta()
-		case <-baselineTicker.C:
-			refreshBaseline()
 		}
 	}
 }
@@ -143,10 +169,39 @@ func queryExactTotal(ctx context.Context) (total, maxID int64, err error) {
 
 // queryDeltaSince counts the samples added above a previous high-water id and
 // returns the new watermark: an index range over only the new rows, so its
-// cost tracks the ingest rate and not the table. It cannot observe deletes
-// below the watermark; statsBaselineInterval is what reconciles those.
+// cost tracks the ingest rate and not the table. hopper's writers commit out
+// of id order, so a row whose transaction commits after a poll has counted
+// past its id is never counted: the total runs a few rows short per poll,
+// which is why it is a lower bound and the masthead rounds it down. samples
+// is insert-only, so there are no deletes to miss.
 func queryDeltaSince(ctx context.Context, since int64) (added, maxID int64, err error) {
 	return statsCount(ctx, "delta", since)
+}
+
+// publishStats makes s the served snapshot and saves its watermark for the
+// next start. A failed save costs only that restart's head start.
+func publishStats(ctx context.Context, s *indexStats) {
+	statsLatest.Store(s)
+	if statsCache == nil {
+		return
+	}
+	w := indexWatermark{CountedAt: s.GeneratedAt, Total: s.Total, MaxID: s.maxID}
+	if err := statsCache.SetTTL(ctx, statsCacheKey, w, statsCacheTTL); err != nil {
+		logger.Warn("index stats watermark save failed", "error", err)
+	}
+}
+
+// savedWatermark returns the watermark a previous run saved, if any.
+func savedWatermark(ctx context.Context) (indexWatermark, bool) {
+	if statsCache == nil {
+		return indexWatermark{}, false
+	}
+	w, found, err := statsCache.Get(ctx, statsCacheKey)
+	if err != nil {
+		logger.Warn("index stats watermark read failed", "error", err)
+		return indexWatermark{}, false
+	}
+	return w, found && w.MaxID > 0
 }
 
 // cachedIndexStats returns the latest published snapshot, if the poller has
@@ -175,6 +230,16 @@ func handleStats(w http.ResponseWriter, _ *http.Request) {
 		"total": snap.Total,
 		"as_of": snap.GeneratedAt.UnixMilli(),
 	})
+}
+
+// roundedCount is the masthead's figure: n rounded down to whole millions
+// ("312 million"), or exact below one. Rounding down keeps it a lower bound,
+// like the total it comes from. upload.js renders the same.
+func roundedCount(n int64) string {
+	if n < 1_000_000 {
+		return commaInt(n)
+	}
+	return commaInt(n/1_000_000) + " million"
 }
 
 // commaInt formats a non-negative integer with thousands separators

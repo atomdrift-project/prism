@@ -46,7 +46,7 @@ func templateFuncsForTest() template.FuncMap {
 		},
 		"ecoColor":     func(string) string { return "slate" },
 		"chromaCSS":    func() template.CSS { return "" },
-		"commaInt":     commaInt,
+		"roundedCount": roundedCount,
 		"formulaTiers": formulaTiers,
 		"tierName":     tierName,
 	}

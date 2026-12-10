@@ -35,7 +35,7 @@
             <div class="counter" id="index-counter"{{with .Stats}} data-total="{{.Total}}"{{end}}>
                 <span class="live-dot" id="counter-dot" aria-hidden="true"></span>
                 <span>Files indexed</span>
-                <span id="counter-num">{{with .Stats}}{{commaInt .Total}}+{{end}}</span>
+                <span id="counter-num">{{with .Stats}}{{roundedCount .Total}}{{end}}</span>
             </div>
             {{end}}
         </div>
