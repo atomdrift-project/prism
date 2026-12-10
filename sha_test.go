@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/atomdrift-project/hopper"
+	"github.com/atomdrift-project/hopper/store"
 )
 
 const shaRouteTestSHA = "dd46efaa38534ef67370ac3ebc6151e4cf475fdb4bb68f8e2003b432d11d92c2"
@@ -56,7 +59,7 @@ func TestAnswerFor(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := answerFor(shaRouteTestSHA, tt.rec, tt.err, tt.budget)
+			a := answerAtPolicy(shaRouteTestSHA, tt.rec, tt.err, store.Opinion{}, fprSelection{value: tt.budget})
 			if a.Status != tt.status || a.Severity != tt.severity || a.Cause != tt.cause {
 				t.Errorf("got status=%q severity=%q cause=%q, want %q %q %q", a.Status, a.Severity, a.Cause, tt.status, tt.severity, tt.cause)
 			}
@@ -73,25 +76,59 @@ func TestAnswerFor(t *testing.T) {
 	}
 }
 
-func TestParseBudget(t *testing.T) {
+func TestParseFPRSelection(t *testing.T) {
 	for _, tt := range []struct {
 		raw  string
 		want int
 		ok   bool
 	}{
-		{"", 25, true},
-		{"0", 0, true},
-		{"250", 250, true},
-		{"3000", 3000, true},
-		{"3001", 0, false},
-		{"-1", 0, false},
-		{"2.5", 0, false},
-		{"lots", 0, false},
+		{"", 3000, true},
+		{"level=5", 3000, true},
+		{"level=4", 1500, true},
+		{"level=9", 5000, true},
+		{"level=0", 94, true},
+		{"fpr=0", 0, true},
+		{"false_positive_budget=65535", 65535, true},
+		{"fpr=65536", 0, false},
+		{"fpr=", 0, false},
+		{"fpr=+1", 0, false},
+		{"fpr=2.5", 0, false},
+		{"level=10", 0, false},
+		{"level=4&fpr=0", 0, false},
+		{"fpr=1&fpr=1", 0, false},
 	} {
-		got, ok := parseBudget(tt.raw)
-		if got != tt.want || ok != tt.ok {
-			t.Errorf("parseBudget(%q) = %d, %v; want %d, %v", tt.raw, got, ok, tt.want, tt.ok)
+		query, err := url.ParseQuery(tt.raw)
+		if err != nil {
+			t.Fatal(err)
 		}
+		selection, ok := parseFPRSelection(query)
+		if got := selection.budget(3000, 5000); ok != tt.ok || ok && got != tt.want {
+			t.Errorf("policy %q = %d, %v; want %d, %v", tt.raw, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestSHAAnswerUsesStoredFPRAndKeepsWeakSightingSuspicious(t *testing.T) {
+	atom := store.Opinion{Summary: json.RawMessage(`{"default_fpr":3000}`)}
+	rec := &hopper.LookupRecord{FiresAt: new(2500), State: hopper.StateAnalyzed}
+	for _, tt := range []struct {
+		preset int
+		want   string
+		budget int
+	}{
+		{4, "suspicious", 1500}, {5, "hostile", 3000},
+	} {
+		got := answerAtPolicy(shaRouteTestSHA, rec, nil, atom, fprSelection{value: tt.preset, preset: true})
+		if got.Severity != tt.want || got.EffectiveFPR == nil || *got.EffectiveFPR != tt.budget {
+			t.Fatalf("level %d got %+v", tt.preset, got)
+		}
+	}
+	rec.FiresAt, rec.OwnFiresAt = new(100), new(-1)
+	rec.Findings = []hopper.LookupFinding{{ID: "intel/feed/malicious", Crit: 4}}
+	got := answerAtPolicy(shaRouteTestSHA, rec, nil, atom, fprSelection{value: 10000})
+	if got.Severity != "suspicious" || got.FiresAt == nil || *got.FiresAt != -1 ||
+		!got.UncorroboratedSighting {
+		t.Fatalf("lone sighting got %+v", got)
 	}
 }
 
@@ -128,7 +165,7 @@ func TestSHARouteAnswersScriptsWithJSON(t *testing.T) {
 
 func TestSHARouteRefusesABadBudget(t *testing.T) {
 	rr := httptest.NewRecorder()
-	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/"+shaRouteTestSHA+"?false_positive_budget=9999", http.NoBody))
+	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/"+shaRouteTestSHA+"?false_positive_budget=65536", http.NoBody))
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rr.Code)
 	}
@@ -220,15 +257,69 @@ func TestAnswerForReviewed(t *testing.T) {
 	reason := "Cleared by review: not malicious."
 	review := &hopper.LookupReview{Label: hopper.ReviewGood, Source: "triage"}
 	rec := &hopper.LookupRecord{FiresAt: new(-1), OwnFiresAt: new(25), Reason: &reason, State: hopper.StateAnalyzed, Reviewed: review}
-	a := answerFor(shaRouteTestSHA, rec, nil, 25)
+	a := answerAtPolicy(shaRouteTestSHA, rec, nil, store.Opinion{}, fprSelection{value: 25})
 	if a.Severity != "benign" || a.Reviewed != review || a.Reason != reason {
 		t.Errorf("got severity=%q reviewed=%+v reason=%q, want benign, hopper's review and its reason", a.Severity, a.Reviewed, a.Reason)
 	}
-	b, err := json.Marshal(answerFor(shaRouteTestSHA, &hopper.LookupRecord{FiresAt: new(25), State: hopper.StateAnalyzed}, nil, 25))
+	b, err := json.Marshal(answerAtPolicy(shaRouteTestSHA, &hopper.LookupRecord{FiresAt: new(25), State: hopper.StateAnalyzed}, nil, store.Opinion{}, fprSelection{value: 25}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(b), "reviewed") {
 		t.Errorf("an unreviewed answer names a review: %s", b)
+	}
+}
+
+func TestSHARouteReadsFPRPolicyFromHopper(t *testing.T) {
+	w := newTestStore(t)
+	const report = `{"mol":"H"}`
+	sha := hexDigest("policy fixture")
+	files := []map[string]any{{
+		"sha256": sha, "size": 7, "type": "text", "report": sumOf(report),
+		"verdict": map[string]any{"outcome": "ok", "class": "suspicious", "fires_at": 1000, "by": "ml"},
+		"ml":      map[string]any{"outcome": "ok", "class": "suspicious", "fires_at": 1000, "prob": 0.9},
+	}}
+	body := bytes.Replace(resultBody(t, files, []string{report}), []byte(`"level":25`),
+		[]byte(`"default_fpr":3000`), 1)
+	writeResultBody(t, w, body)
+	for _, tc := range []struct {
+		query    string
+		budget   int
+		severity string
+	}{
+		{"", 3000, "hostile"},
+		{"?fpr=100", 100, "suspicious"},
+		{"?fpr=0", 0, "benign"},
+	} {
+		rr := httptest.NewRecorder()
+		newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/"+sha+tc.query, http.NoBody))
+		var answer lookupAnswer
+		if err := json.Unmarshal(rr.Body.Bytes(), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if rr.Code != http.StatusOK || answer.DefaultFPR == nil || *answer.DefaultFPR != 3000 ||
+			answer.EffectiveFPR == nil || *answer.EffectiveFPR != tc.budget || answer.Severity != tc.severity {
+			t.Errorf("GET %s got %d %s", tc.query, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+func TestLookupPreservesAssignedClassAcrossFPRs(t *testing.T) {
+	level := 100
+	atom := store.Opinion{Class: "suspicious", FiresAt: &level,
+		Summary: json.RawMessage(`{"by":"floor","default_fpr":3000}`)}
+	rec := &hopper.LookupRecord{State: hopper.StateAnalyzed, FiresAt: &level}
+	for _, budget := range []int{0, 3000, 65535} {
+		a := answerAtPolicy("test", rec, nil, atom, fprSelection{value: budget})
+		if a.Severity != "suspicious" {
+			t.Fatalf("FPR %d yields %+v, want assigned suspicious", budget, a)
+		}
+	}
+	if got := catalogClass(atom, atom.FiresAt); got != 1 {
+		t.Fatalf("catalog decision = %d, want suspicious", got)
+	}
+	rec.FiresAt = new(0)
+	if got := answerAtPolicy("test", rec, nil, atom, fprSelection{value: 0}).Severity; got != "hostile" {
+		t.Fatalf("tightened evidence = %s, want hostile", got)
 	}
 }

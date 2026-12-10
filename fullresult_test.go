@@ -182,3 +182,18 @@ func TestStoredResultFromFullUnconcluded(t *testing.T) {
 		t.Errorf("error %v, want an unconcluded verdict refused", err)
 	}
 }
+
+func TestStoredResultFromFullUsesModelDefault(t *testing.T) {
+	const sha = "0638f184fda2b090f38a8437b723233c2174ffac5085c59270f80dfae70f332f"
+	body := fullBody(t, "testdata/beamline-full-shell.ndjson")
+	body = bytes.Replace(body, []byte(`"scan":{`), []byte(`"scan":{"default_fpr":3000,`), 1)
+	body = bytes.Replace(body, []byte(`"fires_at":-1`), []byte(`"fires_at":1000`), 1)
+	res, err := storedResultFromFull(body, "probe.sh", sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := decodeUploadEnvelope(t, &res)
+	if res.Classification != "hostile" || env.ML.verdictClass() != 2 {
+		t.Fatalf("at the bundle default, result %q and envelope %d should be hostile", res.Classification, env.ML.verdictClass())
+	}
+}

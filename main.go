@@ -8228,6 +8228,9 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		class := f.Class
 		if mlResp.V == "6" || mlResp.V == "7" {
 			class = classFromLevel(f.L)
+			if display, ok := mlResp.DisplayClasses[f.ID]; ok {
+				class = display
+			}
 		}
 		mlByID[f.ID] = struct {
 			L         *int
@@ -9459,13 +9462,14 @@ type litmusMlResponse struct {
 		Prob      float64 `json:"prob"`
 		Threshold float64 `json:"threshold"` // v=5 only
 	} `json:"-"`
-	Thresholds     [2]float64 `json:"-"` // v=4 only
-	Threshold      float64    `json:"-"` // v=5 only
-	L              *int       `json:"-"` // v=6/v7: -1 benign / hostile@level / nil hostile@manual
-	Confidence     int        `json:"-"` // v=6/v7: derived from L by levelConfidence
-	Level          *int       `json:"-"` // v=5 only; kept for back-compat parsing
-	Classification int        `json:"-"`
-	Probability    float64    `json:"-"`
+	Thresholds     [2]float64  `json:"-"` // v=4 only
+	Threshold      float64     `json:"-"` // v=5 only
+	L              *int        `json:"-"` // v=6/v7: -1 benign / hostile@level / nil hostile@manual
+	Confidence     int         `json:"-"` // v=6/v7: derived from L by levelConfidence
+	Level          *int        `json:"-"` // v=5 only; kept for back-compat parsing
+	Classification int         `json:"-"`
+	DisplayClasses map[int]int `json:"-"`
+	Probability    float64     `json:"-"`
 	// RawClass is the model's *pre-interpretation* verdict — the most severe
 	// class across the per-route detection modules (`ml.mods[].cls`), before any
 	// LLM blend overwrote the top-level level. nil when the envelope carries no
@@ -9484,13 +9488,14 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	// that FPR level), or null (hostile via manual threshold). `conf` is the
 	// optional level-derived display/export confidence.
 	var current struct {
-		Conf       *int   `json:"conf"`
-		L          *int   `json:"lvl"`
-		OldL       *int   `json:"l"`
-		V          string `json:"v"`
-		Version    string `json:"version"`
-		AnalyzedAt string `json:"analyzed_at"`
-		Files      []struct {
+		Conf           *int        `json:"conf"`
+		L              *int        `json:"lvl"`
+		OldL           *int        `json:"l"`
+		DisplayClasses map[int]int `json:"display_classes"`
+		V              string      `json:"v"`
+		Version        string      `json:"version"`
+		AnalyzedAt     string      `json:"analyzed_at"`
+		Files          []struct {
 			Conf *int    `json:"conf"`
 			L    *int    `json:"lvl"`
 			OldL *int    `json:"l"`
@@ -9561,6 +9566,7 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	r.Version = current.Version
 	r.AnalyzedAt = current.AnalyzedAt
 	r.Probability = current.Prob
+	r.DisplayClasses = current.DisplayClasses
 	r.L = current.L
 	r.Level = legacy.Level
 	r.Thresholds = legacy.Thresholds
@@ -9576,6 +9582,9 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	switch {
 	case isCurrentWire(current.V, current.L):
 		r.Classification = envelopeClass(current.L)
+		if c, ok := r.DisplayClasses[0]; ok {
+			r.Classification = c
+		}
 	default:
 		r.Classification = legacy.Classification
 	}
@@ -9597,6 +9606,9 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 			if f.L != nil {
 				memberClass = envelopeClass(f.L)
 				conf = new(levelConfidence(f.L))
+			}
+			if c, ok := r.DisplayClasses[f.ID]; ok {
+				memberClass = c
 			}
 			r.Files = append(r.Files, struct {
 				L         *int    `json:"lvl"`
@@ -9685,6 +9697,9 @@ func classificationName(c int) string {
 // consumer-side; see classFromLevel.
 func (r *litmusMlResponse) verdictClass() int {
 	if r.V == "6" || r.V == "7" {
+		if c, ok := r.DisplayClasses[0]; ok {
+			return c
+		}
 		return classFromLevel(r.L)
 	}
 	return r.Classification

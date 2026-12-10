@@ -128,12 +128,26 @@ func catalogResult(ctx context.Context, st *store.Store, sha string) (storedResu
 	}
 	filename := catalogFilename(artifactFilename(s.Provenance), s.Name, s.Version, s.URL, s.Location)
 	level := verdictLevel(atom, raised)
-	env, mol, err := buildEnvelope(s, level, reports[s.ID], filename, members, truncated, opinions)
+	class := catalogClass(atom, level)
+	var displayClass *int
+	_, _, calibrated := opinionFPR(atom)
+	_, assigned := assignedOpinionClass(atom, level)
+	if calibrated || assigned {
+		if raised != nil && len(raised.RaisedBy) != 0 && level == nil {
+			class = 2
+		}
+		if weakSighting(raised) {
+			level = atom.FiresAt
+			class = max(1, catalogClass(atom, level))
+		}
+		displayClass = &class
+	}
+	env, mol, err := buildEnvelope(s, level, displayClass, reports[s.ID], filename, members, truncated, opinions)
 	if err != nil {
 		return storedResult{}, err
 	}
 	res := storedResultFromSample(s, filename, env)
-	res.Classification = classificationName(classFromLevel(level))
+	res.Classification = classificationName(class)
 	res.Formula = mol
 	if raised != nil {
 		res.RaisedBy, res.Reviewed = raised.RaisedBy, raised.Reviewed
@@ -152,10 +166,79 @@ func verdictLevel(atom store.Opinion, rec *hopper.LookupRecord) *int {
 	if rec != nil && len(rec.RaisedBy) > 0 {
 		return nil // raised to hostile by something with no level of its own
 	}
+	if _, _, calibrated := opinionFPR(atom); calibrated {
+		return atom.FiresAt
+	}
 	if atom.FiresAt != nil && classFromLevel(atom.FiresAt) == classIndex(atom.Class) {
 		return atom.FiresAt
 	}
 	return levelForClass(atom.Class)
+}
+
+// Both Hopper lookup versions attach the crit-4 feed finding to a weak
+// sighting. The pinned client does not expose the newer explicit wire flag.
+func weakSighting(rec *hopper.LookupRecord) bool {
+	return rec != nil && rec.Reviewed == nil && len(rec.RaisedBy) == 0 &&
+		slices.ContainsFunc(rec.Findings, func(f hopper.LookupFinding) bool {
+			return f.ID == "intel/feed/malicious" && f.Crit == 4
+		})
+}
+
+// opinionFPR reads the producer's policy from the atomscan opinion summary.
+func opinionFPR(atom store.Opinion) (budget, ceilingMax int, calibrated bool) {
+	var policy struct {
+		Default *uint16 `json:"default_fpr"`
+	}
+	if json.Unmarshal(atom.Summary, &policy) != nil || policy.Default == nil {
+		return CriticalLevel, gridMax, false
+	}
+	return int(*policy.Default), maxFalsePositiveBudget, true
+}
+
+// assignedOpinionClass keeps explicit non-model evidence when nothing has
+// tightened the original opinion. A synthetic level is not a model score.
+func assignedOpinionClass(atom store.Opinion, level *int) (int, bool) {
+	if atom.Class == "" || (atom.FiresAt == nil) != (level == nil) ||
+		(level != nil && *atom.FiresAt != *level) {
+		return 0, false
+	}
+	if level == nil {
+		return classIndex(atom.Class), true
+	}
+	var provenance struct {
+		By string `json:"by"`
+	}
+	if json.Unmarshal(atom.Summary, &provenance) != nil {
+		return 0, false
+	}
+	switch provenance.By {
+	case "floor", "llm", "drift_heuristic", "drift_llm", "package_context", "uplink":
+		return classIndex(atom.Class), true
+	default:
+		return 0, false
+	}
+}
+
+func catalogClass(atom store.Opinion, level *int) int {
+	if class, assigned := assignedOpinionClass(atom, level); assigned {
+		return class
+	}
+	budget, maximum, calibrated := opinionFPR(atom)
+	if !calibrated {
+		return classFromLevel(level)
+	}
+	switch {
+	case level == nil:
+		return classIndex(atom.Class)
+	case *level < 0:
+		return 0
+	case *level <= budget:
+		return 2
+	case *level <= fprCeiling(budget, maximum):
+		return 1
+	default:
+		return 0
+	}
 }
 
 // levelForClass is a level prism's policy reads as class: -1 never fires
@@ -194,7 +277,7 @@ func memberLevel(op map[string]store.Opinion) *int {
 // (envelopeChildSHAs).
 func memberRisk(op map[string]store.Opinion) int {
 	level := memberLevel(op)
-	risk := classFromLevel(level) * 1000000
+	risk := catalogClass(op["atomscan"], level) * 1000000
 	switch {
 	case level == nil:
 		risk += 100000
@@ -228,7 +311,7 @@ var placementKeys = []string{"id", "pid", "depth", "dp", "path", "sha", "size", 
 // report first and then each member as a stub, with sources cited by digest
 // rewritten to the list's ids; ml and llm restate atomscan's jurors in the
 // shape the page reads them. It returns the report's molecule as well.
-func buildEnvelope(sample *store.Sample, level *int, report []byte, filename string, members []store.Member,
+func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report []byte, filename string, members []store.Member,
 	truncated bool, opinions map[int64]map[string]store.Opinion,
 ) (env []byte, mol string, err error) {
 	root := map[string]json.RawMessage{}
@@ -258,6 +341,10 @@ func buildEnvelope(sample *store.Sample, level *int, report []byte, filename str
 		ID   int      `json:"id"`
 	}
 	ml := []mlFile{{ID: 0, L: level, Prob: prob(sample.Opinions["ml"])}}
+	displayClasses := map[int]int{}
+	if displayClass != nil {
+		displayClasses[0] = *displayClass
+	}
 	for i := range members {
 		m := &members[i]
 		pid, ok := entryOf[m.Parent]
@@ -284,7 +371,14 @@ func buildEnvelope(sample *store.Sample, level *int, report []byte, filename str
 		if _, seen := idOf[mhex]; !seen {
 			idOf[mhex] = id
 		}
-		ml = append(ml, mlFile{ID: id, L: memberLevel(opinions[m.ID]), Prob: prob(opinions[m.ID]["ml"])})
+		member := memberLevel(opinions[m.ID])
+		ml = append(ml, mlFile{ID: id, L: member, Prob: prob(opinions[m.ID]["ml"])})
+		atom := opinions[m.ID]["atomscan"]
+		_, _, calibrated := opinionFPR(atom)
+		_, assigned := assignedOpinionClass(atom, member)
+		if calibrated || assigned {
+			displayClasses[id] = catalogClass(atom, member)
+		}
 	}
 	citeByID(root, idOf)
 	raw := map[string]any{"v": 8, "files": files}
@@ -295,6 +389,9 @@ func buildEnvelope(sample *store.Sample, level *int, report []byte, filename str
 		raw["omitted_files"] = maxMemberStubs
 	}
 	section := map[string]any{"v": "7", "lvl": level, "files": ml}
+	if len(displayClasses) > 0 {
+		section["display_classes"] = displayClasses
+	}
 	if mlOp, ok := sample.Opinions["ml"]; ok {
 		var m struct {
 			Prob  *float64 `json:"prob"`

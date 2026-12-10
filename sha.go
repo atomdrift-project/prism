@@ -2,15 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/atomdrift-project/hopper"
+	"github.com/atomdrift-project/hopper/store"
 )
 
 // GET /{sha256} is a file's address. A browser gets the detail page that
@@ -29,12 +31,15 @@ const defaultFalsePositiveBudget = CriticalLevel
 
 // maxFalsePositiveBudget is the loosest budget a caller may ask for, as
 // beamline bounds it.
-const maxFalsePositiveBudget = 3000
+const maxFalsePositiveBudget = 65535
 
 // lookupAnswer is one artifact as beamline's /v1/lookup reports it. Fields
 // with nothing to say are omitted; findings is always present.
 type lookupAnswer struct {
-	FiresAt *int `json:"fires_at,omitempty"`
+	FiresAt                *int `json:"fires_at,omitempty"`
+	DefaultFPR             *int `json:"default_fpr,omitempty"`
+	EffectiveFPR           *int `json:"effective_fpr,omitempty"`
+	UncorroboratedSighting bool `json:"uncorroborated_sighting,omitempty"`
 	// Reviewed is the review that settled the verdict, as hopper reports it;
 	// omitted when none did.
 	Reviewed      *hopper.LookupReview `json:"reviewed,omitempty"`
@@ -78,22 +83,22 @@ func acceptsHTML(r *http.Request) bool {
 // statuses, not errors. Only a malformed request is refused.
 func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 	start := time.Now()
-	raw := r.URL.Query().Get("false_positive_budget")
-	budget, ok := parseBudget(raw)
-	if !ok {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	policy, ok := parseFPRSelection(query)
+	if err != nil || !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{
 			"code":    "invalid_false_positive_budget",
-			"message": fmt.Sprintf("false_positive_budget must be a whole number from 0 to %d, not %q.", maxFalsePositiveBudget, raw),
+			"message": "Supply one level (0–9), fpr or false_positive_budget (0–65535).",
 		}})
 		return
 	}
-	rec, err := lookupRecord(r.Context(), sha)
-	a := answerFor(sha, rec, err, budget)
+	rec, atom, err := lookupWithOpinion(r.Context(), sha, true)
+	a := answerAtPolicy(sha, rec, err, atom, policy)
 	logger.Info("sha lookup",
 		"sha256", sha,
 		"status", a.Status,
 		"severity", a.Severity,
-		"budget", budget,
+		"budget", a.EffectiveFPR,
 		"client_ip", clientIP(r),
 		"user_agent", r.UserAgent(),
 		"duration_ms", time.Since(start).Milliseconds(),
@@ -106,49 +111,98 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 	writeJSON(w, http.StatusOK, a)
 }
 
-// parseBudget reads false_positive_budget: absent is the default, anything
-// but a whole number from 0 to maxFalsePositiveBudget is refused rather than
-// quietly replaced, as beamline refuses it.
-func parseBudget(raw string) (int, bool) {
-	if raw == "" {
-		return defaultFalsePositiveBudget, true
+type fprSelection struct {
+	value  int
+	preset bool
+}
+
+func parseFPRSelection(query url.Values) (fprSelection, bool) {
+	selected := fprSelection{value: 5, preset: true}
+	seen := false
+	for _, name := range []string{"fpr", "false_positive_budget", "level"} {
+		values, ok := query[name]
+		if !ok {
+			continue
+		}
+		if seen || len(values) != 1 {
+			return fprSelection{}, false
+		}
+		n, err := strconv.ParseUint(values[0], 10, 16)
+		if err != nil || n > maxFalsePositiveBudget || name == "level" && n > 9 {
+			return fprSelection{}, false
+		}
+		selected, seen = fprSelection{value: int(n), preset: name == "level"}, true
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 0 || n > maxFalsePositiveBudget {
-		return 0, false
+	return selected, true
+}
+
+func (s fprSelection) budget(recommendation, maximum int) int {
+	if !s.preset {
+		return s.value
 	}
-	return n, true
+	if recommendation == 0 {
+		return 0
+	}
+	if s.value >= 5 {
+		return min(maximum, recommendation<<(s.value-5))
+	}
+	shift := 5 - s.value
+	return min(maximum, max(1, (recommendation+(1<<(shift-1)))>>shift))
 }
 
 // lookupRecord reads the record hopper's /v1/lookup serves for sha, gated by
 // the shared hopper-db breaker. hopper.ErrNotFound means nothing is known.
 func lookupRecord(ctx context.Context, sha string) (*hopper.LookupRecord, error) {
+	rec, _, err := lookupWithOpinion(ctx, sha, false)
+	return rec, err
+}
+
+func lookupWithOpinion(ctx context.Context, sha string, withOpinion bool) (*hopper.LookupRecord, store.Opinion, error) {
+	var atom store.Opinion
 	st := hopperStore.Load()
 	if st == nil {
-		return nil, errors.New("hopper db not connected")
+		return nil, atom, errors.New("hopper db not connected")
 	}
 	if err := dbBreaker.allow(); err != nil {
 		recordDep(ctx, "hopper-db", "sha-lookup", "rejected", time.Time{})
-		return nil, err
+		return nil, atom, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	start := time.Now()
 	rec, err := hopper.LookupStore(ctx, st, sha, "", "")
+	if err == nil && withOpinion && rec.State == hopper.StateAnalyzed && rec.EngineVersion != nil {
+		atom, err = lookupAtomscanOpinion(ctx, st, sha)
+	}
 	if err != nil && !errors.Is(err, hopper.ErrNotFound) {
 		dbFailed(err)
 		recordDep(ctx, "hopper-db", "sha-lookup", "error", start)
-		return nil, err
+		return nil, atom, err
 	}
 	dbBreaker.success()
 	recordDep(ctx, "hopper-db", "sha-lookup", "ok", start)
-	return rec, err
+	return rec, atom, err
 }
 
-// answerFor turns hopper's record into beamline's answer, the way scan and
+// The pinned Hopper client returns the lookup verdict but not the FPR policy.
+// Read the policy from the same schema through its public store API.
+func lookupAtomscanOpinion(ctx context.Context, st *store.Store, sha string) (store.Opinion, error) {
+	digest, err := hex.DecodeString(sha)
+	if err != nil {
+		return store.Opinion{}, err
+	}
+	row, err := st.BySHA256(ctx, digest)
+	if err != nil {
+		return store.Opinion{}, err
+	}
+	all, err := st.Opinions(ctx, []int64{row.ID})
+	return all[row.ID]["atomscan"], err
+}
+
+// answerAtPolicy turns hopper's record into beamline's answer, the way scan and
 // beamline do between them: a record with no level, or bytes nothing has
 // judged yet, is "unanalyzed"; severity is fires_at read at budget.
-func answerFor(sha string, rec *hopper.LookupRecord, err error, budget int) lookupAnswer {
+func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.Opinion, selection fprSelection) lookupAnswer {
 	a := lookupAnswer{Status: "unanalyzed", SHA256: sha, Severity: "unknown", Findings: []lookupFinding{}}
 	switch {
 	case errors.Is(err, hopper.ErrNotFound):
@@ -157,18 +211,42 @@ func answerFor(sha string, rec *hopper.LookupRecord, err error, budget int) look
 		a.Status, a.Cause = "unavailable", "unreachable"
 		return a
 	}
-	a.PURL = derefString(rec.PURL)
-	if rec.State == hopper.StatePending || rec.FiresAt == nil {
+	if rec != nil {
+		a.PURL = derefString(rec.PURL)
+	}
+	if rec == nil || rec.State == hopper.StatePending || rec.FiresAt == nil && atom.Class == "" && !weakSighting(rec) {
 		return a
 	}
 	if s := derefString(rec.SHA256); s != "" {
 		a.SHA256 = s
 	}
 	a.Status = "analyzed"
+	recommendation, maximum, calibrated := opinionFPR(atom)
+	budget := selection.budget(recommendation, maximum)
+	if calibrated {
+		a.DefaultFPR, a.EffectiveFPR = &recommendation, &budget
+	}
 	a.FiresAt = rec.FiresAt
-	a.Severity = severityAt(*rec.FiresAt, budget)
+	lone := weakSighting(rec)
+	if lone {
+		a.FiresAt = rec.OwnFiresAt
+		a.UncorroboratedSighting = true
+	}
+	if _, assigned := assignedOpinionClass(atom, a.FiresAt); assigned && rec.Reviewed == nil && len(rec.RaisedBy) == 0 {
+		a.Severity = atom.Class
+	} else if a.FiresAt != nil {
+		a.Severity = severityWithin(*a.FiresAt, budget, fprCeiling(budget, maximum))
+	} else if atom.Class != "" {
+		a.Severity = atom.Class
+	}
+	if lone && a.Severity != "hostile" {
+		a.Severity = "suspicious"
+	}
 	a.Reason = derefString(rec.Reason)
 	a.Reviewed = rec.Reviewed
+	if a.Reviewed != nil && a.Reviewed.Label == hopper.ReviewDualUse {
+		a.Severity = "dual-use"
+	}
 	a.EngineVersion = derefString(rec.EngineVersion)
 	a.AnalyzedAt = derefString(rec.AnalyzedAt)
 	for _, f := range rec.Findings {
@@ -181,13 +259,17 @@ func answerFor(sha string, rec *hopper.LookupRecord, err error, budget int) look
 // or under the budget is hostile; past it but within the budget's suspicious
 // ceiling (scan's, which scales with the budget) is suspicious; looser still
 // is benign.
-func severityAt(level, budget int) string {
+func fprCeiling(budget, maximum int) int {
+	return min(maximum, max(500, 100*budget))
+}
+
+func severityWithin(level, budget, ceiling int) string {
 	switch {
 	case level < 0:
 		return "benign"
 	case level <= budget:
 		return "hostile"
-	case level <= suspiciousCeiling(budget):
+	case level <= ceiling:
 		return "suspicious"
 	default:
 		return "benign"

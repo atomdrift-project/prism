@@ -103,7 +103,12 @@ func resultBody(t *testing.T, files []map[string]any, reports []string) []byte {
 // fileResult writes a version 8 result to the store.
 func fileResult(t *testing.T, w *store.Store, files []map[string]any, reports []string) {
 	t.Helper()
-	decoded, err := scanresult.Decode(resultBody(t, files, reports))
+	writeResultBody(t, w, resultBody(t, files, reports))
+}
+
+func writeResultBody(t *testing.T, w *store.Store, body []byte) {
+	t.Helper()
+	decoded, err := scanresult.Decode(body)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -583,5 +588,25 @@ func TestFeedSnapshotKeepsReview(t *testing.T) {
 	got := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(rows)})
 	if len(got) != 2 || !got[0].DualUse || got[0].ReviewedBad || got[1].DualUse || !got[1].ReviewedBad {
 		t.Errorf("rows %+v", got)
+	}
+}
+
+func TestCatalogFPRPolicy(t *testing.T) {
+	level := 1000
+	atom := store.Opinion{Class: "suspicious", FiresAt: &level,
+		Summary: json.RawMessage(`{"default_fpr":3000}`)}
+	if got := catalogClass(atom, verdictLevel(atom, nil)); got != 2 {
+		t.Fatalf("at the bundle default, got class %d, want hostile", got)
+	}
+	atom.Summary = json.RawMessage(`{"default_fpr":0}`)
+	if got := catalogClass(atom, verdictLevel(atom, nil)); got != 0 {
+		t.Fatalf("at an explicit FPR 0 default, got class %d, want benign", got)
+	}
+	var response litmusMlResponse
+	if err := json.Unmarshal([]byte(`{"v":"7","lvl":1000,"display_classes":{"0":2,"1":0},"files":[{"id":1,"lvl":1000}]}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.verdictClass() != 2 || response.DisplayClasses[1] != 0 {
+		t.Fatalf("display lost per-file policy: %+v", response)
 	}
 }

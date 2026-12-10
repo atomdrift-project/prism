@@ -24,10 +24,12 @@ func verdictKey(rec *hopper.LookupRecord) string {
 		return ""
 	}
 	b, err := json.Marshal(struct {
-		FiresAt  *int                  `json:"f"`
-		Reviewed *hopper.LookupReview  `json:"v"`
-		RaisedBy []hopper.LookupRaiser `json:"r"`
-	}{rec.FiresAt, rec.Reviewed, rec.RaisedBy})
+		FiresAt      *int                  `json:"f"`
+		Reviewed     *hopper.LookupReview  `json:"v"`
+		RaisedBy     []hopper.LookupRaiser `json:"r"`
+		AnalyzedAt   *string               `json:"a"`
+		WeakSighting bool                  `json:"w,omitempty"`
+	}{rec.FiresAt, rec.Reviewed, rec.RaisedBy, rec.AnalyzedAt, weakSighting(rec)})
 	if err != nil {
 		return ""
 	}

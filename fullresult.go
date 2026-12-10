@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,13 +30,16 @@ import (
 // fullResultVersion is the full result body version prism reads.
 const fullResultVersion = 8
 
+type fullStamp struct {
+	At         time.Time `json:"at"`
+	Ruleset    string    `json:"ruleset"`
+	DefaultFPR *uint16   `json:"default_fpr"`
+}
+
 type fullHeader struct {
-	Scan struct {
-		At      time.Time `json:"at"`
-		Ruleset string    `json:"ruleset"`
-	} `json:"scan"`
-	V     int `json:"v"`
-	Files int `json:"files"`
+	Scan  fullStamp `json:"scan"`
+	V     int       `json:"v"`
+	Files int       `json:"files"`
 }
 
 // fullFile is one file line of a full result.
@@ -117,7 +121,7 @@ func parseFullResult(body []byte) (fullHeader, []fullFile, error) {
 // opinions, as hopper stores them: the verdict is atomscan's, and each object
 // is kept whole as the summary the envelope reads probabilities and readings
 // from. An absent or null object is no statement.
-func fullOpinions(f *fullFile, at time.Time, ruleset string) map[string]store.Opinion {
+func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.Opinion {
 	ops := map[string]store.Opinion{}
 	for name, obj := range map[string]json.RawMessage{"atomscan": f.Verdict, "ml": f.ML, "floor": f.Floor, "llm": f.LLM} {
 		var o struct {
@@ -128,9 +132,18 @@ func fullOpinions(f *fullFile, at time.Time, ruleset string) map[string]store.Op
 		if len(obj) == 0 || string(obj) == "null" || json.Unmarshal(obj, &o) != nil {
 			continue
 		}
+		if name == "atomscan" && stamp.DefaultFPR != nil {
+			var summary map[string]json.RawMessage
+			if json.Unmarshal(obj, &summary) == nil {
+				summary["default_fpr"] = json.RawMessage(strconv.FormatUint(uint64(*stamp.DefaultFPR), 10))
+				if encoded, err := json.Marshal(summary); err == nil {
+					obj = encoded
+				}
+			}
+		}
 		ops[name] = store.Opinion{
 			FormedAt: at, FiresAt: o.FiresAt, Outcome: cmp.Or(o.Outcome, "ok"),
-			Class: o.Class, Ruleset: ruleset, Summary: obj,
+			Class: o.Class, Ruleset: stamp.Ruleset, Summary: obj,
 		}
 	}
 	return ops
@@ -152,7 +165,7 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	ops := fullOpinions(art, at, head.Scan.Ruleset)
+	ops := fullOpinions(art, at, head.Scan)
 	// A full result is only written for an analysis that concluded, so a
 	// verdict without a class is a misread body, never a benign file.
 	atom, judged := ops["atomscan"]
@@ -190,7 +203,7 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 			members = append(members, store.Member{
 				Path: c.Paths[k], Type: f.Type, SHA256: digest, ID: int64(child), Parent: int64(p), Size: f.Size, Depth: depth[p] + 1,
 			})
-			opinions[int64(child)] = fullOpinions(f, at, head.Scan.Ruleset)
+			opinions[int64(child)] = fullOpinions(f, at, head.Scan)
 			if f.report != nil {
 				reports[f.SHA256] = f.report
 			}
@@ -204,7 +217,12 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 	digest, _ := hex.DecodeString(art.SHA256) //nolint:errcheck // validated by parseFullResult
 	sample := store.Sample{SHA256: digest, Size: art.Size, Type: art.Type, Ident: art.Ident, Opinions: ops}
 	level := verdictLevel(atom, nil)
-	env, mol, err := buildEnvelope(&sample, level, art.report, filename, members, truncated, opinions)
+	class := catalogClass(atom, level)
+	var displayClass *int
+	if _, _, calibrated := opinionFPR(atom); calibrated {
+		displayClass = &class
+	}
+	env, mol, err := buildEnvelope(&sample, level, displayClass, art.report, filename, members, truncated, opinions)
 	if err != nil {
 		return storedResult{}, fmt.Errorf("full result envelope: %w", err)
 	}
@@ -215,7 +233,7 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 	return storedResult{
 		Filename:       filename,
 		RawLitmus:      string(env),
-		Classification: classificationName(classFromLevel(level)),
+		Classification: classificationName(class),
 		Formula:        mol,
 		FileType:       art.Type,
 		Ecosystem:      store.EcosystemOf("", art.Type),
