@@ -6,6 +6,7 @@ package main
 // that page from data prism already carries; nothing here consults hopper.
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -47,29 +48,33 @@ func resultBadges(top []topTrait, files []cleaveFile) []topTrait {
 	return out
 }
 
-// shortProvenance keeps the rail to facts the header does not already show:
-// no hash, name, version or URL, and no group titles. Labels are rewritten
-// for a narrow column.
-func shortProvenance(groups []ProvenanceGroup) []ProvenanceRow {
-	keep := map[string]string{
-		"PURL":           "PURL",
-		"Source":         "Source",
-		"Via":            "Via",
-		"Ecosystem":      "Ecosystem",
-		"First seen":     "First seen",
-		"Last analyzed":  "Analyzed",
-		"Label source":   "Labelled by",
-		"Traits version": "Traits",
+// railHidden are the provenance rows the rail leaves out: the header shows
+// the URL and label, and the rest add nothing a reader needs.
+var railHidden = map[string]bool{"Domain": true, "URL": true, "First analyzed": true, "Last updated": true, "Label": true}
+
+// shortProvenance is the rail's record: the Package and Provenance groups,
+// without the identity the header shows or the rows in railHidden, and with
+// the file's size, when known, closing the Provenance block.
+func shortProvenance(groups []ProvenanceGroup, size string) []ProvenanceGroup {
+	if !slices.ContainsFunc(groups, func(g ProvenanceGroup) bool { return g.Title == "Provenance" }) {
+		groups = append(slices.Clip(groups), ProvenanceGroup{Title: "Provenance"})
 	}
-	var out []ProvenanceRow
+	var out []ProvenanceGroup
 	for _, g := range groups {
+		if g.Title != "Package" && g.Title != "Provenance" {
+			continue
+		}
+		var rows []ProvenanceRow
 		for _, r := range g.Rows {
-			label, ok := keep[r.Label]
-			if !ok {
-				continue
+			if !railHidden[r.Label] {
+				rows = append(rows, r)
 			}
-			r.Label = label
-			out = append(out, r)
+		}
+		if g.Title == "Provenance" && size != "" {
+			rows = append(rows, ProvenanceRow{Label: "Size", Value: size})
+		}
+		if len(rows) > 0 {
+			out = append(out, ProvenanceGroup{Title: g.Title, Rows: rows})
 		}
 	}
 	return out

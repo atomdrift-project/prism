@@ -381,13 +381,14 @@
                 </div>
             </div>
             {{end}}
+            {{range .ShortProv}}
             <div class="rail-block">
-                <h2 class="rail-title">Provenance</h2>
+                <h2 class="rail-title">{{.Title}}</h2>
                 <div class="prov">
-                    {{range .ShortProv}}<div><span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{.Value}}">{{.Value}}</span>{{end}}</div>{{end}}
-                    {{if .Size}}<div><span class="k">Size</span><span class="v">{{.Size}}{{if .FileType}}, {{.FileType}}{{end}}</span></div>{{end}}
+                    {{range .Rows}}<div><span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}" title="{{.Value}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{.Value}}">{{.Value}}</span>{{end}}</div>{{end}}
                 </div>
             </div>
+            {{end}}
             {{if .Parents}}
             <div class="rail-block">
                 <h2 class="rail-title">Found inside</h2>

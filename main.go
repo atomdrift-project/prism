@@ -861,11 +861,11 @@ type resultData struct {
 	// for samples with no recorded provenance beyond their own identity.
 	Provenance []ProvenanceGroup
 	// Badges are the traits the header names outright; Summary is the line
-	// under the title; ShortProv is the rail's provenance; MaleculeSVG is the
+	// under the title; ShortProv is the rail's Package and Provenance blocks; MaleculeSVG is the
 	// compound drawing.
 	Badges      []topTrait
 	Summary     string
-	ShortProv   []ProvenanceRow
+	ShortProv   []ProvenanceGroup
 	MaleculeSVG template.HTML
 	// Parents lists archives that contain this file (extracted or unpacked
 	// members). Populated only on standalone child pages (non-archive views)
@@ -941,6 +941,12 @@ type storedResult struct {
 	// before the fields existed.
 	RegistryTitle string
 	RegistryDesc  string
+	// FeedURL is the report that prompted the fetch (a sighting's page);
+	// OriginalURL is where the bytes were first published when they were
+	// recovered from elsewhere. Both are web URLs (webURL), empty without
+	// provenance and for results cached before the fields existed.
+	FeedURL     string
+	OriginalURL string
 	// PURLBase is hopper's version-less canonical Package URL (e.g.
 	// "pkg:npm/lodash"); empty for uploads and ecosystems without a defined
 	// PURL type. The full versioned PURL shown in the hero is this plus
@@ -961,7 +967,10 @@ type storedResult struct {
 	// RaisedBy is what hopper's lookup says tightened the verdict past
 	// atomscan's own reading: hostile references and members. The page names
 	// the references so a dependency-raised verdict explains itself.
-	RaisedBy          []hopper.LookupRaiser
+	RaisedBy []hopper.LookupRaiser
+	// Registry is the provenance registry record whole, for the rail's
+	// Package block; zero without one and for results cached before it.
+	Registry          registryInfo
 	SizeBytes         int64
 	RegistryDownloads int64
 }
@@ -4694,26 +4703,26 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Filename", Value: filename},
 			{Label: "Package", Value: res.Package},
 			{Label: "Version", Value: res.Version, Mono: true},
-			{Label: "PURL", Value: purlDisplay(res), Mono: true},
 		}},
-		{Title: "Origin", Rows: []ProvenanceRow{
-			{Label: "Source", Value: res.Source},
-			// The feed that prompted hopper to fetch it, as ?feed= spells it.
-			{Label: "Via", Value: cmp.Or(pkgparse.SightingFeed(res.Feed), res.Feed)},
+		{Title: "Package", Rows: append([]ProvenanceRow{
+			{Label: "PURL", Value: purlDisplay(res), Mono: true},
 			{Label: "Ecosystem", Value: res.Ecosystem, Href: ecosystemURL(res.Ecosystem)},
+		}, res.Registry.rows()...)},
+		{Title: "Provenance", Rows: []ProvenanceRow{
+			{Label: "Collected by", Value: res.Source},
+			// The feed that prompted hopper to fetch it, as ?feed= spells it,
+			// linked to its report.
+			{Label: "Via", Value: cmp.Or(pkgparse.SightingFeed(res.Feed), res.Feed), Href: res.FeedURL, External: true},
 			{Label: "Domain", Value: res.SourceDomain},
 			{Label: "URL", Value: res.SourceURL, Href: res.SourceURL, Mono: true, External: true},
-		}},
-		{Title: "Timeline", Rows: []ProvenanceRow{
+			{Label: "Original", Value: webAddress(res.OriginalURL), Href: res.OriginalURL, External: true},
 			{Label: "First seen", Value: ts(res.CreatedAt)},
 			{Label: "First analyzed", Value: ts(res.FirstAnalyzedAt)},
-			{Label: "Last analyzed", Value: ts(res.AnalyzedAt)},
+			{Label: "Analyzed", Value: ts(res.AnalyzedAt)},
 			{Label: "Last updated", Value: ts(res.UpdatedAt)},
-		}},
-		{Title: "Labeling", Rows: []ProvenanceRow{
 			{Label: "Label", Value: res.Label},
-			{Label: "Label source", Value: res.LabelSource},
-			{Label: "Traits version", Value: res.TraitsVersion, Mono: true},
+			{Label: "Labelled by", Value: res.LabelSource},
+			{Label: "Traits", Value: res.TraitsVersion, Mono: true},
 		}},
 	}
 
@@ -8710,7 +8719,11 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	}
 	data.Formula = template.HTML(html.EscapeString(formula)) //nolint:gosec // html.EscapeString sanitizes the input before conversion
 	data.Badges = resultBadges(data.TopTraits, report.Files)
-	data.ShortProv = shortProvenance(data.Provenance)
+	size := data.Size
+	if size != "" && data.FileType != "" {
+		size += ", " + data.FileType
+	}
+	data.ShortProv = shortProvenance(data.Provenance, size)
 	// The drawing is the top-level file's own behaviours: an archive's members
 	// each have their own, and stacking them would draw a graph no single file
 	// has. Rendered at rail size here; the feed renders the same graph small.

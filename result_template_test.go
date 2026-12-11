@@ -257,9 +257,10 @@ func singleFileData() resultData {
 		PURL:            "pkg:npm/lodash@4.17.21",
 		PURLIndexURL:    "/npm/lodash",
 		Level:           new(-1), // benign sentinel: badge must be hidden, not crash
-		ShortProv: []ProvenanceRow{
-			{Label: "Source", Value: "registry.npmjs.org", Href: "https://registry.npmjs.org/lodash", Mono: true, External: true},
-		},
+		ShortProv: []ProvenanceGroup{{Title: "Provenance", Rows: []ProvenanceRow{
+			{Label: "Collected by", Value: "registry.npmjs.org", Href: "https://registry.npmjs.org/lodash", Mono: true, External: true},
+			{Label: "Size", Value: "1.2 KB, PE"},
+		}}},
 		Provenance: []ProvenanceGroup{
 			{Title: "Identity", Rows: []ProvenanceRow{
 				{Label: "SHA-256", Value: strings.Repeat("a", 64), Mono: true},

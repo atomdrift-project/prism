@@ -615,30 +615,12 @@ func storedResultFromSample(s *store.Sample, filename string, env []byte) stored
 	if s.Scan != nil {
 		res.AnalyzedAt, res.TraitsVersion = s.Scan.At, s.Scan.Ruleset
 	}
-	res.RegistryTitle, res.RegistryDesc, res.RegistryDownloads = registryRecord(s.Provenance)
+	prov := readProvenance(s.Provenance)
+	res.Registry = prov.Registry.Record
+	res.RegistryTitle, res.RegistryDesc = res.Registry.Title, res.Registry.Description
+	res.RegistryDownloads = int64(res.Registry.DownloadsTotal)
+	res.FeedURL, res.OriginalURL = webURL(prov.Feed.URL), webURL(prov.Fetch.OriginalURL)
 	return res
-}
-
-// registryRecord reads the registry record's title, description and download
-// count from a provenance document.
-func registryRecord(provenance json.RawMessage) (title, desc string, downloads int64) {
-	var p struct {
-		Registry struct {
-			Record struct {
-				Downloads   *float64 `json:"downloads_total"`
-				Title       string   `json:"title"`
-				Description string   `json:"description"`
-			} `json:"record"`
-		} `json:"registry"`
-	}
-	if len(provenance) == 0 || json.Unmarshal(provenance, &p) != nil {
-		return "", "", 0
-	}
-	r := p.Registry.Record
-	if r.Downloads != nil {
-		downloads = int64(*r.Downloads)
-	}
-	return r.Title, r.Description, downloads
 }
 
 // artifactFilename is the name a provenance document says the bytes arrived
@@ -843,14 +825,10 @@ func identityLine(org, project string) string {
 // LICENSE is. The query and any user info are dropped, since they can carry
 // keys. Empty for a package, whose name already says where it is from.
 func pageAddress(raw, name string) string {
-	if raw == "" || strings.HasPrefix(name, "pkg:") {
+	if strings.HasPrefix(name, "pkg:") {
 		return ""
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	return u.Host + strings.TrimRight(u.Path, "/")
+	return webAddress(raw)
 }
 
 // parentArchiveFromStore maps an archive that holds childSHA onto the

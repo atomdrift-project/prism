@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -129,7 +130,7 @@ func evilPackage(t *testing.T, w *store.Store) (pkg, script string) {
 	if _, err := w.Ingest(t.Context(), []store.Arrival{{
 		SHA256: digest("package bytes"), Size: 4000, Path: "bad/npm/evil-1.0.0.tgz", Source: "forager", Feed: "npmjs.org",
 		Name: "pkg:npm/evil", Version: "1.0.0", URL: "https://registry.npmjs.org/evil/-/evil-1.0.0.tgz", Mtime: &mtime,
-		Provenance: []byte(`{"artifact":{"filename":"evil-1.0.0.tgz"},"registry":{"record":{"title":"Evil","downloads_total":42}}}`),
+		Provenance: []byte(`{"artifact":{"filename":"evil-1.0.0.tgz"},"registry":{"record":{"title":"Evil","downloads_total":42,"license":"MIT","repository":"git+https://github.com/evil/evil.git","homepage":"https://github.com/evil/evil"}}}`),
 	}}, store.QueueNew); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +183,9 @@ func TestCatalogResult(t *testing.T) {
 		res.Source != "forager" || res.RegistryTitle != "Evil" || res.RegistryDownloads != 42 || res.SizeBytes != 4000 ||
 		res.TraitsVersion != "r1" || res.AnalyzedAt.IsZero() {
 		t.Errorf("result %+v", res)
+	}
+	if res.Registry.License != "MIT" || res.Registry.Repository != "git+https://github.com/evil/evil.git" {
+		t.Errorf("registry %+v", res.Registry)
 	}
 	if !membersDeferred(res.RawLitmus) {
 		t.Fatal("an archive's first paint defers its members' reports")
@@ -686,5 +690,96 @@ func TestIdentityLine(t *testing.T) {
 		if got := identityLine(tt.org, tt.project); got != tt.want {
 			t.Errorf("identityLine(%q, %q) = %q, want %q", tt.org, tt.project, got, tt.want)
 		}
+	}
+}
+
+func TestRepoURL(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"https://github.com/o/r", "https://github.com/o/r"},
+		{"git+https://github.com/o/r.git", "https://github.com/o/r"},
+		{"git://github.com/o/r.git", "https://github.com/o/r"},
+		{"ssh://git@github.com/o/r.git", "https://github.com/o/r"},
+		{"git@github.com:o/r.git", "https://github.com/o/r"},
+		{"github:o/r", "https://github.com/o/r"},
+		{"gitlab:o/r", "https://gitlab.com/o/r"},
+		{"o/r", "https://github.com/o/r"},
+		{"git+https://user:token@github.com/o/r.git", "https://github.com/o/r"},
+		{"javascript:alert(1)", ""},
+		{"file:///etc/passwd", ""},
+		{"r", ""},
+		{"", ""},
+	} {
+		if got := repoURL(tc.in); got != tc.want {
+			t.Errorf("repoURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRailAMO(t *testing.T) {
+	// Linkumori's provenance as hopper stores it: AMO declares a custom
+	// license and no homepage (forager falls back to the listing), and the
+	// publisher is the author.
+	prov := []byte(`{"fetch":{"url":"https://addons.mozilla.org/firefox/downloads/file/5357982/linkumori-100.154.0.xpi","collector":"forager"},` +
+		`"registry":{"url":"https://addons.mozilla.org/api/v5/addons/search/","record":{"name":"linkumori","title":"Linkumori","author":"Linkumori",` +
+		`"publisher":"Linkumori","rating":2,"rating_count":1,"license":"The 21st Century Liberation License Version 1.0, November 2026",` +
+		`"version":"100.154.0","latest_version":"100.154.0","homepage":"https://addons.mozilla.org/en-US/firefox/addon/linkumori/",` +
+		`"published_at":1796489291,"first_published_at":1774277644,"previous_published_at":1774277644,"maintainers":1,` +
+		`"downloads_total":51,"downloads_recent":4,"releases_24h":0,"version_removed":false}}}`)
+	res := storedResultFromSample(&store.Sample{Provenance: prov, Name: "pkg:firefox/linkumori", Version: "100.154.0"}, "linkumori-100.154.0.xpi", nil)
+	if res.RegistryTitle != "Linkumori" || res.RegistryDownloads != 51 {
+		t.Errorf("result %+v", res)
+	}
+	var got []string
+	for _, g := range shortProvenance(provenanceGroups(testSHARow, "linkumori-100.154.0.xpi", &res), "4.4 MB, XPI") {
+		got = append(got, "# "+g.Title)
+		for _, r := range g.Rows {
+			got = append(got, r.Label+": "+r.Value+" "+r.Href)
+		}
+	}
+	want := []string{
+		"# Package",
+		"PURL: pkg:firefox/linkumori@100.154.0 ",
+		"Ecosystem: firefox /firehose?eco=firefox",
+		"License: The 21st Century Liberation License Version 1.0, November 2026 ",
+		"Homepage: addons.mozilla.org/en-US/firefox/addon/linkumori https://addons.mozilla.org/en-US/firefox/addon/linkumori/",
+		"Author: Linkumori ",
+		"Maintainers: 1 ",
+		"Published: 5 Dec 2026 ",
+		"First release: 23 Mar 2026 ",
+		"Recent downloads: 4 ",
+		"Rating: 2 · 1 rating ",
+		"# Provenance",
+		"Size: 4.4 MB, XPI ",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rail\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestRegistryRows(t *testing.T) {
+	no, yes := false, true
+	r := registryInfo{
+		Version: "2.0.1", LatestVersion: "2.0.3", Author: "Alice", Publisher: "mallory",
+		PublisherEmailDomain: "gmail.com", PublisherVerified: &yes, PublisherInMaintainers: &no,
+		Repository: "github:o/r", Homepage: "https://o.example", RepositoryCommit: "3a9b60a",
+		ReleaseCount: 41, Releases24h: 3, Releases48h: 5, Rating: 4.333, RatingCount: 1200, Favorites: 7,
+		UnpackedSize: 2048, FileCount: 34, VulnerabilityCount: 2, Deprecated: " use v3 ",
+		SecurityHold: true, HasInstallScript: true,
+	}
+	got := map[string]string{}
+	for _, row := range r.rows() {
+		if row.Value != "" {
+			got[row.Label] = row.Value
+		}
+	}
+	want := map[string]string{
+		"Repository": "github.com/o/r", "Commit": "3a9b60a", "Author": "Alice",
+		"Publisher": "mallory · gmail.com · verified · not a maintainer",
+		"Releases":  "41 · 3 in 24h", "Latest": "2.0.3", "Rating": "4.3 · 1,200 ratings", "Favorites": "7",
+		"Unpacked": "2.0 KB · 34 files", "Vulnerabilities": "2", "Deprecated": "use v3",
+		"Flags": "security hold · install script",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("rows %v, want %v", got, want)
 	}
 }

@@ -85,9 +85,11 @@ func TestResultPageFromRealScan(t *testing.T) {
 	if !folded {
 		t.Error("a 28-line window with three matches should fold its plain stretches")
 	}
-	for _, r := range data.ShortProv {
-		if r.Label == "SHA-256" || r.Label == "URL" || r.Label == "Filename" {
-			t.Errorf("rail provenance repeats the header: %+v", r)
+	for _, g := range data.ShortProv {
+		for _, r := range g.Rows {
+			if r.Label == "SHA-256" || r.Label == "URL" || r.Label == "Filename" {
+				t.Errorf("rail provenance repeats the header: %+v", r)
+			}
 		}
 	}
 
