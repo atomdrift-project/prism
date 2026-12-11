@@ -645,3 +645,46 @@ func TestCountAccusers(t *testing.T) {
 		t.Errorf("counted %d rows, want only the cited one", len(got))
 	}
 }
+
+// A row with no LLM rationale still says something: what it claims to be,
+// what it does, or where it came from. These are the shapes the firehose
+// carries (galadriel, 2026-12-10).
+func TestRowBlurb(t *testing.T) {
+	trait := []store.Finding{
+		{ID: "objectives/x::noise", Crit: 2},
+		{ID: "objectives/x::inflate", Crit: 5, Desc: "Node inflates a raw DEFLATE blob and runs it via Function"},
+	}
+	for _, tt := range []struct {
+		name  string
+		row   store.FeedRow
+		class string
+		want  string
+	}{
+		{"registry description", store.FeedRow{RegistryDescription: " Docusaurus Loader for MDX ", Organization: "Meta"}, "benign", "Docusaurus Loader for MDX"},
+		{"identity", store.FeedRow{Organization: "Oven", Project: "Bun", Top: trait}, "benign", "Bun by Oven"},
+		{"a flagged file says why first", store.FeedRow{Organization: "Oven", Project: "Bun", Top: trait}, "hostile", "Node inflates a raw DEFLATE blob and runs it via Function"},
+		{"trait when nothing else", store.FeedRow{Top: trait}, "benign", "Node inflates a raw DEFLATE blob and runs it via Function"},
+		{"page address", store.FeedRow{URL: "https://github.com/webpack/webpack/blob/main/LICENSE"}, "benign", "github.com/webpack/webpack/blob/main/LICENSE"},
+		{"no query, no user info", store.FeedRow{URL: "https://u:p@maps.googleapis.com/maps/api/js?key=AIzaSecret#x"}, "benign", "maps.googleapis.com/maps/api/js"},
+		{"a package's URL says nothing new", store.FeedRow{Name: "pkg:golang/github.com/admpub/tail", URL: "https://proxy.golang.org/github.com/admpub/tail/@v/v1.1.1.zip"}, "benign", ""},
+		{"nothing", store.FeedRow{URL: "not a url"}, "benign", ""},
+	} {
+		if got := rowBlurb(&tt.row, tt.class); got != tt.want {
+			t.Errorf("%s: rowBlurb = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestIdentityLine(t *testing.T) {
+	for _, tt := range []struct{ org, project, want string }{
+		{"Oven", "Bun", "Bun by Oven"},
+		{"UiPath.Delegate.Host", "UiPath.Delegate.Host", "UiPath.Delegate.Host"},
+		{"Microsoft Corp.", "", "Microsoft Corp."},
+		{"", "github.com/rlrghb/olkcli", "github.com/rlrghb/olkcli"},
+		{" ", " ", ""},
+	} {
+		if got := identityLine(tt.org, tt.project); got != tt.want {
+			t.Errorf("identityLine(%q, %q) = %q, want %q", tt.org, tt.project, got, tt.want)
+		}
+	}
+}

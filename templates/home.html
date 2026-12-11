@@ -3,7 +3,7 @@
             <a class="hrow" href="/{{.SHA256}}">
                 <span class="hrow-main">
                     <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{template "reviewed" .}}{{with .Ecosystem}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
-                    <span class="hrow-desc">{{if .Why}}<span class="why" title="{{.Why}}">{{.Why}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{else}}{{.Desc}}{{end}}{{end}}</span>
+                    <span class="hrow-desc">{{with or .Why .Blurb}}<span class="why" title="{{.}}">{{.}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{end}}{{end}}</span>
                 </span>
                 <span class="hrow-when">{{.AnalyzedDate}}</span>
             </a>

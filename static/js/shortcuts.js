@@ -96,6 +96,8 @@ document.addEventListener("keydown", (ev) => {
   if (shortcutsOff) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
   if (ev.defaultPrevented || isTypingTarget(ev.target)) return;
+  // An open modal (Rescan's false-positive question) owns the keyboard.
+  if (document.querySelector("dialog[open]")) return;
 
   switch (ev.key) {
     case "j":

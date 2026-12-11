@@ -8,6 +8,8 @@ github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd
 github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/atomdrift-project/hopper v0.0.0-20261210015018-f553e8c075e7 h1:gtXy1ACn9iOiL8fwGqP0BsoCr0optbAL+UiON8zJjzA=
 github.com/atomdrift-project/hopper v0.0.0-20261210015018-f553e8c075e7/go.mod h1:XzJYqdIELR4lhVS5viAhE6WkSAV0hW/E7O4weBuh758=
+github.com/atomdrift-project/hopper v0.0.0-20261211163407-9ae3f1f3498e h1:Nl6Hdswsw7CGa4fBBd41CJO8HosDWYf9W51uUi9Q7/Q=
+github.com/atomdrift-project/hopper v0.0.0-20261211163407-9ae3f1f3498e/go.mod h1:ztc9IBRD8NT/8iU6Iok27qwZlw/y8eExVGw8jsqf8EU=
 github.com/atomdrift-project/obs v0.0.0-20261128163008-9a9ede8ec81c h1:vfKX0f54RaoNk+5+aTO2D3vfMPdm1RSTEQiZnuzDxVQ=
 github.com/atomdrift-project/obs v0.0.0-20261128163008-9a9ede8ec81c/go.mod h1:9k/ifvPZ6fqp+qG/02fKMxCnA5C1SbUytmygMFHomBw=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
@@ -172,6 +174,8 @@ google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb h1:
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
 google.golang.org/grpc v1.85.1 h1:Kr3YAQWURn2+s1MQ1P2VEfbUAID2sTnOByfgsilL1zg=
 google.golang.org/grpc v1.85.1/go.mod h1:0rQrOD58yjal/0EaVbGBANindixsCZNQPDV3VKtaKuQ=
+google.golang.org/grpc v1.86.0 h1:6fjQ2dP70r1tBE0hu+9JwTqJQFM4DtwWP/nh21yt97k=
+google.golang.org/grpc v1.86.0/go.mod h1:f7bX1I6BdLwkqJASE3AYJxCO7OojoaPuneadNRZujxg=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=

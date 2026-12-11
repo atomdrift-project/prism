@@ -218,6 +218,25 @@ elif ! doas bastille cmd "$RUN" test -s /home/prism/.tok/hopper; then
     log "WARNING: no hopper API token at ${HOPPER_TOKEN_SRC}; hopper answers 401 to every prism fetch, upload, and escalation until one lands at /home/prism/.tok/hopper"
 fi
 
+# --- Beamline API token ---
+# Beamline's /v1/appeal needs a recognized bearer token, so prism needs one to
+# file a reader's false-positive report. Installed the same way and for the
+# same reasons as the hopper token, at ~prism/.tok/beamline, where prism looks
+# by default. Sourced from the deploying operator's ~/.tok/beamline (override
+# with BEAMLINE_TOKEN_SRC).
+BEAMLINE_TOKEN_SRC=${BEAMLINE_TOKEN_SRC:-${HOME:-}/.tok/beamline}
+if [ -s "$BEAMLINE_TOKEN_SRC" ]; then
+    log "Installing Beamline API token from ${BEAMLINE_TOKEN_SRC}"
+    set +x
+    _tok=$(head -n 1 "$BEAMLINE_TOKEN_SRC")
+    doas bastille cmd "$RUN" su -l prism -c \
+        "umask 077; mkdir -p ~/.tok && printf '%s\n' '$_tok' > ~/.tok/beamline && chmod 600 ~/.tok/beamline"
+    unset _tok
+    set -x
+elif ! doas bastille cmd "$RUN" test -s /home/prism/.tok/beamline; then
+    log "WARNING: no Beamline API token at ${BEAMLINE_TOKEN_SRC}; false-positive reports stay off until one lands at /home/prism/.tok/beamline"
+fi
+
 # --- CSRF signing key ---
 # A stable HMAC key for prism's CSRF tokens, persisted in the run jail via
 # sysrc (like cloudflared_token) and injected into prism's environment below.

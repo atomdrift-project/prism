@@ -125,7 +125,7 @@
         .eco-badge { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 10.5px; border-radius: 4px; padding: 1px 6px; letter-spacing: 0.3px; color: var(--ink-mid); background: var(--mist); }
         .meta .faint { font-size: 12.5px; color: var(--ink-light); }
         .actions { margin-left: auto; display: flex; gap: 8px; }
-        .download-btn, .refresh-btn {
+        .download-btn, .refresh-btn, .dialog-btn {
             display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 16px; border-radius: 8px; min-height: 40px;
             font-family: "Inter", system-ui, sans-serif; font-size: 14px; cursor: pointer; white-space: nowrap; transition: all 0.2s;
         }
@@ -139,6 +139,19 @@
         .refresh-btn:disabled { color: var(--ink-light); cursor: default; }
         .refresh-btn.is-done { color: var(--benign); border-color: var(--benign); }
         .refresh-btn.is-error { color: var(--hostile); border-color: var(--hostile); }
+        /* The false-positive question a hostile page's Rescan button asks
+           first, and the outcome line it leaves beside the button. */
+        .appeal-note { align-self: center; font-size: 13px; color: var(--ink-mid); }
+        .appeal-note:empty { display: none; }
+        .appeal-note.is-error { color: var(--hostile); }
+        .appeal-dialog { max-width: min(440px, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); }
+        .appeal-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+        .appeal-dialog .appeal-q { margin: 0 28px 18px 0; font-family: var(--display); font-size: 17px; font-weight: 700; }
+        .appeal-dialog .appeal-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+        .appeal-dialog .appeal-close { position: absolute; top: 8px; right: 8px; min-width: 32px; min-height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-mid); font-size: 16px; cursor: pointer; }
+        .dialog-btn { background: var(--paper); color: var(--ink); border: 1px solid var(--field); }
+        .dialog-btn:hover, .appeal-close:hover { border-color: var(--blue); color: var(--blue); }
+        .dialog-btn.is-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
         h1 { margin: 0; font-family: var(--display); font-size: 34px; font-weight: 700; letter-spacing: -0.7px; line-height: 1.1; color: var(--ink); word-break: break-word; }
         .summary { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ink-mid); max-width: 72ch; }
         .badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
@@ -258,7 +271,7 @@
             .shell { grid-template-columns: 1fr; gap: 20px; padding: 16px 18px 28px; }
             .rail { position: static; }
             /* No drawing on a phone: the formula reads as text under the URL.
-               Download and refresh stay, since a zoomed desktop lands here too. */
+               Download and rescan stay, since a zoomed desktop lands here too. */
             .compound { display: none; }
             .actions { margin-left: 0; flex-wrap: wrap; }
             .id-line.formula { display: flex; }
@@ -335,7 +348,7 @@
                     {{with .Users}}<span class="faint">{{.}} installs</span>{{end}}
                     <span class="actions">
                         {{if and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{if .DownloadEnabled}}<a class="download-btn" href="/{{.SHA256}}.dl?t={{.DownloadToken}}" data-basename="{{.Filename}}" aria-label="Download original bytes ({{.Size}}; 400 MB max, 25 per hour per IP). Copies the filename. Shortcut: d" aria-keyshortcuts="d">Download</a>{{else}}<span class="download-btn is-disabled" title="Unavailable until hopper-api reconnects">Download unavailable</span>{{end}}{{end}}
-                        {{if .RefreshAllowed}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}" aria-label="Refresh analysis. Shortcut: r" aria-keyshortcuts="r">Refresh</button>{{end}}
+                        {{if .RefreshAllowed}}{{if and .AppealToken (eq .RiskLevel "hostile")}}<span class="appeal-note" id="appeal-note"></span>{{end}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}"{{if and .AppealToken (eq .RiskLevel "hostile")}} aria-haspopup="dialog"{{end}} aria-label="Rescan analysis. Shortcut: r" aria-keyshortcuts="r">Rescan</button>{{end}}
                     </span>
                 </div>
                 <h1>{{.Headline}}</h1>
@@ -384,7 +397,19 @@
         </aside>
     </div>
     {{template "footer" .}}
-    <p class="kbd-note">Shortcuts: j next sample, k previous sample, x back to the feed, d download, r refresh. <button type="button" id="kbd-toggle" aria-pressed="true">Keyboard shortcuts</button></p>
+    <p class="kbd-note">Shortcuts: j next sample, k previous sample, x back to the feed, d download, r rescan. <button type="button" id="kbd-toggle" aria-pressed="true">Keyboard shortcuts</button></p>
+    {{if and .RefreshAllowed .AppealToken (eq .RiskLevel "hostile")}}
+    <dialog class="appeal-dialog" id="appeal-dialog" data-csrf="{{.AppealToken}}" aria-labelledby="appeal-q">
+        <form method="dialog">
+            <p class="appeal-q" id="appeal-q">Report sample as a false positive?</p>
+            <button type="submit" class="appeal-close" value="cancel" aria-label="Cancel">✕</button>
+            <div class="appeal-choices">
+                <button type="submit" class="dialog-btn is-primary" value="appeal">Yes, False Positive</button>
+                <button type="submit" class="dialog-btn" value="rescan" autofocus>No, just rescan</button>
+            </div>
+        </form>
+    </dialog>
+    {{end}}
     <script nonce="{{.Nonce}}" src="/static/js/refresh.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/js/shortcuts.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/upload.js?v={{.BuildCommit}}"></script>

@@ -196,8 +196,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .nm-tail { flex: none; white-space: pre; }
         .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
-        .file-sha, .file-link.hash { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-light); }
-        .file-link.hash { font-size: 12px; color: var(--blue); }
+        .file-sha { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-light); }
         button.file-sha { max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: copy; }
         .file-sha.copied { color: var(--toxic-dark); }
         .installs { flex: none; font-family: var(--mono); font-size: 11px; color: var(--ink); white-space: nowrap; }
@@ -305,18 +304,17 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "listrow"}}
                     <li class="row">
                         <span class="row-id">
-                            {{if .Name}}<span class="row-name">{{template "crit" .Crit}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{template "reviewed" .}}{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>{{end}}
+                            {{- /* A file with no name goes by its short hash, so every row reads alike. */}}
+                            <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}">{{.SHA256Short}}…</a>{{end}}{{template "reviewed" .}}{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>
                             <span class="row-hash">
-                                {{if .Name}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{else}}{{template "crit" .Crit}}<a class="file-link hash" href="/{{.SHA256}}">{{.SHA256}}</a>{{template "reviewed" .}}{{if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
+                                <button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>
                                 {{with .Users}}<span class="installs">{{.}} installs</span>{{end}}
                             </span>
                         </span>
                         <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                         <span class="row-desc">
-                            {{- with .Why}}<span class="why">{{.}}</span>{{end -}}
+                            {{- with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end -}}
                             {{- range .FallbackTraits}}{{template "why-chip" .}}{{end -}}
-                            {{- /* Nothing says why: say what it is. */ -}}
-                            {{- if not (or .Why .TopTraits)}}{{.Desc}}{{end -}}
                         </span>
                         <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
                     </li>

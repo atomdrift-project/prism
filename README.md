@@ -85,6 +85,7 @@ Flags override matching environment variables.
 | `--schema` | `HOPPER_SCHEMA` | `verdict` | Schema holding hopper's verdict tables |
 | `--hopper-api-addr` | `HOPPER_API_ADDR` | `hopper-api:8081` | Hopper file, rescan, and upload API |
 | `--beamline-api-addr` | `BEAMLINE_API_ADDR` | `https://api.isotope13.ai` | Beamline upload/analysis API |
+| `--beamline-token-file` | `BEAMLINE_TOKEN` | `~/.tok/beamline` | Beamline bearer token for false-positive reports, tried in that order; the deploy scripts install the operator's `~/.tok/beamline`. None disables reports |
 | `--uploads` | `PRISM_UPLOADS` | off | Enable browser uploads |
 | `--public` | — | off | Public branding and secure-cookie behavior |
 | `--no-cache` | — | off | Disable persistent cache storage |
@@ -92,6 +93,15 @@ Flags override matching environment variables.
 | `--rate-window` | — | `10m` | Rate-limit window |
 | — | `PRISM_CSRF_KEY_FILE` | — | File containing the upload/action HMAC key |
 | — | `CACHE_DIR` | OS cache directory | Persistent cache location |
+
+## Rescan and false-positive reports
+
+A result page whose analysis is older than 15 minutes offers a Rescan button
+(shortcut `r`). On a hostile page, when a Beamline token is configured, Rescan
+first asks whether to report the sample as a false positive. Yes files an
+appeal with Beamline (`POST /v1/appeal`) for priority review, shows the
+outcome, and then rescans; No just rescans. Both actions are CSRF-protected and
+rate-limited.
 
 ## Viewed-sample escalation
 

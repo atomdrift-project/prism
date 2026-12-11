@@ -26,7 +26,7 @@ func TestResultPageLoadsShortcuts(t *testing.T) {
 		"k previous sample",
 		"x back to the feed",
 		"d download",
-		"r refresh",
+		"r rescan",
 		`id="kbd-toggle" aria-pressed="true"`,
 	} {
 		if !strings.Contains(out, want) {

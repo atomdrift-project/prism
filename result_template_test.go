@@ -319,3 +319,54 @@ func archiveData() resultData {
 		}},
 	}
 }
+
+// The result page's action is called Rescan, and on a hostile page with
+// false-positive reports configured it first asks whether to report the
+// sample. Anything short of both renders the plain button and no dialog.
+func TestResultRescanOffersAppealOnlyWhenHostile(t *testing.T) {
+	tmpl := resultTemplateForTest(t)
+	cases := []struct {
+		name       string
+		riskLevel  string
+		token      string
+		wantDialog bool
+	}{
+		{name: "hostile_configured", riskLevel: "hostile", token: "123.sig", wantDialog: true},
+		{name: "hostile_unconfigured", riskLevel: "hostile"},
+		{name: "suspicious_configured", riskLevel: "suspicious", token: "123.sig"},
+		{name: "benign_configured", riskLevel: "benign", token: "123.sig"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := archiveData()
+			d.RefreshAllowed = true
+			d.RiskLevel = tc.riskLevel
+			d.AppealToken = tc.token
+			var buf bytes.Buffer
+			if err := tmpl.Execute(&buf, d); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			out := buf.String()
+			for _, want := range []string{`aria-label="Rescan analysis. Shortcut: r"`, ">Rescan</button>", "r rescan"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			if strings.Contains(out, ">Refresh</button>") || strings.Contains(out, "r refresh") {
+				t.Error("page still says Refresh")
+			}
+			for _, want := range []string{
+				`id="appeal-dialog" data-csrf="123.sig"`,
+				"Report sample as a false positive?",
+				`value="appeal">Yes, False Positive</button>`,
+				`value="rescan" autofocus>No, just rescan</button>`,
+				`id="appeal-note"`,
+				`aria-haspopup="dialog"`,
+			} {
+				if got := strings.Contains(out, want); got != tc.wantDialog {
+					t.Errorf("contains %q = %v, want %v", want, got, tc.wantDialog)
+				}
+			}
+		})
+	}
+}

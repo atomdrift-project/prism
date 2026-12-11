@@ -6,9 +6,12 @@
 #
 # HOPPER_DB_HOST defaults to hopper-db. HOPPER_DB_PASS is only needed when
 # /etc/prism/pgpass does not already contain an entry for the selected host.
-# The PostgreSQL password, CSRF key, and Tunnel token are not placed in a unit,
-# environment file, process environment, or command line; systemd supplies
-# them from its per-service credential directories.
+# BEAMLINE_TOKEN_SRC (default ~/.tok/beamline) is the Beamline API token prism
+# files false-positive reports with; without one they stay off.
+#
+# The PostgreSQL password, CSRF key, Beamline token, and Tunnel token are not
+# placed in a unit, environment file, process environment, or command line;
+# systemd supplies them from its per-service credential directories.
 #
 # PRISM_TUNNEL=none skips every cloudflared step (install, token, unit, restart)
 # for hosts whose existing tunnel already routes to http://127.0.0.1:8080.
@@ -24,6 +27,8 @@ CLOUDFLARED_UNIT_TARGET=/etc/systemd/system/cloudflared.service
 ENV_FILE=/etc/prism/prism.env
 PGPASS_FILE=/etc/prism/pgpass
 CSRF_FILE=/etc/prism/csrf-key
+BEAMLINE_TOKEN_FILE=/etc/prism/beamline-token
+BEAMLINE_TOKEN_SRC=${BEAMLINE_TOKEN_SRC:-${HOME:-}/.tok/beamline}
 TUNNEL_TOKEN_FILE=/etc/prism/cloudflared-token
 BINARY_TARGET=/usr/local/bin/prism
 BACKUP_DIR=/usr/local/lib/prism
@@ -265,6 +270,25 @@ if ! as_root test -s "$CSRF_FILE"; then
     as_root install -o root -g root -m 0600 "$TMP_SECRET" "$CSRF_FILE"
     rm -f "$TMP_SECRET"
     TMP_SECRET=
+fi
+
+# Beamline's /v1/appeal needs a recognized bearer token, so prism needs one to
+# file a reader's false-positive report. Copied from the deploying operator's
+# token file and handed to prism as a credential, like the CSRF key; prism
+# reads its first non-empty line. The unit loads it unconditionally, and
+# systemd will not start a unit whose credential file is missing, so a host
+# with no token gets an empty one: prism starts and logs appeals as off.
+if [ -s "$BEAMLINE_TOKEN_SRC" ]; then
+    log "Installing the Beamline API token from $BEAMLINE_TOKEN_SRC"
+    TMP_SECRET=$(mktemp)
+    chmod 600 "$TMP_SECRET"
+    cat "$BEAMLINE_TOKEN_SRC" >"$TMP_SECRET"
+    as_root install -o root -g root -m 0600 "$TMP_SECRET" "$BEAMLINE_TOKEN_FILE"
+    rm -f "$TMP_SECRET"
+    TMP_SECRET=
+elif ! as_root test -s "$BEAMLINE_TOKEN_FILE"; then
+    log "WARNING: no Beamline API token at $BEAMLINE_TOKEN_SRC; false-positive reports stay off until one is installed at $BEAMLINE_TOKEN_FILE"
+    as_root install -o root -g root -m 0600 /dev/null "$BEAMLINE_TOKEN_FILE"
 fi
 
 log "Installing the unit and binary atomically"

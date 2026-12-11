@@ -54,9 +54,12 @@ const (
 	// the incremental query below, not a full count.
 	statsPollInterval = 20 * time.Minute
 	// statsBaselineQueryTimeout bounds the full count, which runs only when
-	// there is no saved watermark to resume from. Counting the replica is a
-	// ~208 GB sequential scan, measured at 80-90 s and far longer under load,
-	// so this is deliberately generous. It is never re-run on a schedule:
+	// there is no saved watermark to resume from. It is an index-only scan of
+	// samples_pkey (11 GB at 337M rows), cheap only while vacuum keeps the
+	// visibility map current: at 71% all-visible (galadriel, 2026-12-10) a
+	// third of its rows fetch the heap, and it outran this timeout under load.
+	// hopper now vacuums samples at 1% dead rows to keep it so. Deliberately
+	// generous. It is never re-run on a schedule:
 	// besides the I/O, its snapshot holds back vacuum on every replica table
 	// for as long as it runs, and the drift it would correct (see
 	// queryDeltaSince) stays far below the million the masthead rounds to.

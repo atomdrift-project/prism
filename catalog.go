@@ -786,6 +786,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		PURLBase:       purlBase,
 		RegistryTitle:  r.RegistryTitle,
 		Desc:           truncDesc(r.RegistryDescription),
+		Blurb:          rowBlurb(r, class),
 		Users:          formatCount(r.RegistryDownloads),
 		Downloads:      r.RegistryDownloads,
 		Why:            why,
@@ -803,6 +804,53 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		AnalyzedDate:   feedDate(r.CreatedAt, now),
 		TimeAgo:        timeAgo(now.Sub(r.CreatedAt)),
 	}
+}
+
+// rowBlurb is what a row says when the LLM gave no rationale: what the
+// registry or the file itself says it is, else its strongest trait, else the
+// address a page was fetched from. A flagged file leads with the trait, since
+// its row has to say why it was flagged.
+func rowBlurb(r *store.FeedRow, class string) string {
+	var trait string
+	for _, f := range r.Top { // strongest first
+		if f.Desc != "" {
+			trait = f.Desc
+			break
+		}
+	}
+	said := cmp.Or(strings.TrimSpace(r.RegistryDescription), identityLine(r.Organization, r.Project))
+	if class != "benign" {
+		said, trait = trait, said
+	}
+	return truncDesc(cmp.Or(said, trait, pageAddress(r.URL, r.Name)))
+}
+
+// identityLine is who the file says made it and what it says it is:
+// "Bun by Oven", or whichever of the two it named.
+func identityLine(org, project string) string {
+	org, project = strings.TrimSpace(org), strings.TrimSpace(project)
+	switch {
+	case org == "" || strings.EqualFold(org, project):
+		return project
+	case project == "":
+		return org
+	}
+	return project + " by " + org
+}
+
+// pageAddress is where a file without a package was fetched from, as host and
+// path: "github.com/webpack/webpack/blob/main/LICENSE" says what a row named
+// LICENSE is. The query and any user info are dropped, since they can carry
+// keys. Empty for a package, whose name already says where it is from.
+func pageAddress(raw, name string) string {
+	if raw == "" || strings.HasPrefix(name, "pkg:") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Host + strings.TrimRight(u.Path, "/")
 }
 
 // parentArchiveFromStore maps an archive that holds childSHA onto the

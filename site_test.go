@@ -137,6 +137,12 @@ func TestFeedRowName(t *testing.T) {
 	if got := (feedRow{Tag: "1.0", Ecosystem: "python"}).Badge(); got != "1.0" {
 		t.Errorf("Badge() = %q, want the page's tag", got)
 	}
+	if got := (feedRow{FileType: "html"}).Badge(); got != "html" {
+		t.Errorf("a page with no ecosystem has badge %q, want its file type", got)
+	}
+	if got := (feedRow{FileType: "unknown"}).Badge(); got != "" {
+		t.Errorf("an unknown file type has badge %q, want none", got)
+	}
 }
 
 // A delta under a day, a date after: nobody subtracts timestamps in their head.
@@ -198,13 +204,14 @@ func TestListRow(t *testing.T) {
 		t.Errorf("a long name must split into a head and a kept tail:\n%s", long)
 	}
 
-	nameless := render(feedRow{SHA256: testSHARow, Filename: testSHARow, Classification: "hostile", Corroborated: true})
-	if !strings.Contains(nameless, `<a class="file-link hash" href="/`+testSHARow+`">`) || strings.Contains(nameless, "row-name") {
-		t.Errorf("a nameless row must link its hash and print no name line:\n%s", nameless)
+	// A nameless row goes by its short hash, in the same type as a name.
+	nameless := render(feedRow{SHA256: testSHARow, SHA256Short: shortSHA(testSHARow), Filename: testSHARow, Classification: "hostile", Corroborated: true})
+	if !strings.Contains(nameless, `<span class="row-name"><a class="file-link" href="/`+testSHARow+`">`+shortSHA(testSHARow)+`…</a>`) {
+		t.Errorf("a nameless row must name itself by its short hash:\n%s", nameless)
 	}
 
 	// With no rationale and no traits, the row still says what the thing is.
-	bare := render(feedRow{SHA256: testSHARow, Package: "left-pad", Classification: "benign", Desc: "String left pad", ShowVerdict: true})
+	bare := render(feedRow{SHA256: testSHARow, Package: "left-pad", Classification: "benign", Desc: "String left pad", Blurb: "String left pad", ShowVerdict: true})
 	for _, want := range []string{`<span class="row-name"><span class="crit benign" title="benign">`, "String left pad"} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("row missing %q:\n%s", want, bare)

@@ -725,7 +725,11 @@ type resultData struct {
 	// session that fetched the page, within csrfMaxAge. Bots, link previews,
 	// pasted URLs from another browser, and stale wayback captures all fail.
 	DownloadToken string
-	FileType      string
+	// AppealToken is a CSRF token bound to the "appeal" action, set only when
+	// false-positive reports are configured. With it, a hostile page's Rescan
+	// button first asks whether to report the sample (appeal.go).
+	AppealToken string
+	FileType    string
 	// DeferredMembers marks a compacted-archive page whose member Content and
 	// galaxy are lazy-loaded by the browser from /file/{sha}/members. The
 	// template renders loading placeholders for those regions; a non-archive or
@@ -1012,6 +1016,8 @@ type feedRow struct {
 	RegistryTitle string
 	Desc          string
 	Users         string
+	// Blurb is the row's line when no LLM rationale exists (rowBlurb).
+	Blurb string
 	// Why is the one-sentence rationale for the row's verdict — the LLM
 	// interpretation when that pass ran (litmus `llm.interpretation`), empty
 	// otherwise. Conf is the verdict confidence as a 0–100 percentage: the
@@ -1237,11 +1243,15 @@ func (r feedRow) NameParts() nameParts {
 	return nameParts{Head: string(runes[:cut]), Tail: string(runes[cut:])}
 }
 
-// Badge is the row's second column: the page's Tag, else the ecosystem.
+// Badge is the row's second column: the page's Tag, else the ecosystem,
+// else the file type, so a page fetched off the web still says it is html.
 //
 //nolint:gocritic // value receiver required by html/template, as above
 func (r feedRow) Badge() string {
-	return cmp.Or(r.Tag, r.Ecosystem)
+	if r.FileType == "unknown" {
+		return cmp.Or(r.Tag, r.Ecosystem)
+	}
+	return cmp.Or(r.Tag, r.Ecosystem, r.FileType)
 }
 
 // Crit is the verdict a mixed list marks before the name: the classification,
@@ -1273,14 +1283,14 @@ func (r feedRow) SubID() string {
 	return r.Package
 }
 
-// FallbackTraits is the ledger row's rationale line when no LLM
-// interpretation ran: the top two headline traits. The interpretation replaces
-// the chips rather than stacking with them. Value receiver for the same
-// html/template reason as Title.
+// FallbackTraits is the ledger row's rationale line when neither an LLM
+// interpretation nor a Blurb says anything: the top two headline traits.
+// Either line replaces the chips rather than stacking with them. Value
+// receiver for the same html/template reason as Title.
 //
 //nolint:gocritic // see above — a pointer receiver breaks template rendering
 func (r feedRow) FallbackTraits() []feedTrait {
-	if r.Why == "" {
+	if r.Why == "" && r.Blurb == "" {
 		return r.TopTraits[:min(2, len(r.TopTraits))]
 	}
 	return r.DependencyTraits()
@@ -1424,6 +1434,7 @@ type cachedFeedSample struct {
 	// feedRow; Downloads sits below with the other numerics).
 	RegistryTitle string
 	Desc          string
+	Blurb         string // see feedRow
 	// Why/Conf are the LLM rationale and verdict confidence percentage
 	// (blended when a rationale exists, ml-pass otherwise); TopTraits the
 	// display-ready headline trait chips; Corroborated is hopper's
@@ -2031,6 +2042,8 @@ func main() {
 	cli.StringVar(&port, "port", "", "HTTP listen port (overrides PORT env)")
 	cli.StringVar(&hopperAPIAddr, "hopper-api-addr", hopperAPIAddr, "hopper API host:port")
 	cli.StringVar(&beamlineAPIAddr, "beamline-api-addr", beamlineAPIAddr, "Beamline API base URL (also reads BEAMLINE_API_ADDR)")
+	var beamlineTokenFile string
+	cli.StringVar(&beamlineTokenFile, "beamline-token-file", "", "file holding the Beamline API bearer token for false-positive reports (else BEAMLINE_TOKEN, else ~/.tok/beamline)")
 	cli.StringVar(&donateURL, "donate-url", os.Getenv("DONATE_URL"), "donation link on the Contributing page (overrides DONATE_URL env; empty omits it)")
 	cli.StringVar(&sponsorURL, "sponsor-url", os.Getenv("SPONSOR_URL"), "sponsor contact on the Contributing page (overrides SPONSOR_URL env; empty omits it)")
 	var rateLimit int
@@ -2075,6 +2088,7 @@ func main() {
 
 	// Load configuration from environment
 	loadConfig()
+	beamlineToken = loadBeamlineToken(beamlineTokenFile)
 	// Optional controls depend on live HTTP backends, but page renders must not
 	// fan out into per-request probes. Check the servers once now, then refresh
 	// their process-wide atomic status at most every 15 seconds.
@@ -2447,6 +2461,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /file/{sha256}/events", handleFileEvents)
 	mux.HandleFunc("GET /file/{sha256}/status", handleFileStatus)
 	mux.HandleFunc("POST /file/{sha256}/refresh", handleRefresh)
+	mux.HandleFunc("POST /file/{sha256}/appeal", handleAppeal)
 	mux.HandleFunc("POST /file/{sha256}/rum", handleFileRUM)
 	mux.HandleFunc("GET /file/{sha256}/members", handleFileMembers)
 	mux.HandleFunc("GET /formats", handleFormats)
@@ -3198,6 +3213,10 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	if classes, ok := criticalityClasses(args.criticality); ok {
 		q.Classes = classNames(classes)
 	}
+	// A hostile row leads with its rationale or its trait, never with who
+	// made it (rowBlurb), so a hostile-only view spares hopper the claims
+	// probe on every row of its long, cold walk.
+	q.Identity = !slices.Equal(q.Classes, []string{"hostile"})
 	purls, err := resolvePackageSearch(ctx, st, packageSearchPURLs(q.Search, dropdowns.Ecosystems, dropdowns.Sources))
 	if err != nil {
 		fail(err)
@@ -3460,6 +3479,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			PURLBase:       sample.PURLBase,
 			RegistryTitle:  sample.RegistryTitle,
 			Desc:           sample.Desc,
+			Blurb:          sample.Blurb,
 			Users:          formatCount(sample.Downloads),
 			Downloads:      sample.Downloads,
 			Why:            sample.Why,
@@ -3827,6 +3847,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			PURLBase:       row.PURLBase,
 			RegistryTitle:  row.RegistryTitle,
 			Desc:           row.Desc,
+			Blurb:          row.Blurb,
 			Downloads:      row.Downloads,
 			Why:            row.Why,
 			Conf:           row.Conf,
@@ -5746,6 +5767,9 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	data.CSRFToken = csrfToken(r, "refresh")
 	data.Chrome = newChrome(r, "")
 	data.DownloadToken = csrfToken(r, "download")
+	if beamlineToken != "" {
+		data.AppealToken = csrfToken(r, "appeal")
+	}
 	data.DownloadEnabled = hopperAPIAvailable()
 	// A compacted-archive envelope carries member stubs but no member bodies;
 	// the browser hydrates the Content + galaxy from /file/{sha}/members after
