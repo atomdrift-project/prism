@@ -134,7 +134,7 @@ func TestResultDownloadWithdrawn(t *testing.T) {
 		t.Fatalf("execute: %v", err)
 	}
 	page := buf.String()
-	if !strings.Contains(page, `<a class="download-btn" href="/notices/2026-12-Example" aria-label="Takedown notice">NOTICE</a>`) {
+	if !strings.Contains(page, `<a class="download-btn" href="/notices/2026-12-Example" aria-label="Takedown notice">Notice</a>`) {
 		t.Error("a withdrawn file does not link its notice")
 	}
 	if strings.Contains(page, `.dl?t=`) || strings.Contains(page, "data-basename") {
