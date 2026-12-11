@@ -132,7 +132,6 @@
         .download-btn { background: var(--toxic); color: var(--ink); border: 1px solid var(--toxic); font-weight: 600; }
         .download-btn:hover { background: var(--toxic-muted); border-color: var(--toxic-muted); }
         .download-btn.is-disabled { background: var(--mist); color: var(--ink-light); border-color: var(--rule); cursor: not-allowed; }
-        .download-btn.is-withdrawn, .download-btn.is-withdrawn:hover { background: var(--mist); color: var(--ink-mid); border-color: var(--rule); font-weight: 400; }
         /* Brief confirmation that the filename went to the clipboard alongside the download. */
         .download-btn.is-done { background: var(--benign); border-color: var(--benign); color: #fff; }
         .refresh-btn { background: var(--paper); color: var(--ink-mid); border: 1px solid var(--field); }
@@ -348,7 +347,7 @@
                     {{if .Ecosystem}}<a class="eco-badge" href="{{.EcosystemURL}}">{{.Ecosystem}}</a>{{end}}
                     {{with .Users}}<span class="faint">{{.}} installs</span>{{end}}
                     <span class="actions">
-                        {{with .TakedownURL}}<a class="download-btn is-withdrawn" href="{{.}}">Takedown notice</a>{{else}}{{if and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{if .DownloadEnabled}}<a class="download-btn" href="/{{.SHA256}}.dl?t={{.DownloadToken}}" data-basename="{{.Filename}}" aria-label="Download original bytes ({{.Size}}; 400 MB max, 25 per hour per IP). Copies the filename. Shortcut: d" aria-keyshortcuts="d">Download</a>{{else}}<span class="download-btn is-disabled" title="Unavailable until hopper-api reconnects">Download unavailable</span>{{end}}{{end}}{{end}}
+                        {{with .TakedownURL}}<a class="download-btn" href="{{.}}" aria-label="Takedown notice">NOTICE</a>{{else}}{{if and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{if .DownloadEnabled}}<a class="download-btn" href="/{{.SHA256}}.dl?t={{.DownloadToken}}" data-basename="{{.Filename}}" aria-label="Download original bytes ({{.Size}}; 400 MB max, 25 per hour per IP). Copies the filename. Shortcut: d" aria-keyshortcuts="d">Download</a>{{else}}<span class="download-btn is-disabled" title="Unavailable until hopper-api reconnects">Download unavailable</span>{{end}}{{end}}{{end}}
                         {{if .RefreshAllowed}}{{if and .AppealToken (eq .RiskLevel "hostile")}}<span class="appeal-note" id="appeal-note"></span>{{end}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}"{{if and .AppealToken (eq .RiskLevel "hostile")}} aria-haspopup="dialog"{{end}} aria-label="Rescan analysis. Shortcut: r" aria-keyshortcuts="r">Rescan</button>{{end}}
                     </span>
                 </div>
