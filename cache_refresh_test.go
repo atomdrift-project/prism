@@ -262,3 +262,45 @@ func TestLoadFeedSnapshotServesLastCopy(t *testing.T) {
 		})
 	}
 }
+
+// TestRefreshFeedCacheEntry pins when a pre-cache tier rebuilds a view: an
+// entry built on the tier's last tick is about one interval old at the next
+// and must be rebuilt, not skipped until the tick after (which made the
+// 15-minute tier rebuild every 30, 2026-12-11), while one another tier just
+// warmed is left alone. With hopper disconnected a rebuild fails, so an error
+// says one was attempted.
+func TestRefreshFeedCacheEntry(t *testing.T) {
+	old := feedCache
+	feedCache = openNullCache[cachedFeedSnapshot]("test feed cache")
+	t.Cleanup(func() { feedCache = old })
+	if hopperStore.Load() != nil {
+		t.Skip("needs hopper disconnected, so a rebuild fails fast")
+	}
+	const interval = 15 * time.Minute
+	tests := []struct {
+		name    string
+		age     time.Duration // age of the cached entry; 0 for none
+		rebuild bool
+	}{
+		{name: "just warmed", age: time.Minute, rebuild: false},
+		{name: "under half", age: interval/2 - time.Second, rebuild: false},
+		{name: "a hair under a tick", age: interval - time.Millisecond, rebuild: true},
+		{name: "a tick", age: interval, rebuild: true},
+		{name: "missing", rebuild: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := feedQueryArgs{ecosystem: "t-refresh-" + tt.name}
+			if tt.age > 0 {
+				snap := cachedFeedSnapshot{GeneratedAt: time.Now().Add(-tt.age)}
+				if err := feedCache.Set(t.Context(), feedCacheKey(&args), snap); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := refreshFeedCacheEntry(t.Context(), &args, interval)
+			if rebuilt := err != nil; rebuilt != tt.rebuild {
+				t.Errorf("rebuild attempted = %v (err %v), want %v", rebuilt, err, tt.rebuild)
+			}
+		})
+	}
+}

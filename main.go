@@ -180,14 +180,15 @@ const (
 	feedHeadInterval         = time.Minute
 	feedHeadWindow           = time.Hour
 	feedLivePrecacheInterval = 5 * time.Minute
-	// The rest of the feed pre-cache runs in two tiers. The hot tier re-warms the views
-	// people actually hit (the top feedHotPrecacheCount structured pivots, by
-	// observed traffic) every feedHotPrecacheInterval, so popular ecosystem and
-	// severity pages stay fresh. The static tier sweeps a fixed baseline set —
-	// the frontpage, the criticality views, and a static ecosystem list — every
-	// feedStaticPrecacheInterval so even a rarely-visited page is reasonably
-	// warm. Both are well under feedCacheTTL, so a key is rebuilt several times
-	// within its lifetime and never serves a fully cold loader.
+	// The rest of the feed pre-cache runs in two tiers. The hot tier rebuilds
+	// the baseline views (feedBaselineViews: the front page and the criticality
+	// views, each well under a second) and the top feedHotPrecacheCount pivots
+	// by observed traffic every feedHotPrecacheInterval, so a relabel shows on
+	// them within that. The static tier sweeps the high-volume ecosystems'
+	// hostile views, some of which take tens of seconds, every
+	// feedStaticPrecacheInterval. Both are well under feedCacheTTL, so a key is
+	// rebuilt several times within its lifetime and never serves a fully cold
+	// loader.
 	feedHotPrecacheInterval    = 5 * time.Minute
 	feedStaticPrecacheInterval = 15 * time.Minute
 	feedHotPrecacheCount       = 10
@@ -3519,21 +3520,25 @@ var feedStaticPrecacheEcosystems = []string{
 	"javascript", "python", "ruby", "rust", "go", "java", "php",
 }
 
-// feedPrecacheVariants enumerates the baseline feed views the static tier
-// sweeps: the unfiltered "any" view, the criticality views, the feeds-only
-// views, and each static ecosystem's hostile view. The live tier owns the
-// Malware list; the hot tier adds whatever pivots real traffic favors;
-// everything else is cached on demand.
-var feedPrecacheVariants = func() []feedQueryArgs {
-	v := []feedQueryArgs{
-		{criticality: "hostile"},
-		{},
-		{criticality: "suspicious"},
-		{criticality: ">=1"},
-		{criticality: "benign"},
-		{feedsOnly: true, criticality: "hostile"},
-		{feedsOnly: true},
-	}
+// feedBaselineViews are the views the hot tier rebuilds whatever the traffic:
+// the unfiltered view, the criticality views and the feeds-only views. Each
+// reads in well under a second (bilbo, 2026-12-11). The live tier owns the
+// Malware list; everything else is cached on demand.
+var feedBaselineViews = []feedQueryArgs{
+	{criticality: "hostile"},
+	{},
+	{criticality: "suspicious"},
+	{criticality: ">=1"},
+	{criticality: "benign"},
+	{feedsOnly: true, criticality: "hostile"},
+	{feedsOnly: true},
+}
+
+// feedEcosystemViews are the views the static tier sweeps: each static
+// ecosystem's hostile view. Some are slow (ruby and rust took 14-42 s on
+// bilbo, 2026-12-11), which is why they are not rebuilt with the baseline.
+var feedEcosystemViews = func() []feedQueryArgs {
+	v := make([]feedQueryArgs, 0, len(feedStaticPrecacheEcosystems))
 	for _, eco := range feedStaticPrecacheEcosystems {
 		v = append(v, feedQueryArgs{ecosystem: eco, criticality: "hostile"})
 	}
@@ -3673,14 +3678,13 @@ const falloutPrecacheWeeks = 4
 // point of the refresh is to survive a cache eviction, not to see new data.
 const falloutArchiveWarmAge = 12 * time.Hour
 
-// feedStaticPrecacheLoop sweeps feedPrecacheVariants — the criticality views
-// and the static ecosystem list — every feedStaticPrecacheInterval, refreshing
-// any entry older than that, along with the fallout weeks behind the current
-// one. Runs once immediately so the baseline is warm at startup.
+// feedStaticPrecacheLoop sweeps feedEcosystemViews every
+// feedStaticPrecacheInterval, along with the fallout weeks behind the current
+// one. Runs once immediately so they are warm at startup.
 func feedStaticPrecacheLoop(ctx context.Context) {
 	sweep := func() {
-		for i := range feedPrecacheVariants {
-			v := &feedPrecacheVariants[i]
+		for i := range feedEcosystemViews {
+			v := &feedEcosystemViews[i]
 			if err := refreshFeedCacheEntry(ctx, v, feedStaticPrecacheInterval); err != nil {
 				logger.Warn("feed static pre-cache refresh failed", "key", feedCacheKey(v), "error", err)
 			}
@@ -3715,11 +3719,22 @@ func feedStaticPrecacheLoop(ctx context.Context) {
 	}
 }
 
-// feedHotPrecacheLoop refreshes the top feedHotPrecacheCount most-requested
-// structured pivots every feedHotPrecacheInterval. It waits for the first tick
-// rather than running immediately — there is no traffic to rank at startup, and
-// the static loop already warms the baseline.
+// feedHotPrecacheLoop refreshes feedBaselineViews and the top
+// feedHotPrecacheCount most-requested structured pivots every
+// feedHotPrecacheInterval. A pivot that is also a baseline view was just
+// rebuilt, and is skipped. Runs once immediately so the baseline is warm at
+// startup; there is no traffic to rank yet.
 func feedHotPrecacheLoop(ctx context.Context) {
+	sweep := func() {
+		views := append(slices.Clone(feedBaselineViews), feedPopular.top(feedHotPrecacheCount)...)
+		for i := range views {
+			v := &views[i]
+			if err := refreshFeedCacheEntry(ctx, v, feedHotPrecacheInterval); err != nil {
+				logger.Warn("feed hot pre-cache refresh failed", "key", feedCacheKey(v), "error", err)
+			}
+		}
+	}
+	sweep()
 	ticker := time.NewTicker(feedHotPrecacheInterval)
 	defer ticker.Stop()
 	for {
@@ -3727,26 +3742,22 @@ func feedHotPrecacheLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			hot := feedPopular.top(feedHotPrecacheCount)
-			for i := range hot {
-				v := &hot[i]
-				if err := refreshFeedCacheEntry(ctx, v, feedHotPrecacheInterval); err != nil {
-					logger.Warn("feed hot pre-cache refresh failed", "key", feedCacheKey(v), "error", err)
-				}
-			}
+			sweep()
 		}
 	}
 }
 
-// refreshFeedCacheEntry no-ops when the cached entry is younger than maxAge —
-// the tier's refresh interval — so the hot and static loops don't rebuild a key
-// the other just warmed. Otherwise it runs the live hopper query and writes a
-// fresh snapshot. On-demand requests for the same key may race this loader
+// refreshFeedCacheEntry no-ops when the cached entry is younger than half of
+// interval, the tier's tick, so one loop doesn't rebuild a key another just
+// warmed. Half, not all: an entry a tier built on its last tick is a hair
+// either side of interval old at the next, and skipping it there would stretch
+// every refresh to two ticks. Otherwise it runs the live hopper query and
+// writes a fresh snapshot. On-demand requests for the same key may race this loader
 // through their own fido.Fetch path; both produce consistent snapshots, so the
 // rare duplicate hopper query is benign.
-func refreshFeedCacheEntry(ctx context.Context, a *feedQueryArgs, maxAge time.Duration) error {
+func refreshFeedCacheEntry(ctx context.Context, a *feedQueryArgs, interval time.Duration) error {
 	if snapshot, found, err := feedCache.Get(ctx, feedCacheKey(a)); err == nil && found {
-		if time.Since(snapshot.GeneratedAt) <= maxAge {
+		if time.Since(snapshot.GeneratedAt) < interval/2 {
 			return nil
 		}
 	}
@@ -3756,6 +3767,7 @@ func refreshFeedCacheEntry(ctx context.Context, a *feedQueryArgs, maxAge time.Du
 // storeFeedSnapshot runs the live hopper query for a and caches the result.
 func storeFeedSnapshot(ctx context.Context, a *feedQueryArgs) error {
 	key := feedCacheKey(a)
+	start := time.Now()
 	snapshot, err := buildFeedSnapshot(ctx, a)
 	if err != nil {
 		return err
@@ -3763,7 +3775,8 @@ func storeFeedSnapshot(ctx context.Context, a *feedQueryArgs) error {
 	if err := feedCache.SetTTL(ctx, key, snapshot, feedCacheTTLFor(a)); err != nil {
 		return err
 	}
-	logger.Debug("feed pre-cache refreshed", "key", key, "rows", len(snapshot.Rows))
+	logger.Debug("feed pre-cache refreshed", "key", key, "rows", len(snapshot.Rows),
+		"duration", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 

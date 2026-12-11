@@ -48,8 +48,9 @@
 //     progress — the Atom feeds and the front page — re-read their last
 //     feedHeadWindow, 1 hour)
 //   - feedLivePrecacheInterval    5 minutes (the same views, rebuilt in full)
-//   - feedHotPrecacheInterval     5 minutes (most-requested pivots)
-//   - feedStaticPrecacheInterval 15 minutes (criticality and ecosystem views)
+//   - feedHotPrecacheInterval     5 minutes (front page, criticality views,
+//     most-requested pivots)
+//   - feedStaticPrecacheInterval 15 minutes (ecosystem hostile views)
 //   - auxCacheTTL                24 hours (report, parent archives)
 //
 // The pre-warm goroutines (refreshFeedCacheLoop) cover only those views.
