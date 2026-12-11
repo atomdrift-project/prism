@@ -748,12 +748,15 @@ type resultData struct {
 	Size            string
 	SizeBytes       int64 // raw size of the top-level (or first) file; gates the download button
 	DownloadEnabled bool  // false when the shared hopper-api liveness probe is down
-	RiskLevel       string
-	ReportCreated   string
-	ReportProvider  string
-	ReportContent   string
-	AnalyzedAgo     string
-	AnalyzedAt      string
+	// TakedownURL is the notice that withdrew this file's download; the page
+	// links it in place of the Download button. Empty when none did.
+	TakedownURL    string
+	RiskLevel      string
+	ReportCreated  string
+	ReportProvider string
+	ReportContent  string
+	AnalyzedAgo    string
+	AnalyzedAt     string
 	// AnalyzedAtMillis is the unix-ms timestamp of the most recent
 	// analysis, exposed to JS via a data-attribute on the rescan button
 	// so the rescan-then-wait flow can ask the server "tell me when a
@@ -2229,6 +2232,11 @@ func main() {
 		logger.Error("template loading failed", "error", tmplErr)
 		os.Exit(1)
 	}
+	noticeTemplate, tmplErr = template.New("notice.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/notice.html")
+	if tmplErr != nil {
+		logger.Error("template loading failed", "error", tmplErr)
+		os.Exit(1)
+	}
 	helpQueryTemplate, tmplErr = template.New("help-query.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/help-query.html")
 	if tmplErr != nil {
 		logger.Error("template loading failed", "error", tmplErr)
@@ -2477,6 +2485,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /formats", handleFormats)
 	mux.HandleFunc("GET /powered-by", handlePoweredBy)
 	mux.HandleFunc("GET /help/query", handleHelpQuery)
+	mux.HandleFunc("GET /notices/{id}", handleNotice)
 	mux.HandleFunc("GET /_/challenge", handleChallenge)
 	mux.HandleFunc("POST /_/challenge", handleChallenge)
 	mux.HandleFunc("GET /_/health", handleHealth)
@@ -5793,6 +5802,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 		data.AppealToken = csrfToken(r, "appeal")
 	}
 	data.DownloadEnabled = hopperAPIAvailable()
+	data.TakedownURL = takedownURL(takedowns.notice(sha, res.PURLBase, res.Version))
 	// A compacted-archive envelope carries member stubs but no member bodies;
 	// the browser hydrates the Content + galaxy from /file/{sha}/members after
 	// first paint.
@@ -6956,6 +6966,12 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 		} else {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		}
+		return
+	}
+
+	if id := takedowns.notice(sha, res.PURLBase, res.Version); id != "" {
+		reqLogger.Info("download refused: takedown", "notice", id)
+		http.Error(w, "withdrawn after a takedown notice: "+takedownURL(id), http.StatusUnavailableForLegalReasons)
 		return
 	}
 

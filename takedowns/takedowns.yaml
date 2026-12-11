@@ -1,0 +1,15 @@
+# Takedown notices. Each withdraws downloads of the files it names; the
+# analysis stays up, and the Download button links to the notice, served
+# at /notices/<name without .txt>. Takes effect when prism is deployed.
+#
+#   - notice: YYYY-MM-subject.txt   # the notice as received, in this folder
+#     purls:
+#       - pkg:firefox/example       # every version, including later ones
+#       - pkg:npm/example@1.2.3     # one version
+#     files:
+#       - <sha256>                  # lowercase
+
+- notice: 2026-12-Linkumori.txt
+  purls:
+    - pkg:firefox/linkumori
+    - pkg:firefox/linkumori-clean-urls

@@ -126,6 +126,22 @@ func TestResultDownloadTracksHopperAvailability(t *testing.T) {
 	}
 }
 
+func TestResultDownloadWithdrawn(t *testing.T) {
+	d := singleFileData()
+	d.TakedownURL = takedownURL("2026-12-Example")
+	var buf bytes.Buffer
+	if err := resultTemplateForTest(t).Execute(&buf, d); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	page := buf.String()
+	if !strings.Contains(page, `<a class="download-btn is-withdrawn" href="/notices/2026-12-Example"`) {
+		t.Error("a withdrawn file does not link its notice")
+	}
+	if strings.Contains(page, `.dl?t=`) || strings.Contains(page, "data-basename") {
+		t.Error("a withdrawn file still offers its download")
+	}
+}
+
 func TestResultTemplateOmitsFindingsFallback(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 	d := singleFileData()

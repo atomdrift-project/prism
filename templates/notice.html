@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {{template "favicon"}}
+    <title>Takedown notice {{.Notice.ID}} - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
+    <link rel="canonical" href="/notices/{{.Notice.ID}}" />
+    <style nonce="{{.StyleNonce}}">
+        {{template "fonts" .}}
+        {{template "sitestyle" .}}
+        .notice-text { margin: 0; padding: 16px 20px 20px; border-top: 1px solid var(--rule); font-family: var(--mono); font-size: 13px; line-height: 1.6; color: var(--ink-mid); white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+    {{template "banner" .}}
+    {{template "topbar" .Chrome}}
+    <main class="page" id="main">
+        <div class="page-head">
+            <div>
+                <h1>Takedown notice</h1>
+            </div>
+        </div>
+        <section class="card">
+            <h2>Withdrawn</h2>
+            <ul class="kv">
+                {{range .Notice.Withdrawn}}<li><span><a href="{{.Href}}">{{.Name}}</a></span><span>{{.Scope}}</span></li>
+                {{end}}
+            </ul>
+        </section>
+        <section class="card">
+            <h2>Notice</h2>
+            <pre class="notice-text">{{.Notice.Text}}</pre>
+        </section>
+    </main>
+    {{template "footer" .}}
+</body>
+</html>

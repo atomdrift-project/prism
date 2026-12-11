@@ -117,7 +117,7 @@ document.addEventListener("keydown", (ev) => {
     case "d": {
       // Follow the link rather than navigating by href, so the browser sees a
       // user-activated click and the download attribute still applies.
-      const dl = document.querySelector("a.download-btn[href]");
+      const dl = document.querySelector("a.download-btn[data-basename]");
       if (!dl) return;
       ev.preventDefault();
       dl.click();
