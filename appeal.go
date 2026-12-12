@@ -42,8 +42,10 @@ const appealTimeout = 30 * time.Second
 // of 5, under Beamline's own per-caller limit of 2/sec.
 var appealLimiter = newTokenBucket(1.0, 5)
 
-// beamlineToken is the bearer token prism presents to Beamline's authenticated
-// endpoints. Empty disables appeals. It is never logged.
+// beamlineToken is the bearer token prism presents to Beamline: an internal
+// team's, minted in dash, so Beamline believes the Atomdrift-Origin of its
+// uploads and admits its appeals. Empty disables appeals, and files uploads as
+// api's rather than the website's. It is never logged.
 var beamlineToken string
 
 // errAppealRateLimited reports that Beamline refused an appeal with 429.

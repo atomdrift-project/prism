@@ -2056,7 +2056,7 @@ func main() {
 	cli.StringVar(&hopperAPIAddr, "hopper-api-addr", hopperAPIAddr, "hopper API host:port")
 	cli.StringVar(&beamlineAPIAddr, "beamline-api-addr", beamlineAPIAddr, "Beamline API base URL (also reads BEAMLINE_API_ADDR)")
 	var beamlineTokenFile string
-	cli.StringVar(&beamlineTokenFile, "beamline-token-file", "", "file holding the Beamline API bearer token for false-positive reports (else BEAMLINE_TOKEN, else ~/.tok/beamline)")
+	cli.StringVar(&beamlineTokenFile, "beamline-token-file", "", "file holding prism's Beamline API bearer token, an internal team's, for uploads and false-positive reports (else BEAMLINE_TOKEN, else ~/.tok/beamline)")
 	cli.StringVar(&donateURL, "donate-url", os.Getenv("DONATE_URL"), "donation link on the Contributing page (overrides DONATE_URL env; empty omits it)")
 	cli.StringVar(&sponsorURL, "sponsor-url", os.Getenv("SPONSOR_URL"), "sponsor contact on the Contributing page (overrides SPONSOR_URL env; empty omits it)")
 	var rateLimit int
@@ -2486,6 +2486,8 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /powered-by", handlePoweredBy)
 	mux.HandleFunc("GET /help/query", handleHelpQuery)
 	mux.HandleFunc("GET /notices/{id}", handleNotice)
+	mux.HandleFunc("GET /_/signin", handleSignin)
+	mux.HandleFunc("GET /_/auth", handleAuth)
 	mux.HandleFunc("GET /_/challenge", handleChallenge)
 	mux.HandleFunc("POST /_/challenge", handleChallenge)
 	mux.HandleFunc("GET /_/health", handleHealth)
@@ -2559,6 +2561,7 @@ func loadConfig() {
 	}
 
 	csrfKey = loadCSRFKey()
+	loadSSO()
 
 	logger.Debug("configuration loaded",
 		"HOPPER_API_ADDR", hopperAPIAddr,
@@ -6975,6 +6978,11 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 		return
 	}
 
+	if downloadGate(r, sha, reqLogger) {
+		http.Redirect(w, r, "/_/signin?sha="+sha, http.StatusSeeOther)
+		return
+	}
+
 	if err := apiBreaker.allow(); err != nil {
 		recordDep(r.Context(), "hopper-api", "download", "rejected", time.Time{})
 		reqLogger.Warn("hopper download skipped", "error", err)
@@ -8282,9 +8290,13 @@ func openBeamlineStream(ctx context.Context, target string, size int64, filename
 		req.Header.Set("X-Filename", filename)
 		// Name the uploads as the website's: beamline forwards Atomdrift-Origin
 		// to the scan worker, which sends it on to hopper, and hopper records the
-		// sample as upload:website. Without it hopper saw Go's default UA
-		// through the relays and recorded upload:other.
+		// sample as upload:website. Beamline believes the name only from one of
+		// its own callers, which the token makes prism; without it the upload
+		// is filed as upload:api.
 		req.Header.Set("Atomdrift-Origin", "website")
+		if beamlineToken != "" {
+			req.Header.Set("Authorization", "Bearer "+beamlineToken)
+		}
 		req.Header.Set("User-Agent", hopperUserAgent)
 		start := time.Now()
 		resp, doErr := beamlineClient.Do(req)

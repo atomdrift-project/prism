@@ -29,6 +29,9 @@ func TestAnalyzeWithBeamline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	oldToken := beamlineToken
+	beamlineToken = "internal-team-token"
+	t.Cleanup(func() { beamlineToken = oldToken })
 	beamlineServing(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/analyze" {
 			t.Errorf("path = %q, want /v1/analyze", r.URL.Path)
@@ -52,6 +55,10 @@ func TestAnalyzeWithBeamline(t *testing.T) {
 		// recorded as upload:website rather than upload:other (Go's default UA).
 		if got := r.Header.Get("Atomdrift-Origin"); got != "website" {
 			t.Errorf("Atomdrift-Origin = %q, want website", got)
+		}
+		// beamline believes the origin only from its own callers.
+		if got := r.Header.Get("Authorization"); got != "Bearer internal-team-token" {
+			t.Errorf("Authorization = %q, want prism's token", got)
 		}
 		if got := r.Header.Get("User-Agent"); got != hopperUserAgent {
 			t.Errorf("User-Agent = %q, want %q", got, hopperUserAgent)

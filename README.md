@@ -85,13 +85,15 @@ Flags override matching environment variables.
 | `--schema` | `HOPPER_SCHEMA` | `verdict` | Schema holding hopper's verdict tables |
 | `--hopper-api-addr` | `HOPPER_API_ADDR` | `hopper-api:8081` | Hopper file, rescan, and upload API |
 | `--beamline-api-addr` | `BEAMLINE_API_ADDR` | `https://api.isotope13.ai` | Beamline upload/analysis API |
-| `--beamline-token-file` | `BEAMLINE_TOKEN` | `~/.tok/beamline` | Beamline bearer token for false-positive reports, tried in that order; the deploy scripts install the operator's `~/.tok/beamline`. None disables reports |
+| `--beamline-token-file` | `BEAMLINE_TOKEN` | `~/.tok/beamline` | Beamline bearer token, an internal team's, tried in that order; the deploy scripts install the operator's `~/.tok/beamline`. Files uploads as the website's and enables false-positive reports; without it uploads are filed as `api` and reports are off |
 | `--uploads` | `PRISM_UPLOADS` | off | Enable browser uploads |
 | `--public` | — | off | Public branding and secure-cookie behavior |
 | `--no-cache` | — | off | Disable persistent cache storage |
 | `--rate-limit` | — | `10` | Requests per client window; `0` disables |
 | `--rate-window` | — | `10m` | Rate-limit window |
-| — | `PRISM_CSRF_KEY_FILE` | — | File containing the upload/action HMAC key |
+| — | `PRISM_CSRF_KEY_FILE` | — | File containing the upload/action HMAC key; also signs sign-in sessions |
+| — | `PRISM_SSO_KEY_FILE` / `PRISM_SSO_KEY` | — | The console's `LAB_SSO_KEY`. Unset, download sign-in is only logged |
+| — | `CONSOLE_ORIGIN` | `https://console.atomdrift.com` | Where download sign-in happens |
 | — | `CACHE_DIR` | OS cache directory | Persistent cache location |
 
 ## Rescan and false-positive reports
@@ -102,6 +104,25 @@ first asks whether to report the sample as a false positive. Yes files an
 appeal with Beamline (`POST /v1/appeal`) for priority review, shows the
 outcome, and then rescans; No just rescans. Both actions are CSRF-protected and
 rate-limited.
+
+## Downloads of uploads
+
+A file that only website or API uploads brought in, itself or inside an
+archive, downloads only for someone signed in, so lab is no file host. Anyone
+may download it when it is a type researchers come for and nothing was
+unpacked from it: native code, bytecode, scripts, source, build files,
+manifests and lockfiles, signatures (`openTypes` in `signin.go`, by filefacts
+type, each with a size cap). Archives, documents, media, Windows executables
+and bare data stay behind sign-in.
+
+Download sends a visitor who must sign in to `/_/signin`, then to the console
+(`CONSOLE_ORIGIN/auth/lab`), which vouches for them by pseudonym and sends
+them back to `/_/auth` on the host they came from (sha256.is, or any other the
+console's `LAB_ORIGINS` lists; one it does not list cannot sign in); a 30-day
+`prism_id` cookie keeps them signed in on that host. When
+hopper cannot answer, sign-in is required. Every decision is logged as
+`download gate`, with the pseudonym; until `PRISM_SSO_KEY` is set nothing is
+enforced.
 
 ## Viewed-sample escalation
 
