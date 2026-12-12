@@ -1,21 +1,9 @@
-Return-Path: <indsubham6@gmail.com>
-Received: from mail-pl1-f169.google.com (mail-pl1-f169.google.com [209.85.214.169])
-	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
-	 key-exchange X25519 server-signature RSA-PSS (2048 bits) server-digest SHA256)
-	(No client certificate requested)
-	by phl-mx-03.messagingengine.com (Postfix) with ESMTPS id 90C294BA00BA
-	for <hello@isotope13.io>; Fri, 11 Dec 2026 02:39:33 -0500 (EST)
-Received: by mail-pl1-f169.google.com with SMTP id d9443c01a7336-2f04fab527eso6135045ad.0
-        for <hello@isotope13.io>; Thu, 10 Dec 2026 23:39:33 -0800 (PST)
-X-Received: by 2002:a17:903:37c7:b0:2ed:a8bc:6d9e with SMTP id
- d9443c01a7336-2f47b8ec089mr16813815ad.30.1796974771551; Thu, 10 Dec 2026
- 23:39:31 -0800 (PST)
-From: subham mahesh <indsubham6@gmail.com>
+From: subham mahesh <indsubham6%2bgmail.com>
 Date: Fri, 11 Dec 2026 13:09:19 +0530
 Message-ID: <CAPePE0JOcA6bRyJ_5oqXTMkppry+kg_fe+=o+-8KHdYjDVZD1g@mail.gmail.com>
 Subject: =?UTF-8?Q?MPL_2=2E0_Notice_=E2=80=93_Linkumori_builds_redistributed_on?=
 	=?UTF-8?Q?_sha256=2Eis?=
-To: hello@isotope13.io
+To: hello%2bisotope13.io
 
 Dear Atomdrift team,
 
