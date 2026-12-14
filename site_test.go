@@ -306,7 +306,7 @@ func TestReviewPage(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"<h1>Review</h1>", "Hostile, but not known malware.", `id="search-input" value=""`} {
+	for _, want := range []string{"<h1>Review</h1>", "Traceable catches short of Fallout, this week.", `id="search-input" value=""`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("review page missing %q", want)
 		}
@@ -318,27 +318,18 @@ func TestReviewPage(t *testing.T) {
 	}
 }
 
-// Malware and Review split the hostile files on the bad label, and must never
-// share a snapshot with each other or with the plain hostile view.
-func TestHostileListArgs(t *testing.T) {
-	malware, review := hostileListArgs(malwareList, false), hostileListArgs(reviewList, false)
-	if malware.criticality != "hostile" || malware.label != "bad" || malware.exceptLabels != "" {
+// Malware must never share a snapshot with the plain hostile view.
+func TestMalwareArgs(t *testing.T) {
+	malware := malwareArgs(false)
+	if malware.criticality != "hostile" || malware.label != "bad" || !malware.sighted || malware.exceptLabels != "" {
 		t.Errorf("malware args %+v", malware)
 	}
-	if review.criticality != "hostile" || review.label != "" || review.exceptLabels != "bad,good" {
-		t.Errorf("review args %+v", review)
-	}
-	if !hostileListArgs(malwareList, true).feedsOnly {
+	if !malwareArgs(true).feedsOnly {
 		t.Error("feedsOnly dropped")
 	}
 	hostile := feedQueryArgs{criticality: "hostile"}
-	keys := map[string]string{"malware": feedCacheKey(&malware), "review": feedCacheKey(&review), "hostile": feedCacheKey(&hostile)}
-	seen := make(map[string]string, len(keys))
-	for name, key := range keys {
-		if other, dup := seen[key]; dup {
-			t.Errorf("%s and %s share cache key %q", name, other, key)
-		}
-		seen[key] = name
+	if feedCacheKey(&malware) == feedCacheKey(&hostile) {
+		t.Error("malware and hostile share a cache key")
 	}
 }
 

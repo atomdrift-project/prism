@@ -1,0 +1,104 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Each bar a catch fails is named once, in the order the log applies them.
+func TestFalloutMisses(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*feedRow)
+		want []string
+	}{
+		{"clears every bar", func(*feedRow) {}, nil},
+		{"L7 alone", func(r *feedRow) { r.FiresAt = new(7) }, []string{"L7 alone"}},
+		{"L7 with one accuser", func(r *feedRow) { r.FiresAt, r.Accusers = new(7), 1 }, []string{"L7, 1 accuser"}},
+		{"no level", func(r *feedRow) { r.FiresAt = nil }, []string{"no level"}},
+		{"benign sentinel", func(r *feedRow) { r.FiresAt = new(-1) }, []string{"no level"}},
+		{"benign class", func(r *feedRow) { r.Classification = "benign" }, []string{"benign"}},
+		{"no LLM read", func(r *feedRow) { r.LLMGrade = "" }, []string{"no LLM read"}},
+		{"LLM disagrees", func(r *feedRow) { r.LLMGrade = "suspicious" }, []string{"LLM: suspicious"}},
+		{"no summary", func(r *feedRow) { r.Why = "" }, []string{"no summary"}},
+		{"reviewed bad needs no LLM", func(r *feedRow) { r.Why, r.LLMGrade, r.ReviewedBad = "", "", true }, nil},
+		{"off-topic", func(r *feedRow) { r.Feed, r.FileType = "bazaar", "pe" }, []string{"off-topic"}},
+		{
+			"every bar",
+			func(r *feedRow) { r.FiresAt, r.LLMGrade, r.Feed, r.FileType = new(9), "benign", "bazaar", "pe" },
+			[]string{"L9 alone", "LLM: benign", "off-topic"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "evil", time.Hour)
+			tc.edit(&r)
+			if got := falloutMisses(&r); !slices.Equal(got, tc.want) {
+				t.Errorf("falloutMisses = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Review and the log split the week's traceable catches between them: every
+// one lands on exactly one page. Untraceable catches and other weeks' land on
+// neither.
+func TestReviewRowsComplementFallout(t *testing.T) {
+	row := func(n byte, age time.Duration, edit func(*feedRow)) feedRow {
+		r := hostileRow(shaN(n), "npm", "javascript", "O1(C)", string('a'+rune(n)), age)
+		edit(&r)
+		return r
+	}
+	rows := []feedRow{
+		row(0, time.Hour, func(*feedRow) {}),                                // fallout
+		row(1, 3*time.Hour, func(r *feedRow) { r.FiresAt = new(8) }),        // review
+		row(2, 2*time.Hour, func(r *feedRow) { r.LLMGrade = "suspicious" }), // review, newer
+		row(3, time.Hour, func(r *feedRow) { r.FiresAt, r.URLHost = new(8), "5.231.240.207" }),
+		row(4, 10*24*time.Hour, func(r *feedRow) { r.FiresAt = new(8) }), // last week
+		row(5, time.Hour, func(r *feedRow) { r.Why, r.Corroborated = "", true }),
+	}
+	week := falloutWeekOf(falloutTestNow, falloutTestNow)
+	snapshot := slices.Clone(rows)
+
+	got := reviewRows(rows, week, false)
+	var shas []string
+	for _, r := range got {
+		shas = append(shas, r.SHA256)
+		if len(r.Misses) == 0 || !r.ShowVerdict {
+			t.Errorf("%s: misses %q, verdict shown %v", r.SHA256[:1], r.Misses, r.ShowVerdict)
+		}
+	}
+	// Newest first.
+	if want := []string{shaN(5), shaN(2), shaN(1)}; !slices.Equal(shas, want) {
+		t.Errorf("review = %q, want %q", shas, want)
+	}
+	for _, r := range falloutRowsInWindow(rows, week, falloutAny) {
+		if slices.Contains(shas, r.SHA256) {
+			t.Errorf("%s is on both pages", r.SHA256[:1])
+		}
+	}
+	if !slices.EqualFunc(rows, snapshot, func(a, b feedRow) bool { return a.Misses == nil && a.ShowVerdict == b.ShowVerdict }) {
+		t.Error("reviewRows wrote to the snapshot's rows")
+	}
+
+	sighted := reviewRows(rows, week, true)
+	if len(sighted) != 1 || sighted[0].SHA256 != shaN(5) {
+		t.Errorf("sighted review = %v, want only the sighted catch", sighted)
+	}
+}
+
+// A Review row shows each bar it missed ahead of its description.
+func TestReviewRowRendersMisses(t *testing.T) {
+	r := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "evil", time.Hour)
+	r.Misses = []string{"L7 alone", "LLM: suspicious"}
+	var b strings.Builder
+	data := feedPageData{Title: "Review", Heading: "Review", List: reviewList, HasHopper: true, Rows: []feedRow{r}}
+	if err := uploadTemplateForTest(t).Execute(&b, data); err != nil {
+		t.Fatal(err)
+	}
+	if want := `<span class="miss">L7 alone</span><span class="miss">LLM: suspicious</span>`; !strings.Contains(b.String(), want) {
+		t.Errorf("row missing %q", want)
+	}
+}

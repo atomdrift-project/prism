@@ -140,7 +140,7 @@ func latestFallout(ctx context.Context, now time.Time) []falloutRow {
 
 // latestMalware returns the first homeRows rows of the Malware page.
 func latestMalware(ctx context.Context) []feedRow {
-	args := hostileListArgs(malwareList, false)
+	args := malwareArgs(false)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
 		logger.Warn("home: malware unavailable", "error", err)
@@ -229,16 +229,13 @@ func (d *feedPageData) loadPackage(ctx context.Context, args *feedQueryArgs, byp
 	}
 }
 
-// platformPillsFor is a fixed list's platform filter: the ecosystems with the
-// most samples in the list's unfiltered snapshot, and the selected one whether
-// or not it ranks. Each pill changes only the ecosystem; the source and feed
-// filters ride along. A failed read leaves the bar without pills.
-func platformPillsFor(ctx context.Context, list string, f listFilter, feedsOnly bool) []pill {
-	selected := f.eco
-	args := hostileListArgs(list, feedsOnly)
+// malwarePills is Malware's platform filter, ranked over the list's
+// unfiltered snapshot. A failed read leaves the bar without pills.
+func malwarePills(ctx context.Context, f listFilter, feedsOnly bool) []pill {
+	args := malwareArgs(feedsOnly)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
-		logger.Warn("platform filter unavailable", "list", list, "error", err)
+		logger.Warn("platform filter unavailable", "list", malwareList, "error", err)
 		return nil
 	}
 	counts := make(map[string]int, 16)
@@ -247,6 +244,17 @@ func platformPillsFor(ctx context.Context, list string, f listFilter, feedsOnly 
 			counts[eco]++
 		}
 	}
+	return rankPills(counts, f.eco, func(eco string) string {
+		g := f
+		g.eco = eco
+		return listURL("/"+malwareList, g, feedsOnly, "")
+	})
+}
+
+// rankPills is a fixed list's platform filter: the ecosystems with the
+// most samples, and the selected one whether or not it ranks. link gives a
+// pill's address.
+func rankPills(counts map[string]int, selected string, link func(eco string) string) []pill {
 	ranked := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
 		return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
 	})
@@ -254,26 +262,29 @@ func platformPillsFor(ctx context.Context, list string, f listFilter, feedsOnly 
 	if selected != "" && !slices.Contains(ranked, selected) {
 		ranked = append(ranked, selected)
 	}
-	link := func(eco string) string {
-		q := url.Values{}
-		for k, v := range map[string]string{"eco": eco, "source": f.source, "feed": f.feed} {
-			if v != "" {
-				q.Set(k, v)
-			}
-		}
-		if feedsOnly {
-			q.Set("feeds", "1")
-		}
-		if len(q) == 0 {
-			return "/" + list
-		}
-		return "/" + list + "?" + q.Encode()
-	}
 	pills := []pill{{Label: "All", URL: link(""), Active: selected == ""}}
 	for _, eco := range ranked {
 		pills = append(pills, pill{Label: eco, URL: link(eco), Active: eco == selected})
 	}
 	return pills
+}
+
+// listURL is a fixed list's address with its filters, the sightings toggle
+// and, on Review, a week other than the one in progress.
+func listURL(path string, f listFilter, feedsOnly bool, week string) string {
+	q := url.Values{}
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "week": week} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	if feedsOnly {
+		q.Set("feeds", "1")
+	}
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
 }
 
 // packageView is a package page's provenance strip and version filter.

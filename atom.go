@@ -156,7 +156,7 @@ func handleMalwareAtom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	args := hostileListArgs(malwareList, false)
+	args := malwareArgs(false)
 	snapshot, _, err := loadFeedSnapshot(r.Context(), &args, logger, false)
 	if err != nil {
 		logger.Warn("atom feed: snapshot unavailable", "feed", malwareFeed.Path, "error", err)

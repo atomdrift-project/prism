@@ -224,6 +224,9 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         /* Traits read as a sentence, not as chips. A linked one is a dependency. */
         .why-chip + .why-chip::before { content: ", "; }
         a.why-chip { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+        /* Review: the Fallout bars a row fails. */
+        .misses { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+        .miss { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 4px; color: #9a3412; background: #feeee5; white-space: nowrap; }
         .row-when { padding-top: 2px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
         .pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; min-height: 52px; padding: 4px 20px; border-top: 1px solid var(--rule); font-size: 13px; }
         .pager a { display: inline-flex; align-items: center; min-height: 44px; color: var(--blue); font-weight: 500; }
@@ -313,6 +316,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                         </span>
                         <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                         <span class="row-desc">
+                            {{- with .Misses}}<span class="misses"><span class="sr-only">Missed Fallout: </span>{{range .}}<span class="miss">{{.}}</span>{{end}}</span>{{end -}}
                             {{- with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end -}}
                             {{- range .FallbackTraits}}{{template "why-chip" .}}{{end -}}
                         </span>

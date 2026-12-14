@@ -1015,7 +1015,7 @@ func TestLiveFeedArgs(t *testing.T) {
 			if len(got) != len(tc.want)+1 {
 				t.Fatalf("got %d views, want %d", len(got), len(tc.want)+1)
 			}
-			if malware := hostileListArgs(malwareList, false); feedCacheKey(&got[0]) != feedCacheKey(&malware) {
+			if malware := malwareArgs(false); feedCacheKey(&got[0]) != feedCacheKey(&malware) {
 				t.Errorf("first view = %q, want the Malware list", feedCacheKey(&got[0]))
 			}
 			for i, date := range tc.want {

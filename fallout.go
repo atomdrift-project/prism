@@ -534,7 +534,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
 		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers) &&
-			!row.CreatedAt.Before(week.Start) && row.CreatedAt.Before(week.End) &&
+			week.holds(row.CreatedAt) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
 			n++
@@ -824,15 +824,53 @@ func buildFalloutView(
 func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerificationFilter) []feedRow {
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
-		row := rows[i]
-		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers) &&
-			!row.AnalyzedAt.Before(week.Start) && row.AnalyzedAt.Before(week.End) &&
-			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
-			verified.matches(row.Corroborated) && !falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
-			out = append(out, row)
+		row := &rows[i]
+		if week.holds(row.AnalyzedAt) && falloutTraceable(row.PURLBase, row.URLHost) &&
+			verified.matches(row.Corroborated) && len(falloutMisses(row)) == 0 {
+			out = append(out, *row)
 		}
 	}
 	return out
+}
+
+// holds reports whether t falls in the week: half-open, [Start, End).
+func (w falloutWeek) holds(t time.Time) bool {
+	return !t.Before(w.Start) && t.Before(w.End)
+}
+
+// falloutMisses names each bar a catch fails on its way into the log, nil
+// when it clears them all: the detection grade (falloutGraded), the LLM's
+// agreement (falloutQualifies) and the off-topic policy (falloutOffTopic).
+// The log keeps the catches with none; Review lists the traceable ones with
+// some, and shows these as the reasons.
+func falloutMisses(r *feedRow) []string {
+	var misses []string
+	if !falloutGraded(r.Classification, r.FiresAt, r.LabelBad, r.Accusers) {
+		switch {
+		case r.Classification != "hostile" && r.Classification != "suspicious":
+			misses = append(misses, cmp.Or(r.Classification, "unrated"))
+		case r.FiresAt == nil || *r.FiresAt < 0:
+			misses = append(misses, "no level")
+		case r.Accusers == 1:
+			misses = append(misses, fmt.Sprintf("L%d, 1 accuser", *r.FiresAt))
+		default:
+			misses = append(misses, fmt.Sprintf("L%d alone", *r.FiresAt))
+		}
+	}
+	if !falloutQualifies(r.Why, r.LLMGrade, r.ReviewedBad) {
+		switch {
+		case r.LLMGrade == "":
+			misses = append(misses, "no LLM read")
+		case r.LLMGrade != "hostile":
+			misses = append(misses, "LLM: "+r.LLMGrade)
+		default:
+			misses = append(misses, "no summary")
+		}
+	}
+	if falloutOffTopic(r.Feed, r.Ecosystem, r.FileType) {
+		misses = append(misses, "off-topic")
+	}
+	return misses
 }
 
 // falloutMeter lights today's share of the week's busiest day across the

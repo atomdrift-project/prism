@@ -1006,6 +1006,9 @@ type feedRow struct {
 	// ("aikido", "osv"), what ?feed= matches.
 	Sources []string
 	Feeds   []string
+	// Misses are the Fallout bars a Review row fails (falloutMisses); nil on
+	// every other list.
+	Misses []string
 	// Package/Version are hopper's registry attribution (e.g. "lodash",
 	// "4.17.21"); both empty for uploads and unattributed samples. The
 	// template reads them through Headline and SubID.
@@ -1345,8 +1348,8 @@ type feedPageData struct {
 	Title       string // the tab's title
 	Heading     string // the page's h1
 	Lede        string // one line under it; may be empty
-	// List names the fixed hostile list the page is, "malware" or "review";
-	// empty on every other list.
+	// List names the fixed list the page is, "malware" or "review"; empty on
+	// every other list.
 	List           string
 	SelectedSource string
 	SelectedFeed   string
@@ -3577,7 +3580,7 @@ func refreshFeedCacheLoop(ctx context.Context) {
 // a reader west of UTC is in last week until Monday afternoon UTC, one far
 // east is in next week from Sunday morning.
 func liveFeedArgs(now time.Time) []feedQueryArgs {
-	live := []feedQueryArgs{hostileListArgs(malwareList, false)}
+	live := []feedQueryArgs{malwareArgs(false)}
 	for _, days := range []int{-7, 0, 7} {
 		args := falloutWeekOf(now.AddDate(0, 0, days), now).snapshotArgs()
 		if !now.Before(args.since) && now.Before(args.until) {
@@ -5148,12 +5151,6 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handleReview(w http.ResponseWriter, r *http.Request) {
-	if f, ok := listFilters(w, r, "/"+reviewList); ok {
-		renderFeed(w, r, feedScope{filter: f, list: reviewList})
-	}
-}
-
 // listFilter is the facets a list page keeps, spelled as hopper files them:
 // what the file runs on (?eco=), where its bytes came from (?source=), and a
 // feed that reported it (?feed=). Empty for any.
@@ -5229,24 +5226,17 @@ func firehoseFor(w http.ResponseWriter, r *http.Request, eco string) {
 	http.Redirect(w, r, (&url.URL{Path: "/firehose", RawQuery: q.Encode()}).String(), http.StatusMovedPermanently)
 }
 
-// The fixed lists of hostile files, each its own page at /{list}.
+// The fixed lists, each its own page at /{list}.
 const (
-	malwareList = "malware" // labeled bad
-	reviewList  = "review"  // labeled neither bad nor good
+	malwareList = "malware" // hostile and labeled bad, or named by a threat feed
+	reviewList  = "review"  // traceable, but short of Fallout (review.go)
 )
 
-// hostileListArgs is a fixed list's query across every platform: Malware keeps
-// the hostile files hopper labels bad plus the suspicious or hostile files a
-// threat feed names (sighted), Review the hostile files labeled neither bad
-// nor good: what nobody has ruled on yet.
-func hostileListArgs(list string, feedsOnly bool) feedQueryArgs {
-	a := feedQueryArgs{criticality: "hostile", feedsOnly: feedsOnly}
-	if list == reviewList {
-		a.exceptLabels = "bad,good"
-	} else {
-		a.label, a.sighted = "bad", true
-	}
-	return a
+// malwareArgs is Malware's query across every platform: the hostile files
+// hopper labels bad plus the suspicious or hostile files a threat feed names
+// (sighted).
+func malwareArgs(feedsOnly bool) feedQueryArgs {
+	return feedQueryArgs{criticality: "hostile", feedsOnly: feedsOnly, label: "bad", sighted: true}
 }
 
 func handleEcosystem(w http.ResponseWriter, r *http.Request) {
@@ -5422,11 +5412,11 @@ func paginateFeed(data *feedPageData, r *http.Request) {
 type feedScope struct {
 	filter listFilter // ?eco=, ?source=, ?feed=, canonical (listFilters)
 	purl   string     // /npm/lodash
-	list   string     // /malware, /review: a fixed hostile list, any platform
+	list   string     // /malware, the one fixed list renderFeed serves
 }
 
 // renderFeed renders every page that is a list of samples: the index and its
-// searches, an ecosystem, Malware, Review, and a package.
+// searches, an ecosystem, Malware, and a package.
 func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	query := r.URL.Query()
 	// Server-side fallback for ?q=sha256:<hex> / ?q=<64-hex> deep links —
@@ -5523,8 +5513,6 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	case scope.list == malwareList:
 		data.Chrome.Nav = "malware"
 		data.Title, data.Heading, data.Lede = "Malware", "Malware", "Known malware."
-	case scope.list == reviewList:
-		data.Title, data.Heading, data.Lede = "Review", "Review", "Hostile, but not known malware."
 	case purlBase != "":
 		// A package page titles itself by the coordinate.
 		data.Title = purlDisplayString(purlCanonical)
@@ -5563,8 +5551,8 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		feedsOnly:   data.FeedsOnly,
 	}
 	if scope.list != "" {
-		list := hostileListArgs(scope.list, data.FeedsOnly)
-		args.label, args.exceptLabels, args.sighted = list.label, list.exceptLabels, list.sighted
+		list := malwareArgs(data.FeedsOnly)
+		args.label, args.sighted = list.label, list.sighted
 	}
 	bypass := isHardRefresh(r)
 	switch {
@@ -5573,7 +5561,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	case !data.HasHopper:
 	case scope.list != "":
 		data.Rows = data.load(r.Context(), &args, bypass)
-		data.Pills = platformPillsFor(r.Context(), scope.list, scope.filter, data.FeedsOnly)
+		data.Pills = malwarePills(r.Context(), scope.filter, data.FeedsOnly)
 	default:
 		data.Rows = data.load(r.Context(), &args, bypass)
 		// The index mixes verdicts, so each row says which it got.

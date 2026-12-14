@@ -370,9 +370,9 @@ func sorted(s ...string) []string {
 	return s
 }
 
-// Malware lists a hostile file only once it is labeled bad; until then it is
-// Review's, unless it is labeled good.
-func TestHostileListsSplitOnLabel(t *testing.T) {
+// Malware lists a hostile file only once it is labeled bad, and never one
+// labeled good, whatever atomscan says.
+func TestMalwareNeedsBadLabel(t *testing.T) {
 	w := newTestStore(t)
 	pkg, _ := evilPackage(t, w)
 	ctx := t.Context()
@@ -380,12 +380,12 @@ func TestHostileListsSplitOnLabel(t *testing.T) {
 	feedDropdownCache = openNullCache[feedDropdowns]("test feed dropdowns")
 	t.Cleanup(func() { feedDropdownCache = saved })
 
-	list := func(name string) []string {
+	list := func() []string {
 		t.Helper()
-		args := hostileListArgs(name, false)
+		args := malwareArgs(false)
 		fetch, err := loadFeedRowsFromHopper(ctx, &args)
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatal(err)
 		}
 		var shas []string
 		for i := range fetch.rows {
@@ -393,37 +393,24 @@ func TestHostileListsSplitOnLabel(t *testing.T) {
 		}
 		return shas
 	}
-	if got := list(malwareList); len(got) != 0 {
+	if got := list(); len(got) != 0 {
 		t.Errorf("malware lists an unlabeled file: %q", got)
 	}
-	if got := list(reviewList); !slices.Equal(got, []string{pkg}) {
-		t.Errorf("review = %q, want the unlabeled package", got)
+	label := func(name string) {
+		t.Helper()
+		if _, err := w.Ingest(ctx, []store.Arrival{{
+			SHA256: digest("package bytes"), Size: 4000, Path: name + "/npm/evil-1.0.0.tgz", Label: name, LabelSource: "marker",
+		}}, store.QueueNew); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	// Labeled good, it has been ruled on: it leaves Review and stays out of
-	// Malware whatever atomscan says.
-	if _, err := w.Ingest(ctx, []store.Arrival{{
-		SHA256: digest("package bytes"), Size: 4000, Path: "good/npm/evil-1.0.0.tgz", Label: "good", LabelSource: "marker",
-	}}, store.QueueNew); err != nil {
-		t.Fatal(err)
-	}
-	if got := list(reviewList); len(got) != 0 {
-		t.Errorf("review lists a file labeled good: %q", got)
-	}
-	if got := list(malwareList); len(got) != 0 {
+	label("good")
+	if got := list(); len(got) != 0 {
 		t.Errorf("malware lists a file labeled good: %q", got)
 	}
-
-	if _, err := w.Ingest(ctx, []store.Arrival{{
-		SHA256: digest("package bytes"), Size: 4000, Path: "bad/npm/evil-1.0.0.tgz", Label: "bad", LabelSource: "marker",
-	}}, store.QueueNew); err != nil {
-		t.Fatal(err)
-	}
-	if got := list(malwareList); !slices.Equal(got, []string{pkg}) {
+	label("bad")
+	if got := list(); !slices.Equal(got, []string{pkg}) {
 		t.Errorf("malware = %q, want the package once labeled bad", got)
-	}
-	if got := list(reviewList); len(got) != 0 {
-		t.Errorf("review lists a file labeled bad: %q", got)
 	}
 }
 
@@ -442,7 +429,7 @@ func TestMalwareListsSightedFiles(t *testing.T) {
 
 	malware := func() []string {
 		t.Helper()
-		args := hostileListArgs(malwareList, false)
+		args := malwareArgs(false)
 		fetch, err := loadFeedRowsFromHopper(ctx, &args)
 		if err != nil {
 			t.Fatal(err)
