@@ -280,8 +280,9 @@ if (feedsFilter) {
   });
 }
 
-// Fallout: a day band's "Expand all" opens or closes every wave in it. It is
-// hidden until this runs; each wave still opens on its own without it.
+// Fallout: waves start open, and a day band's "Collapse all" folds every one
+// in it, then opens them again. It is hidden until this runs; each wave still
+// folds on its own without it.
 for (const button of document.querySelectorAll("button.expand-all")) {
   const band = button.closest(".day")?.nextElementSibling;
   if (!band) continue;

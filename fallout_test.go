@@ -702,15 +702,15 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		// A wave is one row that opens to its catches, each linked.
-		`<details class="wave">`,
+		// A wave is one row over its catches, each linked, and starts open.
+		`<details class="wave" open>`,
 		`<svg class="wave-icon"`,
 		`<span class="wave-count">23 catches</span>`,
 		`<span class="wave-shape" title="Malecule shape">O(CCa)</span>`,
 		`href="/` + testSHAHero + `"`,
 		`href="/` + testSHARow + `"`,
 		`href="/` + testSHABare + `"`,
-		`<button type="button" class="expand-all" aria-expanded="false" hidden>Expand all</button>`,
+		`<button type="button" class="expand-all" aria-expanded="true" hidden>Collapse all</button>`,
 		"/fallout?ecosystem=npm",
 		// The day head links to itself, so a day can be cited.
 		`href="#day-2026-08-04"`,

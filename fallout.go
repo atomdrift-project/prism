@@ -283,7 +283,7 @@ type falloutDay struct {
 	Date  string
 	Rows  []falloutRow
 	Count int
-	Waves int // how many of Rows are waves: the band's "Expand all" needs one
+	Waves int // how many of Rows are waves: the band's "Collapse all" needs one
 }
 
 // falloutSector is one chip in the ecosystem strip: a sector with damage in
