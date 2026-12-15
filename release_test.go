@@ -232,7 +232,8 @@ func TestFalloutFoldsReleasesAndWavesSamePackage(t *testing.T) {
 }
 
 func TestFoldedListRowAndResultSwitcherTemplates(t *testing.T) {
-	// Folded listrow renders "5 files", 3 inline chips, "+2 more", and data-siblings.
+	// Folded listrow shows one linked SHA-256 per line (up to feedArtifactCap),
+	// "+N more" for overflow, and data-siblings for j/k continuity.
 	var arts []releaseArtifact
 	for i := range 5 {
 		arts = append(arts, releaseArtifact{
@@ -258,19 +259,19 @@ func TestFoldedListRowAndResultSwitcherTemplates(t *testing.T) {
 	}
 	html := sb.String()
 	for _, want := range []string{
-		`href="/pypi/asyn-scan@1.4.3"`,
-		`>5 files</a>`,
-		`class="file-chip" href="/` + arts[0].SHA256 + `"`,
-		`>p1.whl</a>`,
-		`>+2 more</a>`,
+		`class="row-hashes"`,
+		`class="file-sha file-chip" href="/` + arts[0].SHA256 + `" title="` + arts[0].Filename + `">` + arts[0].SHA256 + `</a>`,
+		`class="file-sha file-chip" href="/` + arts[1].SHA256 + `" title="` + arts[1].Filename + `">` + arts[1].SHA256 + `</a>`,
+		`class="file-sha file-chip" href="/` + arts[2].SHA256 + `" title="` + arts[2].Filename + `">` + arts[2].SHA256 + `</a>`,
+		`href="/pypi/asyn-scan@1.4.3">+2 more</a>`,
 		`data-siblings="`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("folded listrow missing %q", want)
 		}
 	}
-	if strings.Contains(html, `class="file-sha"`) {
-		t.Error("folded listrow should replace single file-sha button with artifact chips")
+	if strings.Contains(html, `>5 files</a>`) || strings.Contains(html, `<button type="button" class="file-sha"`) {
+		t.Error("folded listrow should show stacked SHA-256 links without a file-count pill or copy button")
 	}
 
 	// Detail page renders the artifact switcher, File line, and speculationrules.

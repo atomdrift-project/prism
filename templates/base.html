@@ -195,13 +195,11 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-name .file-link { display: flex; overflow-wrap: normal; white-space: nowrap; }
         .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .nm-tail { flex: none; white-space: pre; }
-        .siblings { flex: none; padding: 0 7px; border: 1px solid var(--rule); border-radius: 999px; background: var(--cream); color: var(--ink-soft); font-family: var(--mono); font-size: 11px; font-weight: 500; line-height: 1.6; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
-        a.siblings:hover { border-color: var(--blue); color: var(--blue); }
-        .row-files { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-family: var(--mono); font-size: 11px; color: var(--ink-light); }
-        .file-chip { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 2px; }
-        .file-chip:hover { color: var(--blue); text-decoration-color: var(--blue); }
-        .file-chip-more { color: var(--blue); text-decoration: none; }
-        .file-chip-more:hover { text-decoration: underline; }
+        .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+        .row-hashes { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+        a.file-sha:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+        .file-chip-more { font-family: var(--mono); font-size: 11px; color: var(--blue); }
+        a.file-chip-more:hover { text-decoration: underline; text-underline-offset: 2px; }
         .file-sha { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-light); }
         button.file-sha { max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: copy; }
         .file-sha.copied { color: var(--toxic-dark); }
@@ -346,15 +344,15 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                     <li class="row">
                         <span class="row-id">
                             {{- /* A file with no name goes by its short hash, so every row reads alike. */}}
-                            <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "reviewed" .}}{{if .Corroborated}}{{template "sighted"}}{{end}}{{if .Artifacts}}{{if .ReleaseURL}}<a class="siblings" href="{{.ReleaseURL}}" title="All {{len .Artifacts}} files for this release">{{len .Artifacts}} files</a>{{else}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}{{end}}{{template "rowextra" .}}</span>
+                            <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "reviewed" .}}{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>
+                            {{- if .Artifacts}}
+                            <span class="row-hashes">{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}</span>
+                            {{- else}}
                             <span class="row-hash">
-                                {{- if .Artifacts}}
-                                <span class="row-files">{{range .VisibleArtifacts}}<a class="file-chip" href="/{{.SHA256}}" title="{{.Filename}} ({{.SHA256}})">{{.Label}}</a>{{end}}{{with .HiddenArtifacts}}{{if $.ReleaseURL}}<a class="file-chip file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}{{end}}</span>
-                                {{- else}}
                                 <button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>
-                                {{- end}}
                                 {{with .Users}}<span class="installs">{{.}} installs</span>{{end}}
                             </span>
+                            {{- end}}
                         </span>
                         <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                         <span class="row-desc">
