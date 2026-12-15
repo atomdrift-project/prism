@@ -41,6 +41,19 @@ var (
 	hopperSchema = defaultHopperSchema
 )
 
+// hopperPoolConns is the size of prism's pool on hopper's database. Feed
+// queries may hold at most feedConnSlots of it, so single-file lookups always
+// find a free connection: when the database is slow, feeds queue here for a
+// slot while a result page still loads (2026-12-14: eight 150 s feed queries
+// held the whole pool, and lookups timed out and opened the breaker).
+const (
+	hopperPoolConns = 16
+	feedConnSlots   = hopperPoolConns - 4
+)
+
+// feedSlots holds one token per feed query on the database.
+var feedSlots = make(chan struct{}, feedConnSlots)
+
 // openHopperStore connects to hopper's database and returns the store on the
 // verdict tables in schema. Sessions are read-only to the server, and JIT is
 // off: prism's statements are short index walks a JIT compile only slows.
@@ -54,6 +67,7 @@ func openHopperStore(ctx context.Context, dsn, schema string) (*store.Store, *pg
 	params["application_name"] = "prism"
 	params["default_transaction_read_only"] = "on"
 	params["jit"] = "off"
+	cfg.MaxConns = hopperPoolConns
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hopper store: %w", err)
@@ -887,6 +901,12 @@ func analyzedAt(ctx context.Context, st *store.Store, sha string) (time.Time, er
 // index to use, so it gets a short deadline: it must not hold the browser for
 // a minute.
 func catalogFeed(ctx context.Context, st *store.Store, q *store.FeedQuery) ([]store.FeedRow, error) {
+	select {
+	case feedSlots <- struct{}{}:
+		defer func() { <-feedSlots }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("feed: waiting for a database slot: %w", ctx.Err())
+	}
 	if q.Search != "" && !validSHA256(strings.ToLower(q.Search)) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, feedSearchTimeout)
