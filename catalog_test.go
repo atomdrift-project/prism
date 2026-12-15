@@ -725,7 +725,7 @@ func TestRailAMO(t *testing.T) {
 	}
 	want := []string{
 		"# Package",
-		"PURL: pkg:firefox/linkumori@100.154.0 ",
+		"PURL: pkg:firefox/linkumori@100.154.0 /firefox/linkumori",
 		"Ecosystem: firefox /firehose?eco=firefox",
 		"License: The 21st Century Liberation License Version 1.0, November 2026 ",
 		"Homepage: addons.mozilla.org/en-US/firefox/addon/linkumori https://addons.mozilla.org/en-US/firefox/addon/linkumori/",

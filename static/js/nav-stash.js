@@ -13,15 +13,25 @@
 // silently does nothing on the rest — which is exactly what happened.
 
 document.addEventListener("click", (ev) => {
-  const link = ev.target.closest("a.file-link");
+  const link = ev.target.closest("a.file-link, a.file-chip");
   if (!link) return;
   const all = Array.from(document.querySelectorAll("a.file-link"));
+  const shaRE = /^[0-9a-f]{64}$/i;
   const samples = all
-    .map((a) => ({
-      sha: (a.getAttribute("href") || "").replace(/^\//, ""),
-      label: (a.textContent || "").trim(),
-    }))
-    .filter((s) => /^[0-9a-f]{64}$/i.test(s.sha));
+    .map((a) => {
+      const sha = (a.getAttribute("href") || "").replace(/^\//, "");
+      const rawSibs = (a.dataset.siblings || "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => shaRE.test(s));
+      const entry = {
+        sha,
+        label: (a.textContent || "").trim(),
+      };
+      if (rawSibs.length > 1) entry.siblings = rawSibs;
+      return entry;
+    })
+    .filter((s) => shaRE.test(s.sha));
   try {
     sessionStorage.setItem(
       "prism_nav",

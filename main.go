@@ -112,6 +112,7 @@ var (
 	feedDropdownCache  *fido.TieredCache[string, feedDropdowns]
 	reportCache        *fido.TieredCache[string, cachedReport]
 	parentArchiveCache *fido.TieredCache[string, cachedParents]
+	siblingsCache      *fido.TieredCache[string, cachedSiblings]
 	membersCache       *fido.TieredCache[string, cachedMembers]
 	logger             *slog.Logger
 	publicMode         bool   // true when --public flag is set; changes branding and shows data-sharing notice
@@ -813,6 +814,15 @@ type resultData struct {
 	// see purlIndexURL. Empty when the sample has no purl_base, which leaves
 	// the row plain text.
 	PURLIndexURL string
+	// ShowFilename surfaces the exact artifact filename in the hero's id lines
+	// when Headline shows a package name instead of the filename.
+	ShowFilename bool
+	// ReleaseFiles lists every file filed under this sample's exact versioned
+	// PURL (PURLBase+Version) when more than one exists, so the reader can
+	// switch between artifacts (e.g. sdist and wheel) without leaving the page.
+	ReleaseFiles       []releaseArtifact
+	ReleaseFilesHidden int
+	ReleaseFilesURL    string
 	// DetectedBy lists the external sources that have also cited this sample
 	// (hopper's sightings ledger, keyed by sha256 + purl_base, then narrowed to
 	// the claims that actually cover this release — see detectedBy), filtered to
@@ -1059,10 +1069,16 @@ type feedRow struct {
 	// produces Classification — the fallout log gates on it so a catch shows
 	// only when the LLM itself agrees the sample looks hostile.
 	LLMGrade string
+	// ReleaseURL is the versioned package page (/pypi/pkg@ver) for a folded
+	// multi-artifact release; empty for single-file rows.
+	ReleaseURL string
 	// FiresAt is atomscan's level — lower is stricter, -1 is benign — nil
 	// when it gave none.
 	FiresAt   *int
 	TopTraits []feedTrait
+	// Artifacts holds every file folded under this row's exact versioned PURL
+	// (PURLBase+Version) when more than one exists; nil for single-file rows.
+	Artifacts []releaseArtifact
 	Conf      int
 	// Corroborated marks a sample an external threat feed, scanner, blog, or
 	// advisory has cited (hopper's sightings ledger, via samples.corroborated) —
@@ -1342,6 +1358,37 @@ func (r feedRow) DependencyTraits() []feedTrait {
 		}
 	}
 	return deps[:min(2, len(deps))]
+}
+
+// VisibleArtifacts returns the folded release's inline file chips, capped at
+// feedArtifactCap so releases with dozens of platform wheels stay one line.
+//
+//nolint:gocritic // value receiver required by html/template
+func (r feedRow) VisibleArtifacts() []releaseArtifact {
+	return r.Artifacts[:min(feedArtifactCap, len(r.Artifacts))]
+}
+
+// HiddenArtifacts is how many folded artifacts fell past feedArtifactCap.
+//
+//nolint:gocritic // value receiver required by html/template
+func (r feedRow) HiddenArtifacts() int {
+	return max(len(r.Artifacts)-feedArtifactCap, 0)
+}
+
+// SiblingSHAs returns a comma-separated list of every SHA-256 folded into this
+// row (empty for single-file rows), so nav-stash.js keeps j/k working when the
+// reader switches between artifacts of the same release.
+//
+//nolint:gocritic // value receiver required by html/template
+func (r feedRow) SiblingSHAs() string {
+	if len(r.Artifacts) < 2 {
+		return ""
+	}
+	shas := make([]string, len(r.Artifacts))
+	for i := range r.Artifacts {
+		shas[i] = r.Artifacts[i].SHA256
+	}
+	return strings.Join(shas, ",")
 }
 
 type feedPageData struct {
@@ -2176,6 +2223,9 @@ func main() {
 	// verdictCache is always memory-only: a key is one lookup to rebuild, and
 	// one kept across a restart could only be staler.
 	verdictCache = openNullCache[string]("verdict cache")
+	// siblingsCache is memory-only for the same reason: one indexed lookup on
+	// samples_release rebuilds it, and toggling between artifacts hits memory.
+	siblingsCache = openNullCache[cachedSiblings]("purl-siblings cache")
 	// feedStaleCache is always memory-only (like feedCache) — even under
 	// --no-cache, the in-memory tier is what backs the degraded-mode fallback,
 	// and it holds only last-known-good feed snapshots that are cheap to rebuild.
@@ -2352,6 +2402,11 @@ func main() {
 		if parentArchiveCache != nil {
 			if err := parentArchiveCache.Close(); err != nil {
 				logger.Error("failed to close fido parent-archive cache", "error", err)
+			}
+		}
+		if siblingsCache != nil {
+			if err := siblingsCache.Close(); err != nil {
+				logger.Error("failed to close fido purl-siblings cache", "error", err)
 			}
 		}
 		if membersCache != nil {
@@ -4765,7 +4820,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Version", Value: res.Version, Mono: true},
 		}},
 		{Title: "Package", Rows: append([]ProvenanceRow{
-			{Label: "PURL", Value: purlDisplay(res), Mono: true},
+			{Label: "PURL", Value: purlDisplay(res), Href: purlIndexURL(res.PURLBase), Mono: true},
 			{Label: "Ecosystem", Value: res.Ecosystem, Href: ecosystemURL(res.Ecosystem)},
 		}, res.Registry.rows()...)},
 		{Title: "Provenance", Rows: []ProvenanceRow{
@@ -5641,7 +5696,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		if err != nil {
 			logger.Debug("malware: ignoring sensitivity", "error", err)
 		}
-		data.Rows = malwareRows(data.load(r.Context(), &args, bypass), sens)
+		data.Rows = foldReleaseRows(malwareRows(data.load(r.Context(), &args, bypass), sens))
 		data.Pills = malwarePills(r.Context(), scope.filter, data.FeedsOnly, sens)
 		data.SensMeter = sensMeter(sens, func(s sensitivity) string {
 			return listURL("/"+malwareList, scope.filter, data.FeedsOnly, "", s)
@@ -5925,6 +5980,12 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 				}
 			}
 			parentsDur = time.Since(parentsStart)
+		}
+		if res.PURLBase != "" && res.Version != "" {
+			siblings := lookupReleaseSiblings(ctx, res.PURLBase, res.Version, reqLogger)
+			data.ReleaseFiles, data.ReleaseFilesHidden, data.ReleaseFilesURL = selectReleaseFiles(
+				siblings, sha, res.Filename, data.RiskLevel, res.PURLBase, res.Version,
+			)
 		}
 	}
 	// For a file extracted from an OS image, name the source image in the headline
@@ -8512,6 +8573,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// The raw filename feeds the headline (data.Filename is pre-escaped and
 	// the template escapes again on output).
 	data.Headline = identityHeadline(res.RegistryTitle, res.Package, filename, res.Version)
+	data.ShowFilename = filename != "" && filename != data.Headline && !isHashName(filename)
 	data.RegistryDesc = truncDesc(res.RegistryDesc)
 	data.Users = formatCount(res.RegistryDownloads)
 	if !res.CreatedAt.IsZero() {

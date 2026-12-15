@@ -6,7 +6,7 @@
                             <summary class="row">
                                 <span class="row-id">
                                     <span class="row-name">{{template "crit" .Crit}}<span class="wave-name" title="{{.Name}}">{{.Name}}</span><svg class="wave-icon" viewBox="0 0 18 14" width="18" height="14" aria-hidden="true" focusable="false"><path d="M1 3q2-2.6 4 0t4 0 4 0 4 0M1 7.5q2-2.6 4 0t4 0 4 0 4 0M1 12q2-2.6 4 0t4 0 4 0 4 0"/></svg><span class="wave-count">{{.WaveSize}} catches</span></span>
-                                    <span class="row-hash"><span class="wave-shape" title="Malecule shape">{{.Shape}}</span></span>
+                                    <span class="row-hash">{{if .WaveLabel}}<span class="wave-shape" title="{{.WaveLabelTitle}}">{{.WaveLabel}}</span>{{else if .Shape}}<span class="wave-shape" title="Malecule shape">{{.Shape}}</span>{{end}}</span>
                                 </span>
                                 <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                                 <span class="row-desc">{{with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end}}</span>

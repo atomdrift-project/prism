@@ -259,6 +259,11 @@ type falloutRow struct {
 	// ("biggest blast radius", "first seen anywhere"). Computed, never written.
 	Ribbon    string
 	RibbonTip string
+	// WaveLabel/WaveLabelTitle name what tied a wave's members together on its
+	// sub-line (their behavioral malecule shape, or their shared package PURL
+	// for a same-package burst). Empty falls back to Shape in the template.
+	WaveLabel      string
+	WaveLabelTitle string
 	// Members are a wave's catches, newest first, each a row of its own
 	// once the wave is opened, and WaveSize their count; both zero for a
 	// single catch.
@@ -545,12 +550,19 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 		return 0
 	}
 	n := 0
+	seen := make(map[string]bool)
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
 		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers, sensDefault) &&
 			week.holds(row.CreatedAt) && !falloutOld(row.Published, row.CreatedAt) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
+			if key := releaseKey(row.PURLBase, row.Version); key != "" {
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+			}
 			n++
 		}
 	}
@@ -761,23 +773,29 @@ func buildFalloutView(
 	loc := now.Location()
 	selectedEco := f.eco
 	shown := falloutRowsInWindow(rows, week, verified, sens)
-	// pool is what the reader asked to see of the week: one source's, one
-	// feed's or one malecule shape's catches, or all of them. The strip and
-	// its counts read it; heat below still reads the whole week, as the
-	// ecosystem filter leaves it.
-	pool := shown
-	if f.source != "" || f.feed != "" || f.shape != "" {
-		pool = slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
-			return f.source != "" && !slices.Contains(r.Sources, f.source) ||
-				f.feed != "" && !slices.Contains(r.Feeds, f.feed) ||
-				f.shape != "" && r.Shape != f.shape
-		})
-	}
 	oldest := week.End
 	for i := range shown {
 		if shown[i].AnalyzedAt.Before(oldest) {
 			oldest = shown[i].AnalyzedAt
 		}
+	}
+	// pool is what the reader asked to see of the week: one source's, one
+	// feed's or one malecule shape's catches, or all of them. Filter before
+	// folding so a ?mol= or ?feed= match on one artifact of a release is not
+	// lost behind its sibling, then fold exact versioned PURLs into one row
+	// per release so counts, waves, and the nav badge agree.
+	var pool []feedRow
+	if f.source != "" || f.feed != "" || f.shape != "" {
+		filtered := slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
+			return f.source != "" && !slices.Contains(r.Sources, f.source) ||
+				f.feed != "" && !slices.Contains(r.Feeds, f.feed) ||
+				f.shape != "" && r.Shape != f.shape
+		})
+		shown = foldReleaseRows(shown)
+		pool = foldReleaseRows(filtered)
+	} else {
+		shown = foldReleaseRows(shown)
+		pool = shown
 	}
 
 	view := falloutView{
@@ -990,7 +1008,7 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 			Sub: fmt.Sprintf("%s · %s · %d %s · %d %s",
 				date.Format("Mon Jan 2"),
 				plural(len(rows), "catch", "catches"),
-				len(waves), pluralWord(len(waves), "wave", "waves"),
+				waveCount, pluralWord(waveCount, "wave", "waves"),
 				len(singles), pluralWord(len(singles), "single", "singles")),
 			ID:    "day-" + day,
 			Date:  date.Format("Mon 2 Jan"),
@@ -1002,16 +1020,21 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 	return days
 }
 
-// splitWaves partitions one day's rows into collapsed waves, biggest first,
-// and singles, newest first. Every row lands in one of them: a wave keeps its
-// catches as Members, so the band holds as many catches as it counts.
+// splitWaves partitions one day's folded release rows into collapsed waves,
+// biggest first, and singles, newest first. Campaigns sharing a provider and
+// behavioral shape (falloutWaveKey) wave first; remaining releases that share
+// a package identity (PURLBase, three or more releases on the same day) wave
+// together as a package burst even when metadata or missing formulas kept them
+// out of a shape wave. Every row lands in one of them, so the band holds as
+// many catches as it counts.
 func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize int) (waves, singles []falloutRow) {
 	groups := make(map[string][]feedRow, len(rows))
 	var keys []string
+	var rem []feedRow
 	for i := range rows {
 		key := falloutWaveKey(&rows[i])
 		if key == "" {
-			singles = append(singles, falloutRow{feedRow: rows[i]})
+			rem = append(rem, rows[i])
 			continue
 		}
 		if _, seen := groups[key]; !seen {
@@ -1024,9 +1047,7 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 	for _, key := range keys {
 		members := groups[key]
 		if len(members) < waveMinSize {
-			for i := range members {
-				singles = append(singles, falloutRow{feedRow: members[i]})
-			}
+			rem = append(rem, members...)
 			continue
 		}
 		slices.SortStableFunc(members, func(a, b feedRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
@@ -1034,8 +1055,56 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		// catch.
 		ex := waveExemplar(members, heat)
 		ex.AnalyzedAt, ex.AnalyzedDate = members[0].AnalyzedAt, members[0].AnalyzedDate
-		waves = append(waves, falloutRow{feedRow: ex, Members: members, WaveSize: len(members)})
+		waves = append(waves, falloutRow{
+			feedRow:        ex,
+			WaveLabel:      waveShape(ex.Shape),
+			WaveLabelTitle: "Malecule shape",
+			Members:        members,
+			WaveSize:       len(members),
+		})
 	}
+
+	// Second pass: group remaining releases of the exact same package
+	// (PURLBase) when a single package lands waveMinSize or more versions on
+	// the same day.
+	byPkg := make(map[string][]feedRow, len(rem))
+	var pkgKeys []string
+	for i := range rem {
+		base := rem[i].PURLBase
+		if base == "" {
+			singles = append(singles, falloutRow{feedRow: rem[i]})
+			continue
+		}
+		if _, seen := byPkg[base]; !seen {
+			pkgKeys = append(pkgKeys, base)
+		}
+		byPkg[base] = append(byPkg[base], rem[i])
+	}
+	for _, base := range pkgKeys {
+		members := byPkg[base]
+		if len(members) < waveMinSize {
+			for i := range members {
+				singles = append(singles, falloutRow{feedRow: members[i]})
+			}
+			continue
+		}
+		slices.SortStableFunc(members, func(a, b feedRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+		ex := waveExemplar(members, heat)
+		ex.AnalyzedAt, ex.AnalyzedDate = members[0].AnalyzedAt, members[0].AnalyzedDate
+		// Title a same-package wave by its package name rather than pinning a
+		// single version in the summary header.
+		if title := ex.Title(); title != "" && !hexWall(title) {
+			ex.Label = title
+		}
+		waves = append(waves, falloutRow{
+			feedRow:        ex,
+			WaveLabel:      purlDisplayString(base),
+			WaveLabelTitle: "Same package",
+			Members:        members,
+			WaveSize:       len(members),
+		})
+	}
+
 	slices.SortStableFunc(waves, func(a, b falloutRow) int { return cmp.Compare(b.WaveSize, a.WaveSize) })
 	slices.SortStableFunc(singles, func(a, b falloutRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
 	return waves, singles
@@ -1043,10 +1112,10 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 
 // falloutWaveKey is what one campaign's catches share: where they were
 // published (the PURL's type, else the host a source site served them from)
-// and the shape of their malecule, whatever its counts. A shape with no
-// objective describes too much of the corpus to make two catches one
-// campaign, so it forms no wave, nor does a catch with no malecule. "" for a
-// catch that waves with nothing.
+// and the behavioral shape of their malecule, ignoring packaging metadata (Md)
+// and counts. A shape with no objective describes too much of the corpus to
+// make two catches one campaign, so it forms no wave, nor does a catch with no
+// malecule. "" for a catch that waves with nothing.
 func falloutWaveKey(r *feedRow) string {
 	if !hasObjective(r.Shape) {
 		return ""
@@ -1058,7 +1127,39 @@ func falloutWaveKey(r *feedRow) string {
 	if provider == "" {
 		return ""
 	}
-	return provider + "\x00" + r.Shape
+	shape := waveShape(r.Shape)
+	if !hasObjective(shape) {
+		return ""
+	}
+	return provider + "\x00" + shape
+}
+
+// waveShape drops the packaging-metadata tier (Md) from a canonical mol.Shape
+// so builds that differ only in container metadata (e.g. a PyPI sdist with Bk
+// versus its wheel without it) share one campaign shape while preserving
+// objectives (O), micro-behaviors (H), well-known (K), and third-party (Th).
+func waveShape(shape string) string {
+	var b strings.Builder
+	for i := 0; i < len(shape); {
+		j := i + 1
+		for j < len(shape) && shape[j] >= 'a' && shape[j] <= 'z' {
+			j++
+		}
+		sym := shape[i:j]
+		end := j
+		if end < len(shape) && shape[end] == '(' {
+			closeIdx := strings.IndexByte(shape[end:], ')')
+			if closeIdx < 0 {
+				return shape
+			}
+			end += closeIdx + 1
+		}
+		if sym != "Md" {
+			b.WriteString(shape[i:end])
+		}
+		i = end
+	}
+	return b.String()
 }
 
 // hasObjective reports whether a shape (mol.Shape) holds the objective

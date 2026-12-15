@@ -41,7 +41,12 @@ function neighbours(nav) {
   const match = location.pathname.match(/^\/(?:file\/)?([0-9a-f]{64})$/i);
   if (!match || samples.length < 2) return { prev: null, next: null };
   const sha = match[1].toLowerCase();
-  const at = samples.findIndex((s) => String(s.sha || "").toLowerCase() === sha);
+  const at = samples.findIndex(
+    (s) =>
+      String(s.sha || "").toLowerCase() === sha ||
+      (Array.isArray(s.siblings) &&
+        s.siblings.some((sib) => String(sib || "").toLowerCase() === sha))
+  );
   if (at < 0) return { prev: null, next: null };
   return {
     prev: at > 0 ? samples[at - 1] : null,

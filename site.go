@@ -138,7 +138,7 @@ func latestFallout(ctx context.Context, now time.Time) []falloutRow {
 	return rows
 }
 
-// latestMalware returns the first homeRows rows of the Malware page.
+// latestMalware returns the first homeRows folded releases of the Malware page.
 func latestMalware(ctx context.Context) []feedRow {
 	args := malwareArgs(false)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
@@ -146,20 +146,37 @@ func latestMalware(ctx context.Context) []feedRow {
 		logger.Warn("home: malware unavailable", "error", err)
 		return nil
 	}
-	// Pick the rows before converting them: the list is long, the card short,
-	// and the cached rows are shared, so they are copied, never filtered in
-	// place.
-	kept := make([]cachedFeedSample, 0, homeRows)
+	// Pick the first homeRows distinct releases before converting them: the
+	// list is long, the card short, and the cached rows are shared, so they
+	// are copied, never filtered in place. Every artifact sharing a picked
+	// release key rides along so the folded count matches /malware.
+	pickedKeys := make(map[string]bool, homeRows)
+	kept := make([]cachedFeedSample, 0, homeRows*2)
+	distinct := 0
 	for i := range snapshot.Rows {
-		if len(kept) == homeRows {
-			break
+		row := &snapshot.Rows[i]
+		if !sensDefault.admitsMalware(row.LabelBad, row.FiresAt) {
+			continue
 		}
-		if row := &snapshot.Rows[i]; sensDefault.admitsMalware(row.LabelBad, row.FiresAt) {
+		key := releaseKey(row.PURLBase, row.Version)
+		if key != "" && pickedKeys[key] {
 			kept = append(kept, *row)
+			continue
 		}
+		if distinct == homeRows {
+			if len(pickedKeys) == 0 {
+				break
+			}
+			continue
+		}
+		if key != "" {
+			pickedKeys[key] = true
+		}
+		kept = append(kept, *row)
+		distinct++
 	}
 	snapshot.Rows = kept
-	return feedRowsFromSnapshot(snapshot)
+	return foldReleaseRows(feedRowsFromSnapshot(snapshot))
 }
 
 // malwareRows keeps the Malware rows that clear sens, in place.

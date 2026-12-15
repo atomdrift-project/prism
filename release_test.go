@@ -1,0 +1,314 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/atomdrift-project/hopper/mol"
+)
+
+func TestArtifactLabels(t *testing.T) {
+	t.Run("sdist and wheel share version prefix", func(t *testing.T) {
+		files := []releaseArtifact{
+			{SHA256: testSHAHero, Filename: "asyn_scan-1.4.3.tar.gz"},
+			{SHA256: testSHABare, Filename: "asyn_scan-1.4.3-py3-none-any.whl"},
+		}
+		artifactLabels(files)
+		if files[0].Label != ".tar.gz" || files[1].Label != "py3-none-any.whl" {
+			t.Errorf("labels = %q, %q; want .tar.gz, py3-none-any.whl", files[0].Label, files[1].Label)
+		}
+	})
+
+	t.Run("platform wheels do not cut mid-token", func(t *testing.T) {
+		files := []releaseArtifact{
+			{SHA256: testSHAHero, Filename: "pkg-1.0-cp311-manylinux.whl"},
+			{SHA256: testSHABare, Filename: "pkg-1.0-cp312-win_amd64.whl"},
+		}
+		artifactLabels(files)
+		if files[0].Label != "cp311-manylinux.whl" || files[1].Label != "cp312-win_amd64.whl" {
+			t.Errorf("labels = %q, %q; want cp311-manylinux.whl, cp312-win_amd64.whl", files[0].Label, files[1].Label)
+		}
+	})
+
+	t.Run("identical filenames disambiguate by short sha", func(t *testing.T) {
+		files := []releaseArtifact{
+			{SHA256: testSHAHero, Filename: "evil-1.0.tgz"},
+			{SHA256: testSHABare, Filename: "evil-1.0.tgz"},
+		}
+		artifactLabels(files)
+		if files[0].Label != "evil-1.0.tgz (aaaaaaaa)" || files[1].Label != "evil-1.0.tgz (bbbbbbbb)" {
+			t.Errorf("labels = %q, %q", files[0].Label, files[1].Label)
+		}
+	})
+
+	t.Run("missing or hash filenames fall back to short sha", func(t *testing.T) {
+		files := []releaseArtifact{
+			{SHA256: testSHAHero, Filename: testSHAHero},
+			{SHA256: testSHABare, Filename: ""},
+		}
+		artifactLabels(files)
+		if files[0].Label != "aaaaaaaa…" || files[1].Label != "bbbbbbbb…" {
+			t.Errorf("labels = %q, %q", files[0].Label, files[1].Label)
+		}
+	})
+}
+
+func TestFoldReleaseRows(t *testing.T) {
+	sdist := hostileRow(testSHAHero, "python", "python_sdist", "O(Xe)H(CmDb)Md(BkIn)", "asyn-scan", 2*time.Hour)
+	sdist.PURLBase = "pkg:pypi/asyn-scan"
+	sdist.Version = "1.4.3"
+	sdist.Filename = "asyn_scan-1.4.3.tar.gz"
+	sdist.Corroborated = false
+	sdist.Sources = []string{"pypi"}
+
+	whl := hostileRow(testSHABare, "python", "whl", "O(Xe)H(CmDb)Md(In)", "asyn-scan", time.Hour)
+	whl.PURLBase = "pkg:pypi/asyn-scan"
+	whl.Version = "1.4.3"
+	whl.Filename = "asyn_scan-1.4.3-py3-none-any.whl"
+	whl.Corroborated = true
+	whl.Downloads = 500
+	whl.Users = "500"
+	whl.Sources = []string{"pypi", "osv"}
+
+	otherVer := hostileRow(testSHARow, "python", "whl", "O(Xe)H(CmDb)Md(In)", "asyn-scan", 3*time.Hour)
+	otherVer.PURLBase = "pkg:pypi/asyn-scan"
+	otherVer.Version = "1.4.2"
+	otherVer.Filename = "asyn_scan-1.4.2-py3-none-any.whl"
+
+	// Versionless rows must never fold together even if they share PURLBase.
+	noVerA := hostileRow(shaN(1), "python", "whl", "O(Xe)", "loose", 4*time.Hour)
+	noVerA.PURLBase = "pkg:pypi/loose"
+	noVerB := hostileRow(shaN(2), "python", "whl", "O(Xe)", "loose", 5*time.Hour)
+	noVerB.PURLBase = "pkg:pypi/loose"
+
+	folded := foldReleaseRows([]feedRow{sdist, whl, otherVer, noVerA, noVerB})
+	if len(folded) != 4 {
+		t.Fatalf("folded len = %d, want 4 (1 folded release + 1 other version + 2 versionless)", len(folded))
+	}
+	rel := folded[0]
+	if len(rel.Artifacts) != 2 {
+		t.Fatalf("Artifacts = %d, want 2", len(rel.Artifacts))
+	}
+	if !rel.Corroborated || rel.Downloads != 500 || !rel.AnalyzedAt.Equal(whl.AnalyzedAt) {
+		t.Errorf("rolled-up metadata wrong: corroborated=%v downloads=%d at=%v", rel.Corroborated, rel.Downloads, rel.AnalyzedAt)
+	}
+	if rel.ReleaseURL != "/pypi/asyn-scan@1.4.3" {
+		t.Errorf("ReleaseURL = %q, want /pypi/asyn-scan@1.4.3", rel.ReleaseURL)
+	}
+	if !strings.Contains(rel.SiblingSHAs(), testSHAHero) || !strings.Contains(rel.SiblingSHAs(), testSHABare) {
+		t.Errorf("SiblingSHAs = %q, want both SHAs", rel.SiblingSHAs())
+	}
+	if len(folded[1].Artifacts) != 0 || folded[1].SiblingSHAs() != "" {
+		t.Errorf("single-file release should carry no Artifacts, got %+v", folded[1].Artifacts)
+	}
+}
+
+func TestSelectReleaseFiles(t *testing.T) {
+	// Fewer than two files yields no switcher.
+	if shown, hidden, url := selectReleaseFiles(
+		[]releaseArtifact{{SHA256: testSHAHero, Filename: "a.whl", Crit: "hostile"}},
+		testSHAHero, "a.whl", "hostile", "pkg:pypi/a", "1.0",
+	); shown != nil || hidden != 0 || url != "" {
+		t.Fatalf("single file switcher = (%v, %d, %q), want nil", shown, hidden, url)
+	}
+
+	// Mixed verdicts: hostile sdist beside benign wheel.
+	shown, hidden, url := selectReleaseFiles(
+		[]releaseArtifact{
+			{SHA256: testSHABare, Filename: "foo-1.0-py3-none-any.whl", Crit: "benign"},
+			{SHA256: testSHAHero, Filename: "foo-1.0.tar.gz", Crit: "hostile"},
+		},
+		testSHABare, "foo-1.0-py3-none-any.whl", "benign", "pkg:pypi/foo", "1.0",
+	)
+	if len(shown) != 2 || hidden != 0 || url != "/pypi/foo@1.0" {
+		t.Fatalf("got (%d shown, %d hidden, %q), want (2, 0, /pypi/foo@1.0)", len(shown), hidden, url)
+	}
+	if shown[0].SHA256 != testSHAHero || shown[0].Label != ".tar.gz" || shown[0].Active {
+		t.Errorf("first pill = %+v, want hostile inactive .tar.gz", shown[0])
+	}
+	if shown[1].SHA256 != testSHABare || shown[1].Label != "py3-none-any.whl" || !shown[1].Active {
+		t.Errorf("second pill = %+v, want benign active py3-none-any.whl", shown[1])
+	}
+
+	// Cap at maxReleasePills while guaranteeing the active artifact stays visible.
+	many := make([]releaseArtifact, 0, maxReleasePills+2)
+	for i := range maxReleasePills + 1 {
+		many = append(many, releaseArtifact{
+			SHA256:   shaN(byte(i)),
+			Filename: "big-1.0-cp3" + string(rune('1'+i)) + ".whl",
+			Crit:     "hostile",
+		})
+	}
+	activeSHA := shaN(15)
+	many = append(many, releaseArtifact{SHA256: activeSHA, Filename: "big-1.0-win.whl", Crit: "benign"})
+	shown, hidden, _ = selectReleaseFiles(many, activeSHA, "big-1.0-win.whl", "benign", "pkg:pypi/big", "1.0")
+	if len(shown) != maxReleasePills || hidden != 2 {
+		t.Fatalf("capped switcher = (%d shown, %d hidden), want (%d, 2)", len(shown), hidden, maxReleasePills)
+	}
+	foundActive := false
+	for _, a := range shown {
+		if a.SHA256 == activeSHA && a.Active {
+			foundActive = true
+		}
+	}
+	if !foundActive {
+		t.Errorf("active artifact dropped by maxReleasePills cap: %+v", shown)
+	}
+}
+
+func TestWaveShapeIgnoresMetadata(t *testing.T) {
+	sdist := hostileRow(testSHAHero, "python", "python_sdist", "O(Xe)H₈(Cm₂₄Db₆F₆MtNOs₆Po₃Ti)Md₅(BkIn₈NePa₄Pt₅)", "asyn-scan", time.Hour)
+	sdist.PURLBase = "pkg:pypi/asyn-scan"
+	whl := hostileRow(testSHABare, "python", "whl", "O(Xe)H₈(Cm₂₄Db₆F₃MtNOs₄Po₃Ti)Md₄(In₈NePaPt₄)", "asyn-scan", time.Hour)
+	whl.PURLBase = "pkg:pypi/asyn-scan"
+
+	if ka, kb := falloutWaveKey(&sdist), falloutWaveKey(&whl); ka == "" || ka != kb {
+		t.Errorf("sdist and wheel wave keys differ: %q vs %q", ka, kb)
+	}
+	if got := waveShape(mol.Shape("O(Xe)H(CmDb)Md(BkIn)K(Li)")); got != "O(Xe)H(CmDb)K(Li)" {
+		t.Errorf("waveShape = %q, want O(Xe)H(CmDb)K(Li)", got)
+	}
+}
+
+func TestFalloutFoldsReleasesAndWavesSamePackage(t *testing.T) {
+	// Release 1.4.3 today: 2 artifacts (sdist + wheel) -> folds to 1 single.
+	mkAsyn := func(sha, ver, fn, formula string, age time.Duration) feedRow {
+		r := hostileRow(sha, "python", "whl", formula, "asyn-scan", age)
+		r.PURLBase = "pkg:pypi/asyn-scan"
+		r.Version = ver
+		r.Filename = fn
+		return r
+	}
+	rows := []feedRow{
+		mkAsyn(shaN(0), "1.4.3", "asyn_scan-1.4.3.tar.gz", "O(Xe)H(CmDb)Md(BkIn)", time.Hour),
+		mkAsyn(shaN(1), "1.4.3", "asyn_scan-1.4.3-py3-none-any.whl", "O(Xe)H(CmDb)Md(In)", time.Hour),
+		// Yesterday: 3 versions (6 raw files) whose H(...) drifted so shape-waving
+		// doesn't join them, but same-PURLBase fallback waves the 3 folded releases.
+		mkAsyn(shaN(2), "1.4.2", "asyn_scan-1.4.2.tar.gz", "O(Xe)H(CmDbMt)Md(BkIn)", 25*time.Hour),
+		mkAsyn(shaN(3), "1.4.2", "asyn_scan-1.4.2-py3-none-any.whl", "O(Xe)H(CmDbMt)Md(In)", 25*time.Hour),
+		mkAsyn(shaN(4), "1.4.1", "asyn_scan-1.4.1.tar.gz", "O(Xe)H(CmDb)Md(BkIn)", 26*time.Hour),
+		mkAsyn(shaN(5), "1.4.1", "asyn_scan-1.4.1-py3-none-any.whl", "O(Xe)H(CmDb)Md(In)", 26*time.Hour),
+		mkAsyn(shaN(6), "1.4.0", "asyn_scan-1.4.0.tar.gz", "O(Xe)H(CmDbU)Md(BkIn)", 27*time.Hour),
+		mkAsyn(shaN(7), "1.4.0", "asyn_scan-1.4.0-py3-none-any.whl", "O(Xe)H(CmDbU)Md(In)", 27*time.Hour),
+	}
+	// Yesterday: 3 versions of a package with no formula at all still wave by PURLBase.
+	for i, ver := range []string{"2.1.0", "2.2.0", "2.3.0"} {
+		r := hostileRow(shaN(byte(8+i)), "javascript", "npm", "", "leonardo-baileys", 28*time.Hour)
+		r.PURLBase = "pkg:npm/leonardo-baileys"
+		r.Version = ver
+		rows = append(rows, r)
+	}
+
+	view := falloutTestView(rows, falloutTestNow, "")
+	// 1 folded release today + 3 folded asyn-scan + 3 leonardo-baileys yesterday = 7.
+	if view.WeeklyCount != 7 {
+		t.Fatalf("WeeklyCount = %d, want 7 folded releases", view.WeeklyCount)
+	}
+	if len(view.Days) != 2 {
+		t.Fatalf("days = %d, want 2", len(view.Days))
+	}
+	today := view.Days[0]
+	if today.Count != 1 || len(today.Rows) != 1 || today.Rows[0].IsWave() {
+		t.Fatalf("today = count %d, %d rows (wave=%v), want 1 folded single", today.Count, len(today.Rows), today.Rows[0].IsWave())
+	}
+	if len(today.Rows[0].Artifacts) != 2 {
+		t.Errorf("today folded row artifacts = %d, want 2", len(today.Rows[0].Artifacts))
+	}
+
+	yesterday := view.Days[1]
+	if yesterday.Count != 6 || yesterday.Waves != 2 || len(yesterday.Rows) != 2 {
+		t.Fatalf("yesterday = count %d, %d waves, %d rows; want 6, 2, 2", yesterday.Count, yesterday.Waves, len(yesterday.Rows))
+	}
+	for _, w := range yesterday.Rows {
+		if !w.IsWave() || w.WaveSize != 3 || w.WaveLabelTitle != "Same package" {
+			t.Errorf("expected same-package wave of 3, got %+v", w)
+		}
+		if w.Name() != "asyn-scan" && w.Name() != "leonardo-baileys" {
+			t.Errorf("same-package wave title = %q, want package name without version", w.Name())
+		}
+	}
+}
+
+func TestFoldedListRowAndResultSwitcherTemplates(t *testing.T) {
+	// Folded listrow renders "5 files", 3 inline chips, "+2 more", and data-siblings.
+	var arts []releaseArtifact
+	for i := range 5 {
+		arts = append(arts, releaseArtifact{
+			SHA256:   shaN(byte(i)),
+			Filename: "asyn_scan-1.4.3-p" + string(rune('1'+i)) + ".whl",
+			Label:    "p" + string(rune('1'+i)) + ".whl",
+			Crit:     "hostile",
+		})
+	}
+	row := feedRow{
+		SHA256:       arts[0].SHA256,
+		Package:      "asyn-scan",
+		Version:      "1.4.3",
+		PURLBase:     "pkg:pypi/asyn-scan",
+		ReleaseURL:   "/pypi/asyn-scan@1.4.3",
+		Artifacts:    arts,
+		Why:          "Downloads pickle payload",
+		AnalyzedDate: "1h ago",
+	}
+	var sb strings.Builder
+	if err := uploadTemplateForTest(t).Execute(&sb, feedPageData{HasHopper: true, Rows: []feedRow{row}}); err != nil {
+		t.Fatalf("upload template execute: %v", err)
+	}
+	html := sb.String()
+	for _, want := range []string{
+		`href="/pypi/asyn-scan@1.4.3"`,
+		`>5 files</a>`,
+		`class="file-chip" href="/` + arts[0].SHA256 + `"`,
+		`>p1.whl</a>`,
+		`>+2 more</a>`,
+		`data-siblings="`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("folded listrow missing %q", want)
+		}
+	}
+	if strings.Contains(html, `class="file-sha"`) {
+		t.Error("folded listrow should replace single file-sha button with artifact chips")
+	}
+
+	// Detail page renders the artifact switcher, File line, and speculationrules.
+	d := singleFileData()
+	d.Headline = "asyn-scan 1.4.3"
+	d.Filename = "asyn_scan-1.4.3.tar.gz"
+	d.ShowFilename = true
+	d.ReleaseFiles = []releaseArtifact{
+		{SHA256: d.SHA256, Filename: "asyn_scan-1.4.3.tar.gz", Label: ".tar.gz", Crit: "hostile", Active: true},
+		{SHA256: testSHABare, Filename: "asyn_scan-1.4.3-py3-none-any.whl", Label: "py3-none-any.whl", Crit: "benign"},
+	}
+	d.ReleaseFilesHidden = 1
+	d.ReleaseFilesURL = "/pypi/asyn-scan@1.4.3"
+	var buf bytes.Buffer
+	if err := resultTemplateForTest(t).Execute(&buf, d); err != nil {
+		t.Fatalf("result template execute: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		`aria-label="Files in this release"`,
+		`aria-current="page"`,
+		`>.tar.gz</a>`,
+		`>py3-none-any.whl</a>`,
+		`>+1 more →</a>`,
+		`<span class="k">File</span><span class="v">asyn_scan-1.4.3.tar.gz</span>`,
+		`type="speculationrules"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("result template with siblings missing %q", want)
+		}
+	}
+
+	// Single-file detail page renders no switcher.
+	buf.Reset()
+	if err := resultTemplateForTest(t).Execute(&buf, singleFileData()); err != nil {
+		t.Fatalf("single result template execute: %v", err)
+	}
+	if strings.Contains(buf.String(), `aria-label="Files in this release"`) {
+		t.Error("single-file detail page unexpectedly rendered the release switcher")
+	}
+}
