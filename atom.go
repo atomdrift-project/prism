@@ -163,7 +163,7 @@ func handleMalwareAtom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeAtomFeed(w, r, malwareFeed, feedRowsFromSnapshot(snapshot))
+	writeAtomFeed(w, r, malwareFeed, malwareRows(feedRowsFromSnapshot(snapshot), sensDefault))
 }
 
 // handleFalloutAtom serves the week in progress, through the same gate as the
@@ -183,7 +183,7 @@ func handleFalloutAtom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	rows := falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, falloutAny)
+	rows := falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, falloutAny, sensDefault)
 	writeAtomFeed(w, r, falloutFeed, rows)
 }
 

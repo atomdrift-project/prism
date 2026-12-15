@@ -233,6 +233,21 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .pager a:hover { text-decoration: underline; text-underline-offset: 2px; }
         .pager .off { color: var(--ink-light); }
         .pager .mid { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
+        /* Sensitivity: a 0–9 meter that fills to the chosen level. */
+        .sens { position: relative; }
+        .sens summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--field); border-radius: 8px; background: #ffffff; color: var(--ink-mid); font-size: 13px; cursor: pointer; list-style: none; user-select: none; transition: border-color 0.2s; }
+        .sens summary::-webkit-details-marker { display: none; }
+        .sens summary::after { content: ""; width: 6px; height: 6px; margin: -3px 0 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform 0.2s, margin 0.2s; }
+        .sens[open] summary::after { margin-top: 3px; transform: rotate(-135deg); }
+        .sens summary:hover, .sens[open] summary { border-color: var(--ink-light); color: var(--ink); }
+        .sens summary b { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+        .sens-pop { position: absolute; z-index: 10; right: 0; top: calc(100% + 6px); padding: 14px; border: 1px solid var(--rule); border-radius: 8px; background: #ffffff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); }
+        .sens-meter { display: flex; gap: 3px; }
+        .sens-meter a { display: grid; place-items: center; width: 28px; height: 32px; border: 1px solid var(--rule); border-radius: 4px; background: #ffffff; color: var(--ink-soft); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; transition: border-color 0.2s; }
+        .sens-meter a.lit { border-color: var(--toxic-border); background: var(--toxic-dim); color: var(--toxic-dark); }
+        .sens-meter a:hover { border-color: var(--blue); color: var(--ink); }
+        .sens-meter a[aria-current] { border-color: var(--ink); background: var(--ink); color: var(--toxic); font-weight: 600; }
+        .sens-ends { display: flex; justify-content: space-between; margin-top: 8px; }
         @media (max-width: 960px) {
             .page { padding: 24px 16px 40px; }
             h1 { font-size: 30px; }
@@ -244,9 +259,26 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             .cols { display: none; }
             .row { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
             .row-when { text-align: left; }
+            /* The menu spans the page head, wherever its button wraps to. */
+            .page-head { position: relative; }
+            .sens { position: static; }
+            .sens-pop { left: 0; }
+            .sens-meter a { flex: 1; width: auto; }
         }
 {{end}}
 {{- /* The header: brand, search, nav. Dot is a chrome. */ -}}
+{{- /* The sensitivity menu over a []sensStep: a disclosure, so it works without script. */ -}}
+{{define "sensmenu"}}
+            <details class="sens">
+                <summary>{{range .}}{{if .Active}}Sensitivity <b>{{.Level}}</b>{{end}}{{end}}</summary>
+                <div class="sens-pop">
+                    <nav class="sens-meter" aria-label="Sensitivity">
+                        {{range .}}<a href="{{.URL}}"{{if .Lit}} class="lit"{{end}}{{if .Active}} aria-current="true"{{end}}>{{.Level}}</a>{{end}}
+                    </nav>
+                    <div class="sens-ends label" aria-hidden="true"><span>Fewer</span><span>More</span></div>
+                </div>
+            </details>
+{{end}}
 {{define "skip"}}<a class="skip" href="#main">Skip to content</a>{{end}}
 {{define "topbar"}}
     {{template "skip"}}

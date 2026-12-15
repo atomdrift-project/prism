@@ -53,9 +53,12 @@ var errAppealRateLimited = errors.New("beamline rate-limited the appeal")
 
 // appealReply is Beamline's answer to POST /v1/appeal. Status is one of queued,
 // upheld, cleared, unanalyzed, or unavailable; Cause explains unavailable.
+// Worker is the postdoc host that answered, from X-Beamline-Worker; empty when
+// none did (Beamline found every worker unreachable).
 type appealReply struct {
 	Status string `json:"status"`
 	Cause  string `json:"cause"`
+	Worker string `json:"-"`
 }
 
 // loadBeamlineToken resolves the Beamline bearer token: the file at path
@@ -135,10 +138,11 @@ func requestAppeal(ctx context.Context, sha, ip string) (appealReply, error) {
 		return appealReply{}, errAppealRateLimited
 	default:
 		recordDep(ctx, "beamline-api", "appeal", "error", start)
-		return appealReply{}, fmt.Errorf("beamline appeal status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return appealReply{}, fmt.Errorf("beamline appeal status %d (worker %q): %s",
+			resp.StatusCode, resp.Header.Get("X-Beamline-Worker"), strings.TrimSpace(string(body)))
 	}
 
-	var reply appealReply
+	reply := appealReply{Worker: resp.Header.Get("X-Beamline-Worker")}
 	if err := json.Unmarshal(body, &reply); err != nil {
 		recordDep(ctx, "beamline-api", "appeal", "error", start)
 		return appealReply{}, fmt.Errorf("decode beamline appeal response: %w", err)
@@ -197,9 +201,9 @@ func handleAppeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reply.Status == "unavailable" {
-		reqLogger.Warn("appeal unavailable", "cause", reply.Cause)
+		reqLogger.Warn("appeal unavailable", "cause", reply.Cause, "worker", reply.Worker)
 	} else {
-		reqLogger.Info("appeal answered", "status", reply.Status)
+		reqLogger.Info("appeal answered", "status", reply.Status, "worker", reply.Worker)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": reply.Status}) //nolint:errcheck,errchkjson // map[string]string is JSON-safe

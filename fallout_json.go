@@ -83,6 +83,11 @@ func handleFalloutJSON(w http.ResponseWriter, r *http.Request) {
 		writeFalloutJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	sens, err := parseSensitivity(r.URL.Query().Get("sensitivity"))
+	if err != nil {
+		writeFalloutJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	// Unlike the HTML page, which forgives an unusable parameter and shows the
 	// week in progress, a triage client is told its window was not the one it
 	// asked for.
@@ -97,8 +102,8 @@ func handleFalloutJSON(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Keep this query identical to handleFallout — same week, same snapshot.
-	// `verified` is applied after the read, so it never creates a second cache
-	// entry.
+	// `verified` and `sensitivity` are applied after the read, so they never
+	// create a second cache entry.
 	args := week.snapshotArgs()
 	snapshot, _, err := loadFeedSnapshot(
 		r.Context(), &args, logger, isHardRefresh(r),
@@ -109,7 +114,7 @@ func handleFalloutJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows := falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, verified)
+	rows := falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, verified, sens)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

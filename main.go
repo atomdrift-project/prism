@@ -1370,6 +1370,8 @@ type feedPageData struct {
 	// Pills replace the filter selects on the pages that have one obvious
 	// thing to filter by: platform on Malware and Review, version on a package.
 	Pills []pill
+	// SensMeter is Malware's sensitivity menu; nil on every other list.
+	SensMeter []sensStep
 	// diags records each query behind the page, for the trailing comments.
 	diags  []queryDiag
 	Chrome chrome
@@ -5560,8 +5562,16 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		data.loadPackage(r.Context(), &args, bypass)
 	case !data.HasHopper:
 	case scope.list != "":
-		data.Rows = data.load(r.Context(), &args, bypass)
-		data.Pills = malwarePills(r.Context(), scope.filter, data.FeedsOnly)
+		// Forgiving, like the other filters: a bad value shows the default.
+		sens, err := parseSensitivity(query.Get("sensitivity"))
+		if err != nil {
+			logger.Debug("malware: ignoring sensitivity", "error", err)
+		}
+		data.Rows = malwareRows(data.load(r.Context(), &args, bypass), sens)
+		data.Pills = malwarePills(r.Context(), scope.filter, data.FeedsOnly, sens)
+		data.SensMeter = sensMeter(sens, func(s sensitivity) string {
+			return listURL("/"+malwareList, scope.filter, data.FeedsOnly, "", s)
+		})
 	default:
 		data.Rows = data.load(r.Context(), &args, bypass)
 		// The index mixes verdicts, so each row says which it got.

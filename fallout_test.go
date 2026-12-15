@@ -27,7 +27,7 @@ var falloutTestNow = time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
 // falloutTestView renders the week containing now, unfiltered, from a snapshot
 // that reached the whole window — what the handler does for a plain /fallout.
 func falloutTestView(rows []feedRow, now time.Time, eco string) falloutView {
-	return buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{eco: eco}, falloutAny)
+	return buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{eco: eco}, falloutAny, sensDefault)
 }
 
 // templateFuncsForTest mirrors the FuncMap main() registers, so template
@@ -179,7 +179,7 @@ func TestBuildFalloutViewSourceFilter(t *testing.T) {
 	rows := []feedRow{openvsx, market, npm}
 
 	now := falloutTestNow
-	view := buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{source: "openvsx"}, falloutAny)
+	view := buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{source: "openvsx"}, falloutAny, sensDefault)
 	if view.WeeklyCount != 1 {
 		t.Errorf("WeeklyCount = %d, want 1: the source's own catches", view.WeeklyCount)
 	}
@@ -190,7 +190,7 @@ func TestBuildFalloutViewSourceFilter(t *testing.T) {
 		t.Errorf("sectors = %+v, want only vscode", view.Sectors)
 	}
 
-	view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{eco: "javascript", source: "openvsx"}, falloutAny)
+	view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{eco: "javascript", source: "openvsx"}, falloutAny, sensDefault)
 	if len(view.Days) != 0 {
 		t.Errorf("log = %+v, want nothing: no javascript from Open VSX", view.Days)
 	}
@@ -199,10 +199,10 @@ func TestBuildFalloutViewSourceFilter(t *testing.T) {
 	npm.Feeds = []string{"aikido"}
 	openvsx.Feeds = []string{"aikido", "osv"}
 	rows = []feedRow{openvsx, market, npm}
-	if view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{feed: "aikido"}, falloutAny); view.WeeklyCount != 2 {
+	if view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{feed: "aikido"}, falloutAny, sensDefault); view.WeeklyCount != 2 {
 		t.Errorf("WeeklyCount = %d, want 2: the feed's own reports", view.WeeklyCount)
 	}
-	if view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{source: "npm", feed: "aikido"}, falloutAny); view.WeeklyCount != 1 {
+	if view = buildFalloutView(rows, false, now, falloutWeekOf(now, now), listFilter{source: "npm", feed: "aikido"}, falloutAny, sensDefault); view.WeeklyCount != 1 {
 		t.Errorf("WeeklyCount = %d, want 1: npm packages the feed reported", view.WeeklyCount)
 	}
 }
@@ -213,13 +213,13 @@ func TestFalloutVerificationFilter(t *testing.T) {
 	corroborated.Corroborated = true
 	rows := []feedRow{uncorroborated, corroborated}
 
-	if got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny); len(got) != 2 {
+	if got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny, sensDefault); len(got) != 2 {
 		t.Fatalf("all rows = %d, want 2", len(got))
 	}
-	if got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutUncorroborated); len(got) != 1 || got[0].SHA256 != testSHAHero {
+	if got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutUncorroborated, sensDefault); len(got) != 1 || got[0].SHA256 != testSHAHero {
 		t.Fatalf("uncorroborated rows = %+v, want only the fresh catch", got)
 	}
-	if got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutCorroborated); len(got) != 1 || got[0].SHA256 != testSHABare {
+	if got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutCorroborated, sensDefault); len(got) != 1 || got[0].SHA256 != testSHABare {
 		t.Fatalf("corroborated rows = %+v, want only the known catch", got)
 	}
 
@@ -246,7 +246,7 @@ func TestFalloutNeedsAPURLOrURL(t *testing.T) {
 	sighted.URLHost = ""
 	sighted.Corroborated = true
 
-	got := falloutRowsInWindow([]feedRow{fetched, pkg, upload, sighted}, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny)
+	got := falloutRowsInWindow([]feedRow{fetched, pkg, upload, sighted}, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny, sensDefault)
 	if len(got) != 2 || got[0].SHA256 != fetched.SHA256 || got[1].SHA256 != pkg.SHA256 {
 		t.Fatalf("rows = %+v, want the fetched and PURL-bearing catches only", got)
 	}
@@ -299,7 +299,7 @@ func TestFalloutKeepsOnlySourceURLs(t *testing.T) {
 	rows = append(rows, packaged)
 	want = append(want, "packaged")
 
-	got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny)
+	got := falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny, sensDefault)
 	var kept []string
 	for i := range got {
 		kept = append(kept, got[i].Package)
@@ -408,7 +408,7 @@ func TestFalloutOffTopicCorpusCatches(t *testing.T) {
 		row("nssm-backdoored", "vendor", "pe", "nssm"),
 	}
 	kept := map[string]bool{}
-	for _, r := range falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny) {
+	for _, r := range falloutRowsInWindow(rows, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny, sensDefault) {
 		kept[r.Package] = true
 	}
 	gated := []string{
@@ -445,7 +445,7 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 	// exactly which seven days the page covers.
 	last := falloutWeekOf(falloutTestNow.AddDate(0, 0, -7), falloutTestNow)
 	archived := []feedRow{hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "old", 8*24*time.Hour)}
-	view := buildFalloutView(archived, false, falloutTestNow, last, listFilter{}, falloutAny)
+	view := buildFalloutView(archived, false, falloutTestNow, last, listFilter{}, falloutAny, sensDefault)
 	if want := "Jul 27 – Aug 2"; view.WindowLabel != want {
 		t.Errorf("archive label = %q, want %q", view.WindowLabel, want)
 	}
@@ -454,7 +454,7 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 	}
 	// A snapshot that gave up before the far edge of the window must not
 	// claim the whole week — it names the oldest day it actually reached.
-	trunc := buildFalloutView(rows, true, falloutTestNow, falloutWeekOf(falloutTestNow, falloutTestNow), listFilter{}, falloutAny)
+	trunc := buildFalloutView(rows, true, falloutTestNow, falloutWeekOf(falloutTestNow, falloutTestNow), listFilter{}, falloutAny, sensDefault)
 	if want := "since " + falloutTestNow.Add(-30*time.Hour).Format("Jan 2"); trunc.WindowLabel != want {
 		t.Errorf("truncated label = %q, want %q", trunc.WindowLabel, want)
 	}
@@ -829,21 +829,25 @@ func TestFalloutWeekSnapshotArgs(t *testing.T) {
 func TestFalloutURL(t *testing.T) {
 	for _, tt := range []struct {
 		name, week, eco, source, feed, verified, want string
+		sens                                          sensitivity
 	}{
-		{name: "the log's front door", want: "/fallout"},
-		{name: "a week", week: "2026-07-27", want: "/fallout?week=2026-07-27"},
-		{name: "an ecosystem", eco: "vscode", want: "/fallout?eco=vscode"},
-		{name: "a source", source: "openvsx", want: "/fallout?source=openvsx"},
-		{name: "a feed", feed: "aikido", want: "/fallout?feed=aikido"},
+		{name: "the log's front door", sens: sensDefault, want: "/fallout"},
+		{name: "a week", week: "2026-07-27", sens: sensDefault, want: "/fallout?week=2026-07-27"},
+		{name: "an ecosystem", eco: "vscode", sens: sensDefault, want: "/fallout?eco=vscode"},
+		{name: "a source", source: "openvsx", sens: sensDefault, want: "/fallout?source=openvsx"},
+		{name: "a feed", feed: "aikido", sens: sensDefault, want: "/fallout?feed=aikido"},
 		{
-			name: "filters ride along with the week", week: "2026-07-27", eco: "vscode", source: "openvsx", feed: "osv", verified: "1",
+			name: "filters ride along with the week", week: "2026-07-27", eco: "vscode", source: "openvsx", feed: "osv", verified: "1", sens: sensDefault,
 			want: "/fallout?eco=vscode&feed=osv&source=openvsx&verified=1&week=2026-07-27",
 		},
+		{name: "the default sensitivity is unspelled", sens: sensDefault, want: "/fallout"},
+		{name: "a sensitivity", sens: 0, want: "/fallout?sensitivity=0"},
+		{name: "a sensitivity with the week", week: "2026-07-27", sens: 8, want: "/fallout?sensitivity=8&week=2026-07-27"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := listFilter{tt.eco, tt.source, tt.feed}
-			if got := falloutURL(tt.week, f, tt.verified); got != tt.want {
-				t.Errorf("falloutURL(%q, %+v, %q) = %q, want %q", tt.week, f, tt.verified, got, tt.want)
+			if got := falloutURL(tt.week, f, tt.verified, tt.sens); got != tt.want {
+				t.Errorf("falloutURL(%q, %+v, %q, %d) = %q, want %q", tt.week, f, tt.verified, tt.sens, got, tt.want)
 			}
 		})
 	}
@@ -861,7 +865,7 @@ func TestBuildFalloutViewArchiveWeek(t *testing.T) {
 		hostileRow(testSHARow, "npm", "javascript", "O3(CC)", "long-ago", 30*24*time.Hour),
 	}
 
-	view := buildFalloutView(rows, false, now, last, listFilter{}, falloutAny)
+	view := buildFalloutView(rows, false, now, last, listFilter{}, falloutAny, sensDefault)
 	if view.WeeklyCount != 1 {
 		t.Fatalf("archive week count = %d, want only last week's catch", view.WeeklyCount)
 	}
@@ -898,10 +902,10 @@ func TestFalloutWeekBoundaryIsHalfOpen(t *testing.T) {
 	row.AnalyzedAt = current.Start
 	rows := []feedRow{row}
 
-	if got := falloutRowsInWindow(rows, current, falloutAny); len(got) != 1 {
+	if got := falloutRowsInWindow(rows, current, falloutAny, sensDefault); len(got) != 1 {
 		t.Errorf("midnight catch in the week it opens = %d rows, want 1", len(got))
 	}
-	if got := falloutRowsInWindow(rows, previous, falloutAny); len(got) != 0 {
+	if got := falloutRowsInWindow(rows, previous, falloutAny, sensDefault); len(got) != 0 {
 		t.Errorf("midnight catch in the week it closes = %d rows, want 0", len(got))
 	}
 }
@@ -1033,7 +1037,8 @@ func TestLiveFeedArgs(t *testing.T) {
 }
 
 // TestFalloutGraded pins the fallout grade: the fewer distinct sources accuse
-// a catch, the stricter atomscan's level must be, and a bad label needs none.
+// a catch, the stricter atomscan's level must be, the sensitivity sets how
+// strict, and a bad label needs none.
 func TestFalloutGraded(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1041,26 +1046,33 @@ func TestFalloutGraded(t *testing.T) {
 		level    *int
 		labelBad bool
 		accusers int
+		sens     sensitivity
 		want     bool
 	}{
-		{"L3 alone", "hostile", new(3), false, 0, true},
-		{"L4 alone", "hostile", new(4), false, 0, false},
-		{"L5 with one accuser", "hostile", new(5), false, 1, true},
-		{"L6 with one accuser", "hostile", new(6), false, 1, false},
-		{"suspicious with two accusers", "suspicious", new(900), false, 2, true},
-		{"hostile with two accusers, no level", "hostile", nil, false, 2, true},
-		{"suspicious with one accuser", "suspicious", new(900), false, 1, false},
-		{"labelled bad, loose level", "hostile", new(25), true, 0, true},
-		{"labelled bad, no level", "hostile", nil, true, 0, true},
-		{"no level alone", "hostile", nil, false, 0, false},
-		{"benign sentinel with one accuser", "hostile", new(-1), false, 1, false},
-		{"benign class, labelled bad", "benign", new(1), true, 3, false},
+		{"L5 alone at 5", "hostile", new(5), false, 0, 5, true},
+		{"L6 alone at 5", "hostile", new(6), false, 0, 5, false},
+		{"L7 with one accuser at 5", "hostile", new(7), false, 1, 5, true},
+		{"L8 with one accuser at 5", "hostile", new(8), false, 1, 5, false},
+		{"L0 alone at 0", "hostile", new(0), false, 0, 0, true},
+		{"L1 alone at 0", "hostile", new(1), false, 0, 0, false},
+		{"L2 with one accuser at 0", "hostile", new(2), false, 1, 0, true},
+		{"L9 alone at 9", "hostile", new(9), false, 0, 9, true},
+		{"L10 alone at 9", "hostile", new(10), false, 0, 9, false},
+		{"L11 with one accuser at 9", "hostile", new(11), false, 1, 9, true},
+		{"suspicious with two accusers", "suspicious", new(900), false, 2, 0, true},
+		{"hostile with two accusers, no level", "hostile", nil, false, 2, 0, true},
+		{"suspicious with one accuser", "suspicious", new(900), false, 1, 9, false},
+		{"labelled bad, loose level", "hostile", new(25), true, 0, 0, true},
+		{"labelled bad, no level", "hostile", nil, true, 0, 0, true},
+		{"no level alone", "hostile", nil, false, 0, 9, false},
+		{"benign sentinel with one accuser", "hostile", new(-1), false, 1, 9, false},
+		{"benign class, labelled bad", "benign", new(1), true, 3, 9, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := falloutGraded(tc.class, tc.level, tc.labelBad, tc.accusers); got != tc.want {
-				t.Errorf("falloutGraded(%q, %v, %v, %d) = %v, want %v",
-					tc.class, tc.level, tc.labelBad, tc.accusers, got, tc.want)
+			if got := falloutGraded(tc.class, tc.level, tc.labelBad, tc.accusers, tc.sens); got != tc.want {
+				t.Errorf("falloutGraded(%q, %v, %v, %d, %d) = %v, want %v",
+					tc.class, tc.level, tc.labelBad, tc.accusers, tc.sens, got, tc.want)
 			}
 		})
 	}

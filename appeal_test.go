@@ -91,6 +91,30 @@ func TestAppealRelaysBeamlineStatus(t *testing.T) {
 	}
 }
 
+// The postdoc host Beamline names is kept for the log, never sent on to the
+// browser.
+func TestAppealRecordsWorker(t *testing.T) {
+	sha := strings.Repeat("d", 64)
+	appealServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Beamline-Worker", "scan-7.example")
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"status":"unavailable","cause":"unreachable"}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	})
+	reply, err := requestAppeal(t.Context(), sha, "192.0.2.1")
+	if err != nil {
+		t.Fatalf("requestAppeal: %v", err)
+	}
+	if reply.Worker != "scan-7.example" || reply.Cause != "unreachable" {
+		t.Errorf("reply = %+v, want worker scan-7.example, cause unreachable", reply)
+	}
+	w := appealRequest(t, sha, "appeal")
+	if strings.Contains(w.Body.String(), "scan-7") {
+		t.Errorf("worker leaked to the browser: %s", w.Body)
+	}
+}
+
 func TestAppealRejections(t *testing.T) {
 	sha := strings.Repeat("d", 64)
 	called := false

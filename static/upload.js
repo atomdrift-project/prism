@@ -259,6 +259,19 @@ if (feedsFilter) {
   });
 }
 
+// The sensitivity menu is a <details>: a click elsewhere or Escape closes it.
+const sensMenu = document.querySelector("details.sens");
+if (sensMenu) {
+  document.addEventListener("click", (ev) => {
+    if (sensMenu.open && !sensMenu.contains(ev.target)) sensMenu.open = false;
+  });
+  sensMenu.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !sensMenu.open) return;
+    sensMenu.open = false;
+    sensMenu.querySelector("summary").focus();
+  });
+}
+
 // Full SHA-256s click-copy — the fastest path from feed row to ticket or
 // terminal. The copied state is a brief color flip, said aloud through the
 // upload status region; clipboard failures (permissions, http) degrade to the

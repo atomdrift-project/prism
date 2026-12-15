@@ -189,8 +189,8 @@ func (w falloutWeek) label() string {
 // falloutURL is the log's canonical link: the current week is bare /fallout,
 // every other week carries its date, and the reader's filters ride along so a
 // link out of the strip or the week nav keeps the view they are looking at.
-func falloutURL(week string, f listFilter, verified string) string {
-	q := make(url.Values, 5)
+func falloutURL(week string, f listFilter, verified string, sens sensitivity) string {
+	q := make(url.Values, 6)
 	if week != "" {
 		q.Set("week", week)
 	}
@@ -201,6 +201,9 @@ func falloutURL(week string, f listFilter, verified string) string {
 	}
 	if verified != "" {
 		q.Set("verified", verified)
+	}
+	if p := sens.param(); p != "" {
+		q.Set("sensitivity", p)
 	}
 	if len(q) == 0 {
 		return "/fallout"
@@ -320,6 +323,7 @@ type falloutPageData struct {
 	BuildCommit   string
 	Days          []falloutDay
 	Sectors       []falloutSector
+	SensMeter     []sensStep
 	MeterSegs     []bool
 	Chrome        chrome
 	WeeklyCount   int
@@ -347,6 +351,10 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// that forgiving behavior; the JSON endpoint reports a bad parameter.
 		verified, verifiedRaw = falloutAny, ""
 	}
+	sens, sensErr := parseSensitivity(r.URL.Query().Get("sensitivity"))
+	if sensErr != nil {
+		logger.Debug("fallout: ignoring sensitivity", "error", sensErr)
+	}
 	// Phase timing, mirroring the detail page's: an archive week renders cold
 	// for whoever arrives first, and without this a slow one is invisible.
 	start := time.Now()
@@ -367,7 +375,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		SelectedSource: f.source,
 		SelectedFeed:   f.feed,
 		Verified:       verifiedRaw,
-		Filtered:       f != listFilter{} || verified != falloutAny,
+		Filtered:       f != listFilter{} || verified != falloutAny || sens != sensDefault,
 		HasHopper:      hopperStore.Load() != nil,
 		Chrome:         newChrome(r, "fallout"),
 		CurrentWeek:    week.Current,
@@ -376,21 +384,24 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// reader is looking at. A snapshot that fell short of the window
 		// narrows this in buildFalloutView.
 		WindowLabel:   week.label(),
-		AllSectorsURL: falloutURL(week.param(), listFilter{source: f.source, feed: f.feed}, verifiedRaw),
-		AllSourcesURL: falloutURL(week.param(), listFilter{eco: f.eco, feed: f.feed}, verifiedRaw),
-		AllFeedsURL:   falloutURL(week.param(), listFilter{eco: f.eco, source: f.source}, verifiedRaw),
-		CurrentURL:    falloutURL("", f, verifiedRaw),
-		CanonicalURL:  falloutURL("", f, ""),
+		AllSectorsURL: falloutURL(week.param(), listFilter{source: f.source, feed: f.feed}, verifiedRaw, sens),
+		AllSourcesURL: falloutURL(week.param(), listFilter{eco: f.eco, feed: f.feed}, verifiedRaw, sens),
+		AllFeedsURL:   falloutURL(week.param(), listFilter{eco: f.eco, source: f.source}, verifiedRaw, sens),
+		CurrentURL:    falloutURL("", f, verifiedRaw, sens),
+		CanonicalURL:  falloutURL("", f, "", sensDefault),
+		SensMeter: sensMeter(sens, func(s sensitivity) string {
+			return falloutURL(week.param(), f, verifiedRaw, s)
+		}),
 	}
 	if week.Prev != "" {
-		data.OlderURL = falloutURL(week.Prev, f, verifiedRaw)
+		data.OlderURL = falloutURL(week.Prev, f, verifiedRaw, sens)
 	}
 	if week.Next != "" {
 		next := week.Next
 		if next == falloutWeekStart(now).Format(falloutWeekLayout) {
 			next = "" // the week in progress lives at the bare /fallout
 		}
-		data.NewerURL = falloutURL(next, f, verifiedRaw)
+		data.NewerURL = falloutURL(next, f, verifiedRaw, sens)
 	}
 	var diags []queryDiag
 	if data.HasHopper {
@@ -412,7 +423,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			convertMS = time.Since(convStart).Milliseconds()
 			viewStart := time.Now()
 			view := buildFalloutView(
-				rows, snapshot.Truncated, now, week, f, verified,
+				rows, snapshot.Truncated, now, week, f, verified, sens,
 			)
 			viewMS = time.Since(viewStart).Milliseconds()
 			data.Days = view.Days
@@ -427,7 +438,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 				if chip.Active {
 					target.eco = ""
 				}
-				chip.URL = falloutURL(week.param(), target, verifiedRaw)
+				chip.URL = falloutURL(week.param(), target, verifiedRaw, sens)
 			}
 		}
 	}
@@ -444,6 +455,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 	logger.Log(r.Context(), level, "fallout render timing",
 		"week", week.param(),
 		"current", week.Current,
+		"sensitivity", int(sens),
 		"rows", rowCount,
 		"snapshot_ms", snapshotMS,
 		"convert_ms", convertMS,
@@ -533,7 +545,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	n := 0
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
-		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers) &&
+		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers, sensDefault) &&
 			week.holds(row.CreatedAt) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
@@ -586,13 +598,6 @@ func falloutQualifies(why, llmGrade string, reviewedBad bool) bool {
 	return reviewedBad || why != "" && llmGrade == "hostile"
 }
 
-// The fallout grade's level bars: how strict atomscan's level must be with no
-// accusing source behind it, and with one.
-const (
-	falloutLevelAlone   = 3
-	falloutLevelAccused = 5
-)
-
 // falloutGraded is the fallout log's detection bar, stricter than the
 // suspicious and hostile verdicts themselves: the less independent evidence
 // stands behind a catch, the stricter atomscan's level must be. A catch makes
@@ -600,13 +605,13 @@ const (
 //
 //   - labelled bad, or
 //   - accused by two or more distinct sources, or
-//   - accused by one and fired at falloutLevelAccused or stricter, or
-//   - fired at falloutLevelAlone or stricter.
+//   - accused by one and fired at sens+accusedSlack or stricter, or
+//   - fired at sens or stricter.
 //
 // Only a suspicious or hostile catch is graded at all. A catch with no level
 // (none given, or the -1 benign sentinel) passes on its label or its accusers
 // alone. falloutQualifies, applied beside this, still asks the LLM to agree.
-func falloutGraded(class string, level *int, labelBad bool, accusers int) bool {
+func falloutGraded(class string, level *int, labelBad bool, accusers int, sens sensitivity) bool {
 	switch {
 	case class != "hostile" && class != "suspicious":
 		return false
@@ -615,9 +620,9 @@ func falloutGraded(class string, level *int, labelBad bool, accusers int) bool {
 	case level == nil || *level < 0:
 		return false
 	case accusers == 1:
-		return *level <= falloutLevelAccused
+		return *level <= int(sens)+accusedSlack
 	default:
-		return *level <= falloutLevelAlone
+		return *level <= int(sens)
 	}
 }
 
@@ -749,11 +754,11 @@ type falloutView struct {
 // it cannot show.
 func buildFalloutView(
 	rows []feedRow, truncated bool, now time.Time, week falloutWeek,
-	f listFilter, verified falloutVerificationFilter,
+	f listFilter, verified falloutVerificationFilter, sens sensitivity,
 ) falloutView {
 	loc := now.Location()
 	selectedEco := f.eco
-	shown := falloutRowsInWindow(rows, week, verified)
+	shown := falloutRowsInWindow(rows, week, verified, sens)
 	// pool is what the reader asked to see of the week: one source's or one
 	// feed's catches, or all of them. The strip and its counts read it; heat
 	// below still reads the whole week, as the ecosystem filter leaves it.
@@ -821,12 +826,12 @@ func buildFalloutView(
 // that is starting and to exactly one week. The HTML view groups the result
 // into waves and caps singles; JSON keeps every row so a triage client
 // receives every exact SHA-256/PURL pair. Both views use the same gates.
-func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerificationFilter) []feedRow {
+func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerificationFilter, sens sensitivity) []feedRow {
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
 		if week.holds(row.AnalyzedAt) && falloutTraceable(row.PURLBase, row.URLHost) &&
-			verified.matches(row.Corroborated) && len(falloutMisses(row)) == 0 {
+			verified.matches(row.Corroborated) && len(falloutMisses(row, sens)) == 0 {
 			out = append(out, *row)
 		}
 	}
@@ -839,13 +844,14 @@ func (w falloutWeek) holds(t time.Time) bool {
 }
 
 // falloutMisses names each bar a catch fails on its way into the log, nil
-// when it clears them all: the detection grade (falloutGraded), the LLM's
-// agreement (falloutQualifies) and the off-topic policy (falloutOffTopic).
-// The log keeps the catches with none; Review lists the traceable ones with
-// some, and shows these as the reasons.
-func falloutMisses(r *feedRow) []string {
+// when it clears them all: the detection grade (falloutGraded) at sens, the
+// LLM's agreement (falloutQualifies) and the off-topic policy
+// (falloutOffTopic). The log keeps the catches with none; Review lists the
+// traceable ones with some at the default sensitivity, and shows these as the
+// reasons.
+func falloutMisses(r *feedRow, sens sensitivity) []string {
 	var misses []string
-	if !falloutGraded(r.Classification, r.FiresAt, r.LabelBad, r.Accusers) {
+	if !falloutGraded(r.Classification, r.FiresAt, r.LabelBad, r.Accusers, sens) {
 		switch {
 		case r.Classification != "hostile" && r.Classification != "suspicious":
 			misses = append(misses, cmp.Or(r.Classification, "unrated"))

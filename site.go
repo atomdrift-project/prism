@@ -129,7 +129,7 @@ func latestFallout(ctx context.Context, now time.Time) []falloutRow {
 		logger.Warn("home: fallout unavailable", "error", err)
 		return nil
 	}
-	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny)
+	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny, sensDefault)
 	rows := make([]falloutRow, 0, homeRows)
 	for i := range view.Days {
 		day := view.Days[i].Rows
@@ -146,8 +146,25 @@ func latestMalware(ctx context.Context) []feedRow {
 		logger.Warn("home: malware unavailable", "error", err)
 		return nil
 	}
-	snapshot.Rows = snapshot.Rows[:min(homeRows, len(snapshot.Rows))]
+	// Pick the rows before converting them: the list is long, the card short,
+	// and the cached rows are shared, so they are copied, never filtered in
+	// place.
+	kept := make([]cachedFeedSample, 0, homeRows)
+	for i := range snapshot.Rows {
+		if len(kept) == homeRows {
+			break
+		}
+		if row := &snapshot.Rows[i]; sensDefault.admitsMalware(row.LabelBad, row.FiresAt) {
+			kept = append(kept, *row)
+		}
+	}
+	snapshot.Rows = kept
 	return feedRowsFromSnapshot(snapshot)
+}
+
+// malwareRows keeps the Malware rows that clear sens, in place.
+func malwareRows(rows []feedRow, sens sensitivity) []feedRow {
+	return slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt) })
 }
 
 func handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -230,8 +247,8 @@ func (d *feedPageData) loadPackage(ctx context.Context, args *feedQueryArgs, byp
 }
 
 // malwarePills is Malware's platform filter, ranked over the list's
-// unfiltered snapshot. A failed read leaves the bar without pills.
-func malwarePills(ctx context.Context, f listFilter, feedsOnly bool) []pill {
+// snapshot at sens. A failed read leaves the bar without pills.
+func malwarePills(ctx context.Context, f listFilter, feedsOnly bool, sens sensitivity) []pill {
 	args := malwareArgs(feedsOnly)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
@@ -240,14 +257,15 @@ func malwarePills(ctx context.Context, f listFilter, feedsOnly bool) []pill {
 	}
 	counts := make(map[string]int, 16)
 	for i := range snapshot.Rows {
-		if eco := snapshot.Rows[i].Ecosystem; eco != "" {
-			counts[eco]++
+		row := &snapshot.Rows[i]
+		if row.Ecosystem != "" && sens.admitsMalware(row.LabelBad, row.FiresAt) {
+			counts[row.Ecosystem]++
 		}
 	}
 	return rankPills(counts, f.eco, func(eco string) string {
 		g := f
 		g.eco = eco
-		return listURL("/"+malwareList, g, feedsOnly, "")
+		return listURL("/"+malwareList, g, feedsOnly, "", sens)
 	})
 }
 
@@ -269,11 +287,12 @@ func rankPills(counts map[string]int, selected string, link func(eco string) str
 	return pills
 }
 
-// listURL is a fixed list's address with its filters, the sightings toggle
-// and, on Review, a week other than the one in progress.
-func listURL(path string, f listFilter, feedsOnly bool, week string) string {
+// listURL is a fixed list's address with its filters, the sightings toggle,
+// on Malware a sensitivity other than the default and, on Review, a week
+// other than the one in progress.
+func listURL(path string, f listFilter, feedsOnly bool, week string, sens sensitivity) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "week": week} {
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "week": week, "sensitivity": sens.param()} {
 		if v != "" {
 			q.Set(k, v)
 		}

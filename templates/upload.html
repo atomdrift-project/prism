@@ -38,6 +38,7 @@
                 <span id="counter-num">{{with .Stats}}{{roundedCount .Total}}{{end}}</span>
             </div>
             {{end}}
+            {{with .SensMeter}}{{template "sensmenu" .}}{{end}}
         </div>
         {{with .Package}}
         <section class="card" aria-label="Provenance">

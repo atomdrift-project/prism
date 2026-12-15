@@ -16,7 +16,7 @@ func TestFalloutMisses(t *testing.T) {
 	}{
 		{"clears every bar", func(*feedRow) {}, nil},
 		{"L7 alone", func(r *feedRow) { r.FiresAt = new(7) }, []string{"L7 alone"}},
-		{"L7 with one accuser", func(r *feedRow) { r.FiresAt, r.Accusers = new(7), 1 }, []string{"L7, 1 accuser"}},
+		{"L8 with one accuser", func(r *feedRow) { r.FiresAt, r.Accusers = new(8), 1 }, []string{"L8, 1 accuser"}},
 		{"no level", func(r *feedRow) { r.FiresAt = nil }, []string{"no level"}},
 		{"benign sentinel", func(r *feedRow) { r.FiresAt = new(-1) }, []string{"no level"}},
 		{"benign class", func(r *feedRow) { r.Classification = "benign" }, []string{"benign"}},
@@ -35,7 +35,7 @@ func TestFalloutMisses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "evil", time.Hour)
 			tc.edit(&r)
-			if got := falloutMisses(&r); !slices.Equal(got, tc.want) {
+			if got := falloutMisses(&r, sensDefault); !slices.Equal(got, tc.want) {
 				t.Errorf("falloutMisses = %q, want %q", got, tc.want)
 			}
 		})
@@ -74,7 +74,7 @@ func TestReviewRowsComplementFallout(t *testing.T) {
 	if want := []string{shaN(5), shaN(2), shaN(1)}; !slices.Equal(shas, want) {
 		t.Errorf("review = %q, want %q", shas, want)
 	}
-	for _, r := range falloutRowsInWindow(rows, week, falloutAny) {
+	for _, r := range falloutRowsInWindow(rows, week, falloutAny, sensDefault) {
 		if slices.Contains(shas, r.SHA256) {
 			t.Errorf("%s is on both pages", r.SHA256[:1])
 		}

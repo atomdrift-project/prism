@@ -71,7 +71,7 @@ func handleReview(w http.ResponseWriter, r *http.Request) {
 			data.Pills = rankPills(counts, f.eco, func(eco string) string {
 				g := f
 				g.eco = eco
-				return listURL("/"+reviewList, g, data.FeedsOnly, week.param())
+				return listURL("/"+reviewList, g, data.FeedsOnly, week.param(), sensDefault)
 			})
 			if f.eco != "" {
 				rows = slices.DeleteFunc(rows, func(r feedRow) bool { return r.Ecosystem != f.eco })
@@ -112,7 +112,7 @@ func reviewRows(rows []feedRow, week falloutWeek, feedsOnly bool) []feedRow {
 			feedsOnly && !row.Corroborated {
 			continue
 		}
-		if row.Misses = falloutMisses(&row); row.Misses != nil {
+		if row.Misses = falloutMisses(&row, sensDefault); row.Misses != nil {
 			row.ShowVerdict = true
 			out = append(out, row)
 		}
