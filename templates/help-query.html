@@ -199,6 +199,13 @@
                         </td>
                     </tr>
                     <tr>
+                        <td class="token"><code class="tok">mol:&lt;formula&gt;</code></td>
+                        <td class="desc">
+                            Samples whose malecule has the same shape: the same elements, whatever their counts. <code>mol:O₂(SXe)H₃(CmDbPo)</code> and <code>mol:O(SXe)H(CmDbPo)</code> match alike.
+                            <span class="alias">Aliases: <code>m:</code>, <code>malecule:</code>, <code>molecule:</code>, <code>formula:</code>. A pasted formula counts as <code>mol:</code>. URL: <code>?mol=</code>.</span>
+                        </td>
+                    </tr>
+                    <tr>
                         <td class="token"><code class="tok">purl:&lt;coord&gt;</code></td>
                         <td class="desc">
                             One package by Package URL: <code>purl:pkg:npm/lodash</code> (every version) or <code>purl:pkg:npm/lodash@4.17.21</code> (one release).
@@ -237,6 +244,10 @@
                 <div class="example">
                     <code>crit:hostile eco:javascript</code>
                     <span class="what">Hostile JavaScript packages</span>
+                </div>
+                <div class="example">
+                    <code>eco:python mol:O(SXe)H(CmDbPo)</code>
+                    <span class="what">PyPI samples sharing one malecule shape</span>
                 </div>
                 <div class="example">
                     <code>eco:vscode source:openvsx</code>

@@ -292,7 +292,7 @@ func rankPills(counts map[string]int, selected string, link func(eco string) str
 // other than the one in progress.
 func listURL(path string, f listFilter, feedsOnly bool, week string, sens sensitivity) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "week": week, "sensitivity": sens.param()} {
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape, "week": week, "sensitivity": sens.param()} {
 		if v != "" {
 			q.Set(k, v)
 		}

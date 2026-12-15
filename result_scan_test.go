@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/atomdrift-project/hopper/mol"
 )
 
 // TestResultPageFromRealScan drives the sample page from a real atomscan
@@ -44,6 +47,11 @@ func TestResultPageFromRealScan(t *testing.T) {
 	}
 	if !strings.Contains(string(data.Formula), "O") || !strings.Contains(desubscriptFormula(string(data.Formula)), "Eu2") {
 		t.Errorf("formula = %q, want the scan's tiered formula", data.Formula)
+	}
+	// The formula links to every file of its shape, whatever its verdict.
+	want := "/firehose?" + url.Values{"criticality": {"any"}, "mol": {mol.Shape(string(data.Formula))}}.Encode()
+	if data.ShapeURL != want {
+		t.Errorf("ShapeURL = %q, want %q", data.ShapeURL, want)
 	}
 	// The drawing names behaviours, not rule ids: an atom is a trait directory
 	// truncated to maleculeDepth, and its hover text is that directory.

@@ -317,3 +317,48 @@ func TestMaleculeFromFormulaGivesLeadOneDependency(t *testing.T) {
 		}
 	}
 }
+
+// A symbol comes from a trait's namespace and category, never a deeper
+// segment: discovery of network interfaces is discovery, not network.
+func TestCategorySymbolIsKeyedByParent(t *testing.T) {
+	for key, want := range map[string]string{
+		"objectives/discovery/network":    "Dy",
+		"micro-behaviors/network/dns":     "N",
+		"micro-behaviors/fs/file":         "F",
+		"metadata/signature/entitlements": "Si",
+		"well-known/malware/stealer":      "Mc",
+		"third-party/elastic/rule":        "Th",
+		"third_party/elastic/rule":        "Th",
+	} {
+		if got := categorySymbol(key); got != want {
+			t.Errorf("categorySymbol(%q) = %q, want %q", key, got, want)
+		}
+	}
+}
+
+// Every symbol stands for one directory, so a tile or hover names one thing.
+func TestSymbolsAreUnique(t *testing.T) {
+	if want := len(namespaceSymbols) + len(categorySymbols); len(symbolNames) != want {
+		t.Errorf("%d symbols for %d directories: some symbol is shared", len(symbolNames), want)
+	}
+	if got := elementCategory("Mc"); got != "malware" {
+		t.Errorf(`elementCategory("Mc") = %q, want "malware"`, got)
+	}
+}
+
+// Categories the formula leaves out are left out of the drawing too.
+func TestMaleculeGraphSkipsExcludedCategories(t *testing.T) {
+	file := &cleaveFile{Findings: []finding{
+		{ID: "metadata/filename/brand::x", Crit: 5},
+		{ID: "metadata/file/entropy::w", Crit: 5},
+		{ID: "metadata/path/system::y", Crit: 5},
+		{ID: "micro-behaviors/network/dns::z", Crit: 3, Uses: []int{0}},
+	}}
+	g := buildMaleculeGraph(file)
+	if len(g.Atoms) != 1 || g.Atoms[0].Symbol != "N" {
+		t.Fatalf("atoms = %+v, want only the network atom", g.Atoms)
+	}
+	if len(g.Atoms[0].Uses) != 0 {
+		t.Errorf("network atom kept a bond to an excluded category: %v", g.Atoms[0].Uses)
+	}
+}

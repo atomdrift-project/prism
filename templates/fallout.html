@@ -1,5 +1,23 @@
-{{- /* A campaign is one row; the rest of it is counted beside the name. */ -}}
-{{define "rowextra"}}{{if .IsWave}}<span class="siblings" title="One campaign, {{.WaveSize}} packages">and <b>{{.Siblings}}</b> siblings</span>{{end}}{{end}}
+{{- /* A wave: one campaign's catches behind one row, which opens to list them.
+       The summary holds no link, so the whole row is one control. */ -}}
+{{define "wave"}}
+                    <li>
+                        <details class="wave">
+                            <summary class="row">
+                                <span class="row-id">
+                                    <span class="row-name">{{template "crit" .Crit}}<span class="wave-name" title="{{.Name}}">{{.Name}}</span><span class="wave-count">{{.WaveSize}} catches</span></span>
+                                    <span class="row-hash"><span class="wave-shape" title="Malecule shape">{{.Shape}}</span></span>
+                                </span>
+                                <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
+                                <span class="row-desc">{{with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end}}</span>
+                                <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}</span>
+                            </summary>
+                            <ol class="wave-members">
+                                {{range .Members}}{{template "listrow" .}}{{end}}
+                            </ol>
+                        </details>
+                    </li>
+{{end}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -41,6 +59,21 @@
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
+        /* A wave opens in place: its catches hang off a lime rule under it. */
+        .wave summary { cursor: pointer; list-style: none; }
+        .wave summary::-webkit-details-marker { display: none; }
+        .wave summary:hover { background: var(--cream); box-shadow: inset 3px 0 0 var(--toxic-muted); }
+        .wave-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14.5px; color: var(--ink); }
+        .wave-name::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border-right: 1.5px solid var(--ink-soft); border-bottom: 1.5px solid var(--ink-soft); transform: rotate(-45deg); transition: transform 0.2s; }
+        .wave[open] .wave-name::before { transform: rotate(45deg); }
+        .wave-count { flex: none; padding: 0 7px; border: 1px solid var(--toxic-border); border-radius: 999px; background: var(--toxic-dim); color: var(--toxic-dark); font-family: var(--mono); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+        .wave-shape { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--ink-light); }
+        .wave-members { position: relative; margin: 0; padding: 0; list-style: none; }
+        .wave-members::before { content: ""; position: absolute; top: 0; bottom: 0; left: 24px; width: 2px; background: var(--toxic-muted); }
+        .wave-members .row-id { padding-left: 24px; }
+        .day-side { display: inline-flex; align-items: baseline; gap: 14px; }
+        .expand-all { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; }
+        .expand-all:hover { text-decoration: underline; text-underline-offset: 2px; }
     </style>
 </head>
 <body>
@@ -52,7 +85,7 @@
                 <h1>Fallout</h1>
                 <p class="lede">Supply-chain attacks.</p>
             </div>
-            {{template "sensmenu" .SensMeter}}
+            {{with .SensMeter}}{{template "sensmenu" .}}{{end}}
         </div>
         <section class="card" aria-label="Fallout, {{.WindowLabel}}">
             <div class="bar">
@@ -60,6 +93,7 @@
                     <span class="label">Ecosystem</span>
                     {{if .SelectedSource}}<a class="pill" href="{{.AllSourcesURL}}" aria-current="true" title="Every source">source:{{.SelectedSource}} ×</a>{{end}}
                     {{if .SelectedFeed}}<a class="pill" href="{{.AllFeedsURL}}" aria-current="true" title="Every feed">feed:{{.SelectedFeed}} ×</a>{{end}}
+                    {{if .SelectedShape}}<a class="pill" href="{{.AllShapesURL}}" aria-current="true" title="Every shape">mol:{{.SelectedShape}} ×</a>{{end}}
                     <a class="pill" href="{{.AllSectorsURL}}"{{if not .SelectedEco}} aria-current="true"{{end}}>All {{.WeeklyCount}}</a>
                     {{range .Sectors}}<a class="pill" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Ecosystem}} {{.Count}}</a>{{end}}
                 </nav>
@@ -76,10 +110,10 @@
                     {{range .Days}}
                     <div class="day" id="{{.ID}}">
                         <h2><a href="#{{.ID}}">{{.Date}}</a></h2>
-                        <span>{{.Count}}</span>
+                        <span class="day-side">{{if .Waves}}<button type="button" class="expand-all" aria-expanded="false" hidden>Expand all</button>{{end}}<span>{{.Count}}</span></span>
                     </div>
                     <ol>
-                        {{range .Rows}}{{template "listrow" .}}{{end}}
+                        {{range .Rows}}{{if .IsWave}}{{template "wave" .}}{{else}}{{template "listrow" .}}{{end}}{{end}}
                     </ol>
                     {{end}}
                 </div>
@@ -87,7 +121,7 @@
             {{else if not .HasHopper}}
             <div class="empty">No database.</div>
             {{else if not .FeedDegraded}}
-            <div class="empty">Nothing {{.WindowLabel}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}.</div>
+            <div class="empty">Nothing {{.WindowLabel}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}{{with .SelectedShape}} shaped {{.}}{{end}}.</div>
             {{end}}
             <nav class="pager" aria-label="Weeks">
                 {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer week</a>{{else}}<span class="off" title="Week in progress">‹ Newer week</span>{{end}}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/atomdrift-project/hopper/mol"
 )
 
 // Shared 64-hex SHAs for tests that render feed rows (also used by the atom
@@ -67,7 +69,8 @@ func uploadTemplateForTest(t *testing.T) *template.Template {
 // hostileRow builds a row that clears the fallout gate (falloutQualifies and
 // falloutGraded): a hostile verdict atomscan fired at L1, with an LLM summary
 // and a hostile LLM grade, fetched from a registry URL like every package
-// catch. Tests that probe the gate itself override Why/LLMGrade/URLHost.
+// catch. Its shape is its formula's, as hopper derives it. Tests that probe
+// the gate itself override Why/LLMGrade/URLHost.
 func hostileRow(sha, eco, fileType, formula, pkg string, age time.Duration) feedRow {
 	return feedRow{
 		SHA256:         sha,
@@ -77,6 +80,7 @@ func hostileRow(sha, eco, fileType, formula, pkg string, age time.Duration) feed
 		Ecosystem:      eco,
 		FileType:       fileType,
 		Formula:        formula,
+		Shape:          mol.Shape(formula),
 		Why:            "exfiltrates credentials on install",
 		LLMGrade:       "hostile",
 		FiresAt:        new(1),
@@ -89,10 +93,10 @@ func shaN(n byte) string { return strings.Repeat(string([]byte{'a' + n%16}), 64)
 
 func TestBuildFalloutViewWaves(t *testing.T) {
 	var rows []feedRow
-	// A same-day npm wave: one formula, one file type, four members. The
-	// exemplar must be the top-downloaded member.
-	for i := range 4 {
-		r := hostileRow(shaN(byte(i)), "npm", "javascript", "O3(CCa2)", "squat-"+string(rune('a'+i)), 2*time.Hour)
+	// A same-day npm wave: one malecule shape, four members, their counts
+	// apart. The exemplar must be the top-downloaded member.
+	for i, formula := range []string{"O3(CCa2)", "O1(CCa)", "O₄(C₂Ca)", "O3(CCa2)"} {
+		r := hostileRow(shaN(byte(i)), "npm", "javascript", formula, "squat-"+string(rune('a'+i)), 2*time.Hour)
 		if i == 2 {
 			r.Downloads = 9000
 		}
@@ -127,8 +131,11 @@ func TestBuildFalloutViewWaves(t *testing.T) {
 		t.Fatalf("today rows = %d, want 2 (wave + aur single)", len(today.Rows))
 	}
 	wave := today.Rows[0]
-	if !wave.IsWave() || wave.WaveSize != 4 || wave.Siblings != 3 {
-		t.Errorf("first row must be the wave of 4, got IsWave=%v size=%d", wave.IsWave(), wave.WaveSize)
+	if !wave.IsWave() || wave.WaveSize != 4 || len(wave.Members) != 4 {
+		t.Errorf("first row must be the wave of 4, got IsWave=%v size=%d members=%d", wave.IsWave(), wave.WaveSize, len(wave.Members))
+	}
+	if today.Count != 5 || today.Waves != 1 {
+		t.Errorf("today counts %d catches in %d waves, want 5 in 1", today.Count, today.Waves)
 	}
 	if wave.Package != "squat-c" {
 		t.Errorf("wave exemplar = %q, want the top-downloaded squat-c", wave.Package)
@@ -531,36 +538,61 @@ func TestViewerLocation(t *testing.T) {
 	}
 }
 
-func TestSplitWavesSectorQuota(t *testing.T) {
-	// Six distinct npm formulas (no wave) must trim to the per-sector quota.
+// Every catch lands in a wave or among the singles: none is dropped, however
+// many one sector has.
+func TestSplitWavesKeepsEveryCatch(t *testing.T) {
 	var rows []feedRow
 	for i := range 6 {
-		rows = append(rows, hostileRow(shaN(byte(i)), "npm", "javascript", "O1(C"+string(rune('0'+i))+")", "pkg", time.Hour))
+		rows = append(rows, hostileRow(shaN(byte(i)), "npm", "javascript", "O1(C"+string(rune('A'+i))+")", "pkg", time.Hour))
 	}
 	rows = append(rows, hostileRow(testSHABare, "crates", "rust", "H2(ExPe)", "rare", time.Hour))
-	eco := map[string]int{"npm": 6, "crates": 1}
-	formula := map[string]int{}
-	for _, r := range rows {
-		formula[r.Formula]++
+	waves, singles := splitWaves(rows, nil, nil, len(rows))
+	if len(waves) != 0 || len(singles) != len(rows) {
+		t.Errorf("%d waves and %d singles, want 0 and %d", len(waves), len(singles), len(rows))
 	}
-	waves, singles := splitWaves(rows, eco, formula, len(rows))
-	if len(waves) != 0 {
-		t.Fatalf("waves = %d, want 0 (all formulas distinct)", len(waves))
+}
+
+// A wave is one provider's catches of one shape with an objective.
+func TestFalloutWaveKey(t *testing.T) {
+	npm := func(formula string) feedRow {
+		r := hostileRow(testSHAHero, "npm", "javascript", formula, "pkg", time.Hour)
+		r.PURLBase = "pkg:npm/pkg"
+		return r
 	}
-	npm, crates := 0, 0
-	for _, s := range singles {
-		switch s.Ecosystem {
-		case "npm":
-			npm++
-		case "crates":
-			crates++
+	pypi := func(formula string) feedRow {
+		r := npm(formula)
+		r.PURLBase = "pkg:pypi/pkg"
+		return r
+	}
+	site := func(formula string) feedRow { // no PURL: the host it was fetched from
+		r := npm(formula)
+		r.PURLBase = ""
+		return r
+	}
+	tests := []struct {
+		name string
+		a, b feedRow
+		same bool
+	}{
+		{"counts apart", npm("O3(CCa2)H(Db)"), npm("O1(CaC)H₄(Db₂)"), true},
+		{"another shape", npm("O3(CCa2)"), npm("O3(CEu)"), false},
+		{"another provider", npm("O(C)"), pypi("O(C)"), false},
+		{"a source site without a PURL", site("O(C)"), site("O₂(C)"), true},
+		{"a PURL against its host", npm("O(C)"), site("O(C)"), false},
+	}
+	for _, tc := range tests {
+		ka, kb := falloutWaveKey(&tc.a), falloutWaveKey(&tc.b)
+		if ka == "" || (ka == kb) != tc.same {
+			t.Errorf("%s: keys %q and %q, want same=%v", tc.name, ka, kb, tc.same)
 		}
 	}
-	if npm != falloutSinglesPerSector {
-		t.Errorf("npm singles = %d, want the quota %d", npm, falloutSinglesPerSector)
+	for _, formula := range []string{"H₂(Db₂Os)", "Os(Db)", "", "not a formula"} {
+		if r := npm(formula); falloutWaveKey(&r) != "" {
+			t.Errorf("%q waves; a shape with no objective must not", formula)
+		}
 	}
-	if crates != 1 {
-		t.Errorf("crates singles = %d, want 1 — rare sectors always fit", crates)
+	if r := npm("O"); falloutWaveKey(&r) == "" {
+		t.Error("a bare O is an objective and waves")
 	}
 }
 
@@ -633,12 +665,16 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	}
 	wave := hostileRow(testSHAHero, "npm", "javascript", "O3(CCa2)", "solana-web3-utils", 2*time.Hour)
 	wave.TimeAgo = "2h ago"
+	member := hostileRow(testSHARow, "npm", "javascript", "O1(CCa)", "solana-web3-utilz", 3*time.Hour)
 	rows := []falloutRow{{
 		feedRow:   wave,
+		Members:   []feedRow{wave, member},
 		WaveSize:  23,
-		Siblings:  22,
 		HeatClass: "heat-2",
 		Ribbon:    "biggest blast radius",
+	}, {
+		// A catch in no wave is a plain row.
+		feedRow: hostileRow(testSHABare, "aur", "shell", "H2(ExPe)", "librewolf-fix-bin", 4*time.Hour),
 	}}
 	data := falloutPageData{
 		Nonce:         "test-script-nonce",
@@ -653,7 +689,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		Sectors: []falloutSector{
 			{Ecosystem: "npm", Color: "red", Count: 24, URL: "/fallout?ecosystem=npm"},
 		},
-		Days: []falloutDay{{Label: "TODAY", Sub: "Mon Aug 4 · 24 catches · 1 wave · 0 singles", ID: "day-2026-08-04", Date: "Tue 4 Aug", Count: 24, Rows: rows}},
+		Days: []falloutDay{{Label: "TODAY", Sub: "Mon Aug 4 · 24 catches · 1 wave · 0 singles", ID: "day-2026-08-04", Date: "Tue 4 Aug", Count: 24, Waves: 1, Rows: rows}},
 	}
 	var sb strings.Builder
 	if err := tmpl.Execute(&sb, data); err != nil {
@@ -666,8 +702,14 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"and <b>22</b> siblings",
+		// A wave is one row that opens to its catches, each linked.
+		`<details class="wave">`,
+		`<span class="wave-count">23 catches</span>`,
+		`<span class="wave-shape" title="Malecule shape">O(CCa)</span>`,
 		`href="/` + testSHAHero + `"`,
+		`href="/` + testSHARow + `"`,
+		`href="/` + testSHABare + `"`,
+		`<button type="button" class="expand-all" aria-expanded="false" hidden>Expand all</button>`,
 		"/fallout?ecosystem=npm",
 		// The day head links to itself, so a day can be cited.
 		`href="#day-2026-08-04"`,
@@ -845,7 +887,7 @@ func TestFalloutURL(t *testing.T) {
 		{name: "a sensitivity with the week", week: "2026-07-27", sens: 8, want: "/fallout?sensitivity=8&week=2026-07-27"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := listFilter{tt.eco, tt.source, tt.feed}
+			f := listFilter{eco: tt.eco, source: tt.source, feed: tt.feed}
 			if got := falloutURL(tt.week, f, tt.verified, tt.sens); got != tt.want {
 				t.Errorf("falloutURL(%q, %+v, %q, %d) = %q, want %q", tt.week, f, tt.verified, tt.sens, got, tt.want)
 			}

@@ -59,7 +59,8 @@ func handleReview(w http.ResponseWriter, r *http.Request) {
 			// pill's number is what clicking it shows.
 			rows := slices.DeleteFunc(reviewRows(feedRowsFromSnapshot(snapshot), week, data.FeedsOnly), func(r feedRow) bool {
 				return f.source != "" && !slices.Contains(r.Sources, f.source) ||
-					f.feed != "" && !slices.Contains(r.Feeds, f.feed)
+					f.feed != "" && !slices.Contains(r.Feeds, f.feed) ||
+					f.shape != "" && r.Shape != f.shape
 			})
 			all = len(rows)
 			counts := make(map[string]int, 16)

@@ -64,13 +64,17 @@ func TestListFilters(t *testing.T) {
 		wantLocation string // "" when the page renders
 	}{
 		{name: "none", query: ""},
-		{name: "canonical", query: "eco=vscode&source=openvsx&feed=aikido", want: listFilter{"vscode", "openvsx", "aikido"}},
+		{name: "canonical", query: "eco=vscode&source=openvsx&feed=aikido", want: listFilter{eco: "vscode", source: "openvsx", feed: "aikido"}},
 		{name: "an unknown ecosystem stays, to show nothing", query: "eco=zzz", want: listFilter{eco: "zzz"}},
 		{name: "feed alias", query: "feed=bazaar", wantLocation: "/firehose?feed=malwarebazaar"},
 		{name: "ecosystem alias", query: "eco=npm", wantLocation: "/firehose?eco=javascript"},
 		{name: "source host", query: "source=open-vsx.org&page=2", wantLocation: "/firehose?page=2&source=openvsx"},
 		{name: "older spellings", query: "ecosystem=NPM&domain=npmjs.org", wantLocation: "/firehose?eco=javascript&source=npm"},
 		{name: "junk dropped", query: "eco=%2F%2Fevil&source=a%20b", wantLocation: "/firehose"},
+		{name: "a shape", query: "mol=O%28SXe%29H", want: listFilter{shape: "O(SXe)H"}},
+		{name: "a formula reads as its shape", query: "mol=O%E2%82%82%28XeS%29H3", wantLocation: "/firehose?mol=O%28SXe%29H"},
+		{name: "older spellings of mol", query: "m=O2%28SXe%29", wantLocation: "/firehose?mol=O%28SXe%29"},
+		{name: "no formula stays, to show nothing", query: "mol=zzz", want: listFilter{shape: "zzz"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -198,5 +202,32 @@ func TestFeedCacheKeyCrossChannelConsistency(t *testing.T) {
 	}
 	if feedCacheKey(&a) != feedCacheKey(&b) {
 		t.Errorf("cache keys diverged:\n A=%q\n B=%q", feedCacheKey(&a), feedCacheKey(&b))
+	}
+}
+
+// A no-JS search box that holds one mol: token filters by its shape.
+func TestMolTokenFromSearchQuery(t *testing.T) {
+	for _, tc := range []struct {
+		q, want string
+		ok      bool
+	}{
+		{"mol:O₂(SXe)H₃", "O(SXe)H", true},
+		{"  Formula:O2(XeS) ", "O(SXe)", true},
+		{"m:zzz", "zzz", true},
+		{"mol:", "", false},
+		{"mol:O(C) lodash", "", false},
+		{"name:O(C)", "", false},
+		{"O(C)", "", false},
+	} {
+		got, ok := molTokenFromSearchQuery(tc.q)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("molTokenFromSearchQuery(%q) = %q, %v; want %q, %v", tc.q, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestComposeSearchQueryMol(t *testing.T) {
+	if got := composeSearchQuery("", "", listFilter{eco: "python", shape: "O(SXe)"}, "req"); got != "eco:python mol:O(SXe) req" {
+		t.Errorf("composeSearchQuery = %q", got)
 	}
 }

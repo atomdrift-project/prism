@@ -48,6 +48,7 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/atomdrift-project/hopper"
+	"github.com/atomdrift-project/hopper/mol"
 	"github.com/atomdrift-project/hopper/pkgparse"
 	"github.com/atomdrift-project/hopper/store"
 	"github.com/atomdrift-project/obs"
@@ -871,6 +872,9 @@ type resultData struct {
 	Summary     string
 	ShortProv   []ProvenanceGroup
 	MaleculeSVG template.HTML
+	// ShapeURL lists the files whose malecule has this one's shape; empty
+	// when the formula is none.
+	ShapeURL string
 	// Parents lists archives that contain this file (extracted or unpacked
 	// members). Populated only on standalone child pages (non-archive views)
 	// so the user can navigate up to the archive context the file came from.
@@ -987,11 +991,14 @@ type feedRow struct {
 	TimeAgo        string
 	AnalyzedDate   string
 	SHA256Short    string
-	Formula        string
-	FileType       string
-	SHA256         string
-	Ecosystem      string
-	Filename       string
+	// Formula is the file's malecule, and Shape its shape (mol.Shape), which
+	// waves and the mol: filter match on; both empty when hopper has none.
+	Formula   string
+	Shape     string
+	FileType  string
+	SHA256    string
+	Ecosystem string
+	Filename  string
 	// Feed is hopper's samples.feed: which collector channel the sample
 	// arrived on ("bazaar", "triage", "osm", "npm", ...), empty for uploads
 	// and legacy rows. The fallout log reads it to tell a supply-chain
@@ -1434,6 +1441,7 @@ type cachedFeedSample struct {
 	Filename       string
 	Classification string
 	Formula        string
+	Shape          string // see feedRow
 	FileType       string
 	Source         string
 	// Feed is hopper's collector channel for the sample; see feedRow.Feed.
@@ -2826,6 +2834,8 @@ type feedQueryArgs struct {
 	source      string
 	feed        string
 	criticality string
+	// shape keeps files whose malecule has this shape (mol.Shape): ?mol=.
+	shape string
 	// search resolves a bare package name to its indexed PURL identities first.
 	// If none exists, it falls back to a bounded filename-substring search.
 	// A full SHA is redirected to the file page before entering this pipeline.
@@ -2890,8 +2900,8 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v19:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
-		":crit=" + a.criticality + ":feeds=" + feeds +
+	return "feed-v20:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
 		":label=" + a.label + ":xlabel=" + a.exceptLabels + ":sighted=" + sighted +
@@ -3050,6 +3060,9 @@ func feedDiagParams(a *feedQueryArgs) string {
 	if a.feed != "" {
 		parts = append(parts, "feed="+diagSafe(a.feed))
 	}
+	if a.shape != "" {
+		parts = append(parts, "mol="+diagSafe(a.shape))
+	}
 	if a.purlBase != "" {
 		parts = append(parts, "purl="+diagSafe(a.purlBase))
 		if a.purlVersion != "" {
@@ -3207,6 +3220,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		Version:     args.purlVersion,
 		ClaimName:   args.claimName,
 		ClaimSigner: args.claimSigner,
+		Shape:       args.shape,
 		// A claim filter searches the whole containment tree: the exe that
 		// carries a signer's claim lives inside its installers, never at the
 		// top level. Every other view keeps the top-level restriction.
@@ -3494,6 +3508,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			SuspiciousT:    sample.SuspiciousT,
 			HostileT:       sample.HostileT,
 			Formula:        sample.Formula,
+			Shape:          sample.Shape,
 			FileType:       sample.FileType,
 			Source:         sample.Source,
 			Feed:           sample.Feed,
@@ -3818,7 +3833,7 @@ var feedPopular = &feedPopularity{counts: make(map[feedQueryArgs]uint64)}
 // record bumps the visit count for the structured form of a, ignoring free-text
 // and source dimensions. A no-op for search queries.
 func (p *feedPopularity) record(a *feedQueryArgs) {
-	if a.search != "" {
+	if a.search != "" || a.shape != "" {
 		return
 	}
 	key := feedQueryArgs{
@@ -3875,6 +3890,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			SuspiciousT:    row.SuspiciousT,
 			HostileT:       row.HostileT,
 			Formula:        row.Formula,
+			Shape:          row.Shape,
 			FileType:       row.FileType,
 			Source:         row.Source,
 			Feed:           row.Feed,
@@ -4928,10 +4944,48 @@ func composeSearchQuery(crit, purl string, f listFilter, q string) string {
 	if f.feed != "" {
 		parts = append(parts, "feed:"+f.feed)
 	}
+	if f.shape != "" {
+		parts = append(parts, "mol:"+f.shape)
+	}
 	if q != "" {
 		parts = append(parts, q)
 	}
 	return strings.Join(parts, " ")
+}
+
+// shapeFromQuery reads the mol: filter, ?mol= or its older spellings ?m= and
+// ?formula=, as the shape it matches: any formula of one shape finds the same
+// files. A value that is no formula is kept as typed, so it matches nothing
+// rather than dropping the filter and showing everything.
+func shapeFromQuery(q url.Values) string {
+	raw := sanitizeFilter(cmp.Or(q.Get("mol"), q.Get("m"), q.Get("formula")))
+	return cmp.Or(mol.Shape(raw), raw)
+}
+
+// searchShape is the mol: filter: the URL's shape, else that of a search box
+// holding one mol: token, as a no-JS form submits it. Like the claim sniff,
+// a consumed token is then no filename search, so search comes back empty.
+func searchShape(shape, search string) (filter, rest string) {
+	if shape == "" {
+		if s, ok := molTokenFromSearchQuery(search); ok {
+			return s, ""
+		}
+	}
+	return shape, search
+}
+
+// molTokenFromSearchQuery reads a search box that is one mol: token, as a
+// no-JS form submits it: "mol:O₂(SXe)H". Mirror of parseQuery in upload.js.
+func molTokenFromSearchQuery(q string) (string, bool) {
+	key, value, ok := strings.Cut(strings.TrimSpace(q), ":")
+	if !ok || strings.ContainsAny(value, " \t") {
+		return "", false
+	}
+	switch strings.ToLower(key) {
+	case "mol", "m", "malecule", "molecule", "formula":
+		return shapeFromQuery(url.Values{"mol": {value}}), value != ""
+	}
+	return "", false
 }
 
 // shaFromSearchQuery extracts a SHA-256 from a search box value that is
@@ -4988,7 +5042,7 @@ func claimTokenFromSearchQuery(q string) (key, value string, ok bool) {
 // answer. The fallout log reads week / ecosystem / verified; anything else in
 // this list belongs to the feed.
 func feedQueryPresent(q url.Values) bool {
-	for _, k := range [...]string{"q", "purl", "criticality", "domain", "name", "signer", "feeds", "page"} {
+	for _, k := range [...]string{"q", "purl", "criticality", "domain", "name", "signer", "mol", "m", "formula", "feeds", "page"} {
 		if q.Has(k) {
 			return true
 		}
@@ -5158,6 +5212,9 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 // feed that reported it (?feed=). Empty for any.
 type listFilter struct {
 	eco, source, feed string
+	// shape is ?mol=: a malecule shape (mol.Shape), or a value no shape
+	// spells, kept so it matches nothing (shapeFromQuery).
+	shape string
 }
 
 // listFilters reads the filters every list page takes, canonical: an alias
@@ -5172,15 +5229,16 @@ func listFilters(w http.ResponseWriter, r *http.Request, path string) (f listFil
 		eco:    canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem"))),
 		source: pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain"))),
 		feed:   pkgparse.SightingFeed(q.Get("feed")),
+		shape:  shapeFromQuery(q),
 	}
-	if !q.Has("ecosystem") && !q.Has("domain") &&
-		q.Get("eco") == f.eco && q.Get("source") == f.source && q.Get("feed") == f.feed {
+	if !q.Has("ecosystem") && !q.Has("domain") && !q.Has("m") && !q.Has("formula") &&
+		q.Get("eco") == f.eco && q.Get("source") == f.source && q.Get("feed") == f.feed && q.Get("mol") == f.shape {
 		return f, true
 	}
-	for _, k := range [...]string{"eco", "ecosystem", "source", "domain", "feed"} {
+	for _, k := range [...]string{"eco", "ecosystem", "source", "domain", "feed", "mol", "m", "formula"} {
 		q.Del(k)
 	}
-	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed} {
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -5489,6 +5547,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 			searchRaw = ""
 		}
 	}
+	shape, searchRaw := searchShape(scope.filter.shape, searchRaw)
 	data := feedPageData{
 		Chrome:         newChrome(r, ""),
 		FeedsOnly:      parseBoolQuery(query.Get("feeds")),
@@ -5524,7 +5583,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	}
 	if scope.list == "" {
 		data.SearchQuery = composeSearchQuery(
-			critToken, purlDisplayString(data.SelectedPURL), listFilter{data.SelectedEco, data.SelectedSource, data.SelectedFeed},
+			critToken, purlDisplayString(data.SelectedPURL), listFilter{eco: data.SelectedEco, source: data.SelectedSource, feed: data.SelectedFeed, shape: shape},
 			data.SelectedQ,
 		)
 	}
@@ -5545,6 +5604,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		source:      data.SelectedSource,
 		feed:        data.SelectedFeed,
 		criticality: data.SelectedCrit,
+		shape:       shape,
 		search:      searchTerm,
 		purlBase:    purlBase,
 		purlVersion: purlVersion,
@@ -8757,6 +8817,11 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		formula = "∅"
 	}
 	data.Formula = template.HTML(html.EscapeString(formula)) //nolint:gosec // html.EscapeString sanitizes the input before conversion
+	// Every verdict, not the firehose's hostile default: a file's look-alikes
+	// are worth seeing whatever they were judged.
+	if shape := mol.Shape(formula); shape != "" {
+		data.ShapeURL = "/firehose?" + url.Values{"criticality": {"any"}, "mol": {shape}}.Encode()
+	}
 	data.Badges = resultBadges(data.TopTraits, report.Files)
 	size := data.Size
 	if size != "" && data.FileType != "" {

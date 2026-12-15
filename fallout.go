@@ -59,11 +59,6 @@ const (
 	// waveMinSize is the smallest campaign worth collapsing: below three
 	// members, showing the rows individually reads better than a wave row.
 	waveMinSize = 3
-	// falloutSinglesPerSector caps how many unwaved rows one ecosystem may
-	// place in a single day band — the backstop that keeps a pathological
-	// day of distinct npm catches from drowning the rare sectors the log
-	// exists to surface. Waves are exempt: they already collapse volume.
-	falloutSinglesPerSector = 3
 )
 
 // falloutWeek is one page of the log: the calendar week [Start, End) in the
@@ -190,11 +185,11 @@ func (w falloutWeek) label() string {
 // every other week carries its date, and the reader's filters ride along so a
 // link out of the strip or the week nav keeps the view they are looking at.
 func falloutURL(week string, f listFilter, verified string, sens sensitivity) string {
-	q := make(url.Values, 6)
+	q := make(url.Values, 7)
 	if week != "" {
 		q.Set("week", week)
 	}
-	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed} {
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -264,10 +259,11 @@ type falloutRow struct {
 	// ("biggest blast radius", "first seen anywhere"). Computed, never written.
 	Ribbon    string
 	RibbonTip string
-	// WaveSize is the campaign's member count; zero for a single catch.
-	// Siblings is WaveSize-1, precomputed because templates can't subtract.
+	// Members are a wave's catches, newest first, each a row of its own
+	// once the wave is opened, and WaveSize their count; both zero for a
+	// single catch.
+	Members  []feedRow
 	WaveSize int
-	Siblings int
 }
 
 // IsWave reports whether the row represents a collapsed campaign. Value
@@ -287,6 +283,7 @@ type falloutDay struct {
 	Date  string
 	Rows  []falloutRow
 	Count int
+	Waves int // how many of Rows are waves: the band's "Expand all" needs one
 }
 
 // falloutSector is one chip in the ecosystem strip: a sector with damage in
@@ -312,6 +309,9 @@ type falloutPageData struct {
 	AllSourcesURL  string
 	SelectedFeed   string
 	AllFeedsURL    string
+	// SelectedShape is the ?mol= filter, and AllShapesURL the view without it.
+	SelectedShape string
+	AllShapesURL  string
 	// CanonicalURL is the view's one address, the week aside.
 	CanonicalURL  string
 	Verified      string
@@ -374,6 +374,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		SelectedEco:    f.eco,
 		SelectedSource: f.source,
 		SelectedFeed:   f.feed,
+		SelectedShape:  f.shape,
 		Verified:       verifiedRaw,
 		Filtered:       f != listFilter{} || verified != falloutAny || sens != sensDefault,
 		HasHopper:      hopperStore.Load() != nil,
@@ -384,9 +385,10 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// reader is looking at. A snapshot that fell short of the window
 		// narrows this in buildFalloutView.
 		WindowLabel:   week.label(),
-		AllSectorsURL: falloutURL(week.param(), listFilter{source: f.source, feed: f.feed}, verifiedRaw, sens),
-		AllSourcesURL: falloutURL(week.param(), listFilter{eco: f.eco, feed: f.feed}, verifiedRaw, sens),
-		AllFeedsURL:   falloutURL(week.param(), listFilter{eco: f.eco, source: f.source}, verifiedRaw, sens),
+		AllSectorsURL: falloutURL(week.param(), listFilter{source: f.source, feed: f.feed, shape: f.shape}, verifiedRaw, sens),
+		AllSourcesURL: falloutURL(week.param(), listFilter{eco: f.eco, feed: f.feed, shape: f.shape}, verifiedRaw, sens),
+		AllFeedsURL:   falloutURL(week.param(), listFilter{eco: f.eco, source: f.source, shape: f.shape}, verifiedRaw, sens),
+		AllShapesURL:  falloutURL(week.param(), listFilter{eco: f.eco, source: f.source, feed: f.feed}, verifiedRaw, sens),
 		CurrentURL:    falloutURL("", f, verifiedRaw, sens),
 		CanonicalURL:  falloutURL("", f, "", sensDefault),
 		SensMeter: sensMeter(sens, func(s sensitivity) string {
@@ -759,14 +761,16 @@ func buildFalloutView(
 	loc := now.Location()
 	selectedEco := f.eco
 	shown := falloutRowsInWindow(rows, week, verified, sens)
-	// pool is what the reader asked to see of the week: one source's or one
-	// feed's catches, or all of them. The strip and its counts read it; heat
-	// below still reads the whole week, as the ecosystem filter leaves it.
+	// pool is what the reader asked to see of the week: one source's, one
+	// feed's or one malecule shape's catches, or all of them. The strip and
+	// its counts read it; heat below still reads the whole week, as the
+	// ecosystem filter leaves it.
 	pool := shown
-	if f.source != "" || f.feed != "" {
+	if f.source != "" || f.feed != "" || f.shape != "" {
 		pool = slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
 			return f.source != "" && !slices.Contains(r.Sources, f.source) ||
-				f.feed != "" && !slices.Contains(r.Feeds, f.feed)
+				f.feed != "" && !slices.Contains(r.Feeds, f.feed) ||
+				f.shape != "" && r.Shape != f.shape
 		})
 	}
 	oldest := week.End
@@ -941,6 +945,7 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 	for _, day := range order {
 		rows := byDay[day]
 		waves, singles := splitWaves(rows, ecoCount, formulaCount, poolSize)
+		waveCount := len(waves)
 		// One lead per day: the biggest campaign, given the band. Everything
 		// else — the smaller waves included — reads in the order it landed,
 		// because a page where every third row is highlighted highlights
@@ -976,58 +981,76 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 			ID:    "day-" + day,
 			Date:  date.Format("Mon 2 Jan"),
 			Count: len(rows),
+			Waves: waveCount,
 			Rows:  bandRows,
 		})
 	}
 	return days
 }
 
-// splitWaves partitions one day's rows into collapsed wave rows and heat-
-// sorted singles. The wave key is exact — ecosystem, file type, malecule
-// formula — because a campaign republishing one kit shares all three; the
-// upgrade path, if real campaigns splinter over one-trait variations, is a
-// trait-set distance on the same key, not fuzzier string matching here.
+// splitWaves partitions one day's rows into collapsed waves, biggest first,
+// and singles, newest first. Every row lands in one of them: a wave keeps its
+// catches as Members, so the band holds as many catches as it counts.
 func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize int) (waves, singles []falloutRow) {
 	groups := make(map[string][]feedRow, len(rows))
+	var keys []string
 	for i := range rows {
-		key := rows[i].Ecosystem + "\x00" + rows[i].FileType + "\x00" + rows[i].Formula
-		if rows[i].Formula == "" {
-			// No formula means nothing to campaign-match on; keep it single.
-			key = "single\x00" + rows[i].SHA256
+		key := falloutWaveKey(&rows[i])
+		if key == "" {
+			singles = append(singles, falloutRow{feedRow: rows[i]})
+			continue
+		}
+		if _, seen := groups[key]; !seen {
+			keys = append(keys, key)
 		}
 		groups[key] = append(groups[key], rows[i])
 	}
 
 	heat := func(r *feedRow) float64 { return falloutHeat(r, ecoCount, formulaCount, poolSize) }
-	perSector := make(map[string]int, 8)
-	for _, members := range groups {
-		if len(members) >= waveMinSize {
-			ex := waveExemplar(members, heat)
-			waves = append(waves, falloutRow{feedRow: ex, WaveSize: len(members), Siblings: len(members) - 1})
+	for _, key := range keys {
+		members := groups[key]
+		if len(members) < waveMinSize {
+			for i := range members {
+				singles = append(singles, falloutRow{feedRow: members[i]})
+			}
 			continue
 		}
-		for i := range members {
-			singles = append(singles, falloutRow{feedRow: members[i]})
-		}
+		slices.SortStableFunc(members, func(a, b feedRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+		// The exemplar names the wave; the wave is as recent as its newest
+		// catch.
+		ex := waveExemplar(members, heat)
+		ex.AnalyzedAt, ex.AnalyzedDate = members[0].AnalyzedAt, members[0].AnalyzedDate
+		waves = append(waves, falloutRow{feedRow: ex, Members: members, WaveSize: len(members)})
 	}
-	slices.SortFunc(waves, func(a, b falloutRow) int { return cmp.Compare(b.WaveSize, a.WaveSize) })
-	slices.SortFunc(singles, func(a, b falloutRow) int {
-		return cmp.Or(
-			cmp.Compare(heat(&b.feedRow), heat(&a.feedRow)),
-			b.AnalyzedAt.Compare(a.AnalyzedAt),
-		)
-	})
-	// The per-sector quota trims the heat-sorted tail, so what survives is
-	// each sector's most interesting; rare sectors always fit.
-	kept := singles[:0]
-	for i := range singles {
-		if perSector[singles[i].Ecosystem] >= falloutSinglesPerSector {
-			continue
-		}
-		perSector[singles[i].Ecosystem]++
-		kept = append(kept, singles[i])
+	slices.SortStableFunc(waves, func(a, b falloutRow) int { return cmp.Compare(b.WaveSize, a.WaveSize) })
+	slices.SortStableFunc(singles, func(a, b falloutRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+	return waves, singles
+}
+
+// falloutWaveKey is what one campaign's catches share: where they were
+// published (the PURL's type, else the host a source site served them from)
+// and the shape of their malecule, whatever its counts. A shape with no
+// objective describes too much of the corpus to make two catches one
+// campaign, so it forms no wave, nor does a catch with no malecule. "" for a
+// catch that waves with nothing.
+func falloutWaveKey(r *feedRow) string {
+	if !hasObjective(r.Shape) {
+		return ""
 	}
-	return waves, kept
+	provider := r.URLHost
+	if t, _, ok := strings.Cut(strings.TrimPrefix(r.PURLBase, "pkg:"), "/"); ok && r.PURLBase != "" {
+		provider = t
+	}
+	if provider == "" {
+		return ""
+	}
+	return provider + "\x00" + r.Shape
+}
+
+// hasObjective reports whether a shape (mol.Shape) holds the objective
+// element O, which a shape always lists first: O(…) or a bare O, not Os.
+func hasObjective(shape string) bool {
+	return strings.HasPrefix(shape, "O") && (len(shape) == 1 || shape[1] < 'a' || shape[1] > 'z')
 }
 
 // hexWall reports whether a display name is dominated by a long hex run —
@@ -1118,6 +1141,9 @@ func normalizeFalloutIdentity(r *feedRow) {
 func decorateFalloutRows(rows []falloutRow, now time.Time) {
 	for i := range rows {
 		normalizeFalloutIdentity(&rows[i].feedRow)
+		for j := range rows[i].Members {
+			normalizeFalloutIdentity(&rows[i].Members[j])
+		}
 		rows[i].HeatClass = decayClass(now.Sub(rows[i].AnalyzedAt))
 		if len(rows[i].TopTraits) > 2 {
 			rows[i].TopTraits = rows[i].TopTraits[:2]
@@ -1313,8 +1339,8 @@ func formulaTiers(formula string) []tierTiles {
 				continue
 			}
 			name := sym
-			if el, ok := elementBySymbol(sym); ok {
-				name = el
+			if n, ok := symbolNames[sym]; ok {
+				name = n
 			}
 			idx[sym] = len(t.Atoms)
 			t.Atoms = append(t.Atoms, tileAtom{Symbol: sym, Name: name, Count: 1})
@@ -1324,15 +1350,4 @@ func formulaTiers(formula string) []tierTiles {
 		}
 	}
 	return out
-}
-
-// elementBySymbol maps an element symbol back to the trait category it stands
-// for, for tile titles. Symbols the table does not know keep their letters.
-func elementBySymbol(sym string) (string, bool) {
-	for category, el := range categoryElements {
-		if el.Symbol == sym {
-			return category, true
-		}
-	}
-	return "", false
 }

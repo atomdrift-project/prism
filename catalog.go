@@ -756,6 +756,8 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		Probability:    probability,
 		SuspiciousT:    0.65,
 		HostileT:       0.887,
+		Formula:        r.Mol,
+		Shape:          r.Shape,
 		FileType:       r.Type,
 		Source:         r.Source,
 		Feed:           r.Feed,

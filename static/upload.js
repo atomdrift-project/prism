@@ -38,16 +38,23 @@ function setAnalyzingStatus(fileName) {
 //   eco:<v>        → ?eco=<v>           (alias ecosystem:)
 //   source:<v>     → ?source=<v>        (where the bytes came from; alias domain:)
 //   feed:<v>       → ?feed=<v>          (a feed that reported it)
+//   mol:<formula>  → ?mol=<formula>     (same malecule shape, counts ignored;
+//                                        aliases m:, malecule:, molecule:, formula:)
 //   purl:<coord>   → ?purl=<coord>      (package identity; pkg: added by server)
 //   name:<name>    → ?name=<name>      (identity claim; rest of query, spaces OK)
 //   signer:<org>   → ?signer=<org>     (identity claim by signer; rest of query)
 //   <64-hex>       → sha256:<hex> (paste a hash without prefix)
 //   <pkg:type/…>   → ?purl=<coord> (paste a PURL without the purl: prefix)
+//   <O₂(SXe)H…>    → ?mol=<formula> (paste a formula: elements, counts, a composite)
 //   <bare token>   → ?q=<term> (filename substring or exact SHA-256)
 //
 // Mirror of composeSearchQuery() in main.go — keep the prefixes in sync.
 
 const SHA_RE = /^[a-f0-9]{64}$/i;
+// A pasted malecule formula: elements (a capital, then lowercase), counts in
+// ASCII or subscript digits, and at least one composite in parentheses, so a
+// plain word or filename never reads as one. The server's mol.Shape decides.
+const FORMULA_RE = /^(?=.*\()(?:[A-Z][a-z]*[0-9\u2080-\u2089]*|\(|\)[0-9\u2080-\u2089]*)+$/;
 // "any" is an explicit token: the server defaults a missing ?criticality=
 // to hostile, so the unfiltered view needs criticality=any in the URL.
 const CRIT_NAMES = new Set(["hostile", "suspicious", "benign", "any"]);
@@ -78,6 +85,7 @@ function parseQuery(text) {
     eco: "",
     source: "",
     feed: "",
+    mol: "",
     q: "",
     sha: "",
     purl: "",
@@ -123,6 +131,13 @@ function parseQuery(text) {
         case "feed":
           out.feed = val.toLowerCase();
           continue;
+        case "mol":
+        case "m":
+        case "malecule":
+        case "molecule":
+        case "formula":
+          out.mol = val;
+          continue;
         case "purl":
           // The value keeps any pkg: scheme (sliced after the first colon
           // only); the server prepends it when absent and canonicalizes.
@@ -143,9 +158,13 @@ function parseQuery(text) {
           continue;
       }
     }
-    // Bare token. SHA paste > free text.
+    // Bare token. SHA paste > formula paste > free text.
     if (SHA_RE.test(tok)) {
       out.sha = tok.toLowerCase();
+      continue;
+    }
+    if (!out.mol && FORMULA_RE.test(tok)) {
+      out.mol = tok;
       continue;
     }
     free.push(tok);
@@ -165,6 +184,7 @@ function composeQueryString(parsed) {
   if (parsed.eco) parts.push(`eco:${parsed.eco}`);
   if (parsed.source) parts.push(`source:${parsed.source}`);
   if (parsed.feed) parts.push(`feed:${parsed.feed}`);
+  if (parsed.mol) parts.push(`mol:${parsed.mol}`);
   if (parsed.q) parts.push(parsed.q);
   return parts.join(" ");
 }
@@ -180,6 +200,7 @@ function buildURL(parsed) {
   if (parsed.purl) url.searchParams.set("purl", parsed.purl);
   if (parsed.name) url.searchParams.set("name", parsed.name);
   if (parsed.signer) url.searchParams.set("signer", parsed.signer);
+  if (parsed.mol) url.searchParams.set("mol", parsed.mol);
   if (parsed.q) url.searchParams.set("q", parsed.q);
   return url.toString();
 }
@@ -257,6 +278,28 @@ if (feedsFilter) {
     url.searchParams.delete("page");
     window.location = url;
   });
+}
+
+// Fallout: a day band's "Expand all" opens or closes every wave in it. It is
+// hidden until this runs; each wave still opens on its own without it.
+for (const button of document.querySelectorAll("button.expand-all")) {
+  const band = button.closest(".day")?.nextElementSibling;
+  if (!band) continue;
+  const waves = () => [...band.querySelectorAll("details.wave")];
+  const sync = () => {
+    const open = waves().every((d) => d.open);
+    button.textContent = open ? "Collapse all" : "Expand all";
+    button.setAttribute("aria-expanded", String(open));
+  };
+  button.addEventListener("click", () => {
+    const open = !waves().every((d) => d.open);
+    for (const d of waves()) d.open = open;
+    sync();
+  });
+  // toggle does not bubble, so the band listens as it passes down.
+  band.addEventListener("toggle", sync, true);
+  button.hidden = false;
+  sync();
 }
 
 // The sensitivity menu is a <details>: a click elsewhere or Escape closes it.

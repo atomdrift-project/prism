@@ -48,13 +48,17 @@ func maleculeKey(id string) string {
 	return strings.Join(parts[:min(len(parts), maleculeDepth)], "/")
 }
 
+// categorySymbol is the element an atom is drawn as: its category's, else its
+// namespace's, else the initials of its last segment.
 func categorySymbol(key string) string {
-	parts := strings.Split(key, "/")
-	for _, part := range slices.Backward(parts) {
-		if el, ok := categoryToElement(part); ok {
-			return el.Symbol
-		}
+	nsSym, catSym, _ := traitSymbols(key)
+	if catSym != "" {
+		return catSym
 	}
+	if nsSym != "" {
+		return nsSym
+	}
+	parts := strings.Split(key, "/")
 	last := parts[len(parts)-1]
 	if len(last) > 2 {
 		last = last[:2]
@@ -74,6 +78,9 @@ func buildMaleculeGraph(file *cleaveFile) maleculeGraph {
 			continue
 		}
 		key := maleculeKey(f.ID)
+		if _, _, ok := traitSymbols(key); !ok {
+			continue // excluded from the formula, so from the drawing
+		}
 		at, ok := index[key]
 		if !ok {
 			at = len(graph.Atoms)
@@ -161,11 +168,10 @@ func maleculeFromFormula(formula string, traits []feedTrait) maleculeGraph {
 	sev := make(map[string]string, len(traits))
 	for _, t := range traits {
 		dir, _, _ := strings.Cut(t.Full, "::")
-		for seg := range strings.SplitSeq(dir, "/") {
-			if el, ok := categoryToElement(seg); ok {
-				if critFromString(t.Crit) > critFromString(sev[el.Symbol]) {
-					sev[el.Symbol] = t.Crit
-				}
+		nsSym, catSym, _ := traitSymbols(dir)
+		for _, sym := range [...]string{nsSym, catSym} {
+			if sym != "" && critFromString(t.Crit) > critFromString(sev[sym]) {
+				sev[sym] = t.Crit
 			}
 		}
 	}
@@ -258,10 +264,8 @@ func maleculeFromFormula(formula string, traits []feedTrait) maleculeGraph {
 // elementCategory names the category an element symbol stands for, for the
 // hover text on a feed row's atom. Unknown symbols name themselves.
 func elementCategory(symbol string) string {
-	for category, el := range categoryElements {
-		if el.Symbol == symbol {
-			return category
-		}
+	if name, ok := symbolNames[symbol]; ok {
+		return name
 	}
 	return symbol
 }

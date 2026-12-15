@@ -101,6 +101,8 @@
         .compound { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--cream); }
         .compound .malecule { width: 100%; height: auto; display: block; }
         .compound-formula { display: flex; flex-direction: column; gap: 3px; }
+        .compound > a { font-size: 12.5px; font-weight: 500; color: var(--blue); }
+        .compound > a:hover { text-decoration: underline; text-underline-offset: 2px; }
         .compound-formula .k { font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink-light); }
         .formula { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--ink); word-break: break-all; }
         .prov a.v:hover, .parents a:hover, .id-line a.v:hover, .cites a:hover, .note a:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -359,7 +361,7 @@
                 <div class="ids">
                     <div class="id-line"><span class="k">SHA-256</span><span class="v">{{.SHA256}}</span></div>
                     {{if .SourceURL}}<div class="id-line"><span class="k">URL</span><a class="v" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer">{{.SourceURL}}</a></div>{{end}}
-                    {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span><span class="v">{{.Formula}}</span></div>{{end}}
+                    {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
                 </div>
                 {{if .DetectedBy}}<p class="cites">Also flagged by {{range $i, $c := .DetectedBy}}{{if $i}}, {{end}}{{if $c.URL}}<a href="{{$c.URL}}" target="_blank" rel="noopener noreferrer">{{$c.Source}}</a>{{else}}{{$c.Source}}{{end}}{{with $c.Note}} ({{.}}){{end}}{{end}}{{with .MoreSources}} {{.}}{{end}}.</p>{{end}}
             </div>
@@ -379,6 +381,7 @@
                     <span class="k">Malecule</span>
                     <span class="formula">{{.Formula}}</span>
                 </div>
+                {{with .ShapeURL}}<a href="{{.}}">Same shape ›</a>{{end}}
             </div>
             {{end}}
             {{range .ShortProv}}
