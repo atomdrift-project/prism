@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -311,5 +313,54 @@ func TestFoldedListRowAndResultSwitcherTemplates(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), `aria-label="Files in this release"`) {
 		t.Error("single-file detail page unexpectedly rendered the release switcher")
+	}
+}
+
+func TestFoldReleaseRowsStableAcrossInputOrders(t *testing.T) {
+	mk := func(sha, purl, ver, fn string, age time.Duration, sources []string) feedRow {
+		r := hostileRow(sha, "python", "whl", "O(Xe)", "pkg", age)
+		r.PURLBase = purl
+		r.Version = ver
+		r.Filename = fn
+		r.Sources = sources
+		return r
+	}
+	// Two artifacts of one release with identical timestamp and filename (must
+	// tie-break exemplar by SHA-256), plus two other releases sharing the same
+	// timestamp.
+	srcCap := make([]string, 1, 4)
+	srcCap[0] = "pypi"
+	base := []feedRow{
+		mk(shaN(3), "pkg:pypi/alpha", "1.0.0", "same.whl", time.Hour, srcCap),
+		mk(shaN(1), "pkg:pypi/alpha", "1.0.0", "same.whl", time.Hour, []string{"osv"}),
+		mk(shaN(4), "pkg:pypi/beta", "1.0.0", "beta-1.0.0.whl", time.Hour, []string{"pypi"}),
+		mk(shaN(2), "pkg:pypi/gamma", "1.0.0", "gamma-1.0.0.whl", time.Hour, []string{"pypi"}),
+	}
+	fingerprint := func(rows []feedRow) string {
+		var sb strings.Builder
+		for _, r := range rows {
+			sb.WriteString(r.SHA256[:4] + ":" + strings.Join(r.Sources, "+") + "[")
+			for _, a := range r.Artifacts {
+				sb.WriteString(a.SHA256[:4] + ",")
+			}
+			sb.WriteString("];")
+		}
+		return sb.String()
+	}
+
+	wantRows := foldReleaseRows(base)
+	want := fingerprint(wantRows)
+	// Confirm input Sources backing array was not mutated by folding.
+	if len(srcCap) != 1 || srcCap[:cap(srcCap)][1] != "" {
+		t.Errorf("foldReleaseRows mutated input Sources backing array: %q", srcCap[:cap(srcCap)])
+	}
+
+	rng := rand.New(rand.NewPCG(7, 13))
+	for trial := range 20 {
+		perm := slices.Clone(base)
+		rng.Shuffle(len(perm), func(i, j int) { perm[i], perm[j] = perm[j], perm[i] })
+		if got := fingerprint(foldReleaseRows(perm)); got != want {
+			t.Fatalf("trial %d produced different folded order:\n got: %s\nwant: %s", trial, got, want)
+		}
 	}
 }

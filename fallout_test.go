@@ -2,6 +2,7 @@ package main
 
 import (
 	"html/template"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1118,5 +1119,84 @@ func TestFalloutGraded(t *testing.T) {
 					tc.class, tc.level, tc.labelBad, tc.accusers, tc.sens, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestBuildFalloutViewStableAcrossInputOrders confirms that Fallout day bands,
+// lead-wave selection, wave exemplars, wave members, singles, and ribbons are
+// completely independent of input row order — even when timestamps, wave sizes,
+// downloads, and heat tie.
+func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
+	// Two equal-sized waves on the same day with identical timestamps and
+	// downloads/heat, plus equal-timestamp singles.
+	var base []feedRow
+	for i := range 3 {
+		r := hostileRow(shaN(byte(i)), "javascript", "npm", "O(CCa)", "wave-a-"+string(rune('a'+i)), time.Hour)
+		r.PURLBase = "pkg:npm/wave-a-" + string(rune('a'+i))
+		r.Version = "1.0.0"
+		base = append(base, r)
+	}
+	for i := range 3 {
+		r := hostileRow(shaN(byte(3+i)), "python", "whl", "O(Xe)", "wave-b-"+string(rune('a'+i)), time.Hour)
+		r.PURLBase = "pkg:pypi/wave-b-" + string(rune('a'+i))
+		r.Version = "1.0.0"
+		base = append(base, r)
+	}
+	for i := range 4 {
+		r := hostileRow(shaN(byte(6+i)), "javascript", "npm", "H(Ex)", "single-"+string(rune('a'+i)), time.Hour)
+		r.PURLBase = "pkg:npm/single-" + string(rune('a'+i))
+		r.Version = "1.0.0"
+		base = append(base, r)
+	}
+	// One slightly newer wave of the same size (3) should always win Lead.
+	for i := range 3 {
+		r := hostileRow(shaN(byte(10+i)), "go", "zip", "O(Ca)", "wave-newest-"+string(rune('a'+i)), 30*time.Minute)
+		r.PURLBase = "pkg:golang/example.com/newest-" + string(rune('a'+i))
+		r.Version = "1.0.0"
+		base = append(base, r)
+	}
+
+	fingerprint := func(v falloutView) string {
+		var sb strings.Builder
+		for _, d := range v.Days {
+			sb.WriteString(d.ID + ":")
+			for _, r := range d.Rows {
+				sb.WriteString(r.SHA256[:4])
+				if r.Lead {
+					sb.WriteString("*L")
+				}
+				if r.Ribbon != "" {
+					sb.WriteString("[" + r.Ribbon + "]")
+				}
+				if len(r.Members) > 0 {
+					sb.WriteString("(")
+					for _, m := range r.Members {
+						sb.WriteString(m.SHA256[:4] + ",")
+					}
+					sb.WriteString(")")
+				}
+				sb.WriteString(";")
+			}
+		}
+		return sb.String()
+	}
+
+	wantView := falloutTestView(base, falloutTestNow, "")
+	if len(wantView.Days) != 1 || len(wantView.Days[0].Rows) == 0 {
+		t.Fatalf("unexpected view: %+v", wantView)
+	}
+	if got := wantView.Days[0].Rows[0].Package; !strings.HasPrefix(got, "wave-newest-") {
+		t.Errorf("lead wave = %q, want newest wave when wave sizes tie", got)
+	}
+	want := fingerprint(wantView)
+
+	rng := rand.New(rand.NewPCG(42, 99))
+	for trial := range 20 {
+		perm := slices.Clone(base)
+		rng.Shuffle(len(perm), func(i, j int) { perm[i], perm[j] = perm[j], perm[i] })
+		got := fingerprint(falloutTestView(perm, falloutTestNow, ""))
+		if got != want {
+			t.Fatalf("trial %d produced different fallout order:\n got: %s\nwant: %s", trial, got, want)
+		}
 	}
 }

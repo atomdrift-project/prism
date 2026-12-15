@@ -3417,7 +3417,33 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		}
 		out.rows = append(out.rows, row)
 	}
+	sortFeedRows(out.rows)
 	return out, nil
+}
+
+// sortFeedRows orders feed rows newest first, breaking equal-timestamp ties
+// deterministically by SHA-256 (and filename when digests are absent in tests)
+// so refreshes, head splices, and full rebuilds never permute rows.
+func sortFeedRows(rows []feedRow) {
+	slices.SortStableFunc(rows, func(a, b feedRow) int {
+		return cmp.Or(
+			b.AnalyzedAt.Compare(a.AnalyzedAt),
+			cmp.Compare(a.SHA256, b.SHA256),
+			cmp.Compare(a.Filename, b.Filename),
+		)
+	})
+}
+
+// sortCachedFeedSamples orders cached snapshot rows by the same total order as
+// sortFeedRows (CreatedAt descending, then SHA-256 ascending).
+func sortCachedFeedSamples(rows []cachedFeedSample) {
+	slices.SortStableFunc(rows, func(a, b cachedFeedSample) int {
+		return cmp.Or(
+			b.CreatedAt.Compare(a.CreatedAt),
+			cmp.Compare(a.SHA256, b.SHA256),
+			cmp.Compare(a.Filename, b.Filename),
+		)
+	})
 }
 
 // sightedClasses are the atomscan classes at which a threat feed's citation
@@ -3753,15 +3779,32 @@ func spliceFeedHead(ctx context.Context, a *feedQueryArgs, now time.Time) (bool,
 }
 
 // spliceFeedRows is head, every row created at or after since, followed by
-// the rows of old created before it. capped trims the result to feedLimit,
-// the length a view read without a window holds.
+// the rows of old created before it, ordered canonically (newest CreatedAt
+// first, then SHA-256) so head splices match full rebuilds even when
+// concurrent writers interleave sample IDs and timestamps. capped trims the
+// result to feedLimit, the length a view read without a window holds.
 func spliceFeedRows(head, old []cachedFeedSample, since time.Time, capped bool) []cachedFeedSample {
-	rows := slices.Grow(head, len(old))
-	for i := range old {
-		if old[i].CreatedAt.Before(since) {
-			rows = append(rows, old[i])
+	inHead := make(map[string]bool, len(head))
+	rows := make([]cachedFeedSample, 0, len(head)+len(old))
+	for i := range head {
+		if sha := head[i].SHA256; sha != "" {
+			if inHead[sha] {
+				continue
+			}
+			inHead[sha] = true
 		}
+		rows = append(rows, head[i])
 	}
+	for i := range old {
+		if !old[i].CreatedAt.Before(since) {
+			continue
+		}
+		if sha := old[i].SHA256; sha != "" && inHead[sha] {
+			continue
+		}
+		rows = append(rows, old[i])
+	}
+	sortCachedFeedSamples(rows)
 	if capped && len(rows) > feedLimit {
 		rows = rows[:feedLimit]
 	}

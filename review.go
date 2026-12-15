@@ -118,6 +118,6 @@ func reviewRows(rows []feedRow, week falloutWeek, feedsOnly bool) []feedRow {
 			out = append(out, row)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b feedRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+	sortFeedRows(out)
 	return out
 }

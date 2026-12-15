@@ -2,8 +2,10 @@ package main
 
 import (
 	"html/template"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -464,6 +466,69 @@ func TestReviewMarks(t *testing.T) {
 					t.Errorf("%s row: want %q and no %q in\n%s", tc.name, tc.want, tc.not, got)
 				}
 			})
+		}
+	}
+}
+
+// TestLatestMalwareStableOrder confirms the frontpage Malware preview is a
+// deterministic prefix of /malware even when rows share timestamps or arrive in
+// different snapshot orders.
+func TestLatestMalwareStableOrder(t *testing.T) {
+	oldFeed, oldStale := feedCache, feedStaleCache
+	feedCache = openNullCache[cachedFeedSnapshot]("test malware order cache")
+	feedStaleCache = nil
+	t.Cleanup(func() { feedCache, feedStaleCache = oldFeed, oldStale })
+
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	mk := func(sha, purl, ver, fn string, age time.Duration) cachedFeedSample {
+		return cachedFeedSample{
+			SHA256:         sha,
+			PURLBase:       purl,
+			Version:        ver,
+			Filename:       fn,
+			Classification: "hostile",
+			LabelBad:       true,
+			CreatedAt:      now.Add(-age),
+		}
+	}
+	base := []cachedFeedSample{
+		mk(shaN(0), "", "", "newest.bin", 10*time.Minute),
+		mk(shaN(5), "", "", "tie-c.html", 30*time.Minute),
+		mk(shaN(3), "", "", "tie-a.html", 30*time.Minute),
+		mk(shaN(4), "", "", "tie-b.html", 30*time.Minute),
+		mk(shaN(6), "pkg:pypi/asyn-scan", "1.4.3", "asyn_scan-1.4.3.tar.gz", 60*time.Minute),
+		mk(shaN(2), "pkg:pypi/asyn-scan", "1.4.3", "asyn_scan-1.4.3-py3-none-any.whl", 60*time.Minute),
+		mk(shaN(7), "pkg:npm/%40linzumi/cli", "1.0.230", "cli-1.0.230.tgz", 60*time.Minute),
+	}
+
+	args := malwareArgs(false)
+	key := feedCacheKey(&args)
+	var want []string
+	rng := rand.New(rand.NewPCG(11, 29))
+	for trial := range 15 {
+		perm := slices.Clone(base)
+		rng.Shuffle(len(perm), func(i, j int) { perm[i], perm[j] = perm[j], perm[i] })
+		snap := cachedFeedSnapshot{GeneratedAt: now, Rows: perm}
+		if err := feedCache.Set(t.Context(), key, snap); err != nil {
+			t.Fatal(err)
+		}
+		gotRows := latestMalware(t.Context())
+		if len(gotRows) != homeRows {
+			t.Fatalf("trial %d: got %d rows, want %d", trial, len(gotRows), homeRows)
+		}
+		// Must match the exact top homeRows of /malware.
+		pageRows := foldReleaseRows(malwareRows(feedRowsFromSnapshot(snap), sensDefault))
+		var got []string
+		for i := range gotRows {
+			if gotRows[i].SHA256 != pageRows[i].SHA256 {
+				t.Fatalf("trial %d row %d: home %s != malware page %s", trial, i, gotRows[i].SHA256, pageRows[i].SHA256)
+			}
+			got = append(got, gotRows[i].SHA256)
+		}
+		if trial == 0 {
+			want = got
+		} else if !slices.Equal(got, want) {
+			t.Fatalf("trial %d: order changed:\n got: %v\nwant: %v", trial, got, want)
 		}
 	}
 }

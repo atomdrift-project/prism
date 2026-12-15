@@ -138,7 +138,8 @@ func latestFallout(ctx context.Context, now time.Time) []falloutRow {
 	return rows
 }
 
-// latestMalware returns the first homeRows folded releases of the Malware page.
+// latestMalware returns the first homeRows folded releases of the Malware page,
+// in the exact order that page shows them.
 func latestMalware(ctx context.Context) []feedRow {
 	args := malwareArgs(false)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
@@ -146,42 +147,19 @@ func latestMalware(ctx context.Context) []feedRow {
 		logger.Warn("home: malware unavailable", "error", err)
 		return nil
 	}
-	// Pick the first homeRows distinct releases before converting them: the
-	// list is long, the card short, and the cached rows are shared, so they
-	// are copied, never filtered in place. Every artifact sharing a picked
-	// release key rides along so the folded count matches /malware.
-	pickedKeys := make(map[string]bool, homeRows)
-	kept := make([]cachedFeedSample, 0, homeRows*2)
-	distinct := 0
-	for i := range snapshot.Rows {
-		row := &snapshot.Rows[i]
-		if !sensDefault.admitsMalware(row.LabelBad, row.FiresAt) {
-			continue
-		}
-		key := releaseKey(row.PURLBase, row.Version)
-		if key != "" && pickedKeys[key] {
-			kept = append(kept, *row)
-			continue
-		}
-		if distinct == homeRows {
-			if len(pickedKeys) == 0 {
-				break
-			}
-			continue
-		}
-		if key != "" {
-			pickedKeys[key] = true
-		}
-		kept = append(kept, *row)
-		distinct++
+	rows := foldReleaseRows(malwareRows(feedRowsFromSnapshot(snapshot), sensDefault))
+	if len(rows) > homeRows {
+		rows = rows[:homeRows]
 	}
-	snapshot.Rows = kept
-	return foldReleaseRows(feedRowsFromSnapshot(snapshot))
+	return rows
 }
 
-// malwareRows keeps the Malware rows that clear sens, in place.
+// malwareRows keeps the Malware rows that clear sens, sorted newest first with
+// deterministic SHA-256 tie-breaking.
 func malwareRows(rows []feedRow, sens sensitivity) []feedRow {
-	return slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt) })
+	kept := slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt) })
+	sortFeedRows(kept)
+	return kept
 }
 
 func handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -372,7 +350,9 @@ func newPackageView(base, version string, all, shown []feedRow) *packageView {
 	if len(counts) < 2 {
 		return v
 	}
-	newest := slices.SortedFunc(maps.Keys(counts), func(a, b string) int { return compareVersions(b, a) })
+	newest := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+		return cmp.Or(compareVersions(b, a), cmp.Compare(b, a))
+	})
 	newest = newest[:min(versionPills, len(newest))]
 	if version != "" && counts[version] > 0 && !slices.Contains(newest, version) {
 		newest = append(newest, version)

@@ -858,6 +858,7 @@ func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerif
 			out = append(out, *row)
 		}
 	}
+	sortFeedRows(out)
 	return out
 }
 
@@ -991,9 +992,7 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 		rest := make([]falloutRow, 0, len(waves)+len(singles))
 		rest = append(rest, waves...)
 		rest = append(rest, singles...)
-		slices.SortStableFunc(rest, func(a, b falloutRow) int {
-			return cmp.Compare(b.AnalyzedAt.UnixNano(), a.AnalyzedAt.UnixNano())
-		})
+		sortFalloutRows(rest)
 		bandRows = append(bandRows, rest...)
 		if len(bandRows) == 0 {
 			continue
@@ -1050,7 +1049,7 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 			rem = append(rem, members...)
 			continue
 		}
-		slices.SortStableFunc(members, func(a, b feedRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+		sortFeedRows(members)
 		// The exemplar names the wave; the wave is as recent as its newest
 		// catch.
 		ex := waveExemplar(members, heat)
@@ -1088,7 +1087,7 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 			}
 			continue
 		}
-		slices.SortStableFunc(members, func(a, b feedRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+		sortFeedRows(members)
 		ex := waveExemplar(members, heat)
 		ex.AnalyzedAt, ex.AnalyzedDate = members[0].AnalyzedAt, members[0].AnalyzedDate
 		// Title a same-package wave by its package name rather than pinning a
@@ -1105,9 +1104,30 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		})
 	}
 
-	slices.SortStableFunc(waves, func(a, b falloutRow) int { return cmp.Compare(b.WaveSize, a.WaveSize) })
-	slices.SortStableFunc(singles, func(a, b falloutRow) int { return b.AnalyzedAt.Compare(a.AnalyzedAt) })
+	slices.SortStableFunc(waves, func(a, b falloutRow) int {
+		return cmp.Or(
+			cmp.Compare(b.WaveSize, a.WaveSize),
+			b.AnalyzedAt.Compare(a.AnalyzedAt),
+			cmp.Compare(a.WaveLabel, b.WaveLabel),
+			cmp.Compare(a.SHA256, b.SHA256),
+		)
+	})
+	sortFalloutRows(singles)
 	return waves, singles
+}
+
+// sortFalloutRows orders fallout rows newest first, breaking ties
+// deterministically by SHA-256 and wave label so refreshes never shuffle rows
+// that share a timestamp.
+func sortFalloutRows(rows []falloutRow) {
+	slices.SortStableFunc(rows, func(a, b falloutRow) int {
+		return cmp.Or(
+			b.AnalyzedAt.Compare(a.AnalyzedAt),
+			cmp.Compare(a.SHA256, b.SHA256),
+			cmp.Compare(a.WaveLabel, b.WaveLabel),
+			cmp.Compare(a.Filename, b.Filename),
+		)
+	})
 }
 
 // falloutWaveKey is what one campaign's catches share: where they were
@@ -1222,17 +1242,30 @@ func waveExemplar(members []feedRow, heat func(*feedRow) float64) feedRow {
 		}
 	}
 	best := pool[0]
+	bestHeat := heat(&members[best])
 	for _, i := range pool[1:] {
-		switch {
-		case members[i].Downloads > members[best].Downloads:
-			best = i
-		case members[i].Downloads == members[best].Downloads && heat(&members[i]) > heat(&members[best]):
-			best = i
-		default:
-			// members[best] stands.
+		candHeat := heat(&members[i])
+		if betterWaveExemplar(&members[i], &members[best], candHeat, bestHeat) {
+			best, bestHeat = i, candHeat
 		}
 	}
 	return members[best]
+}
+
+// betterWaveExemplar reports whether a outranks b as a wave's exemplar:
+// top-downloaded first, then highest heat, then newest timestamp, then lowest
+// SHA-256 so the choice is independent of input order.
+func betterWaveExemplar(a, b *feedRow, heatA, heatB float64) bool {
+	if a.Downloads != b.Downloads {
+		return a.Downloads > b.Downloads
+	}
+	if heatA != heatB {
+		return heatA > heatB
+	}
+	if !a.AnalyzedAt.Equal(b.AnalyzedAt) {
+		return a.AnalyzedAt.After(b.AnalyzedAt)
+	}
+	return a.SHA256 < b.SHA256
 }
 
 // normalizeFalloutIdentity rescues rows whose leading identity is a hash:

@@ -78,4 +78,29 @@ func TestSpliceFeedRows(t *testing.T) {
 	if got := spliceFeedRows(head, long, since, false); len(got) != feedLimit+len(head) {
 		t.Errorf("windowed splice = %d rows, want %d", len(got), feedLimit+len(head))
 	}
+
+	// Concurrent writers can interleave sample IDs and CreatedAt timestamps, and
+	// batch ingests share identical timestamps. Splicing must produce the same
+	// canonical (CreatedAt DESC, SHA256 ASC) order as a full rebuild and never
+	// duplicate a SHA present in both head and old.
+	tSame := since.Add(5 * time.Minute)
+	interleavedHead := []cachedFeedSample{
+		row(shaN(3), tSame),
+		row(shaN(1), tSame),
+		row(shaN(2), since.Add(20*time.Minute)),
+	}
+	interleavedOld := []cachedFeedSample{
+		row(shaN(1), since.Add(-time.Second)), // overlaps SHA in head
+		row(shaN(5), since.Add(-10*time.Minute)),
+		row(shaN(4), since.Add(-2*time.Minute)),
+	}
+	spliced := spliceFeedRows(interleavedHead, interleavedOld, since, false)
+	var gotSHAs []string
+	for i := range spliced {
+		gotSHAs = append(gotSHAs, spliced[i].SHA256)
+	}
+	wantSHAs := []string{shaN(2), shaN(1), shaN(3), shaN(4), shaN(5)}
+	if !slices.Equal(gotSHAs, wantSHAs) {
+		t.Errorf("spliced order = %v, want %v", gotSHAs, wantSHAs)
+	}
 }

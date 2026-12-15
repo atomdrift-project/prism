@@ -70,9 +70,9 @@ func releaseKey(purlBase, version string) string {
 }
 
 // foldReleaseRows collapses feed rows that share an exact versioned PURL
-// (PURLBase + Version) into one row per release, keeping the order of first
-// appearance. Single-artifact releases and rows without a versioned PURL pass
-// through unchanged.
+// (PURLBase + Version) into one row per release, sorted newest first with
+// deterministic SHA-256 tie-breaking. Single-artifact releases and rows
+// without a versioned PURL pass through unchanged.
 func foldReleaseRows(rows []feedRow) []feedRow {
 	if len(rows) < 2 {
 		return rows
@@ -107,6 +107,7 @@ func foldReleaseRows(rows []feedRow) []feedRow {
 		}
 		out = append(out, foldReleaseGroup(g))
 	}
+	sortFeedRows(out)
 	return out
 }
 
@@ -121,6 +122,8 @@ func foldReleaseGroup(group []feedRow) feedRow {
 		}
 	}
 	rep := group[best]
+	rep.Sources = slices.Clone(rep.Sources)
+	rep.Feeds = slices.Clone(rep.Feeds)
 	for i := range group {
 		r := &group[i]
 		if r.AnalyzedAt.After(rep.AnalyzedAt) {
@@ -155,6 +158,8 @@ func foldReleaseGroup(group []feedRow) feedRow {
 			}
 		}
 	}
+	slices.Sort(rep.Sources)
+	slices.Sort(rep.Feeds)
 
 	// Order artifacts with the representative first, then the rest by filename
 	// and digest so the chip bar stays deterministic across renders.
@@ -219,7 +224,10 @@ func betterReleaseExemplar(a, b *feedRow) bool {
 	if !a.AnalyzedAt.Equal(b.AnalyzedAt) {
 		return a.AnalyzedAt.After(b.AnalyzedAt)
 	}
-	return a.Filename < b.Filename
+	if a.Filename != b.Filename {
+		return a.Filename < b.Filename
+	}
+	return a.SHA256 < b.SHA256
 }
 
 // firesRank orders atomscan levels strictest-first (0..N, then nil/unmeasured,
