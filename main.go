@@ -984,7 +984,10 @@ type storedResult struct {
 }
 
 type feedRow struct {
-	AnalyzedAt     time.Time
+	AnalyzedAt time.Time
+	// Published is when the registry says the release was published, zero
+	// when it gave none; falloutOld compares it with AnalyzedAt, first seen.
+	Published      time.Time
 	Source         string
 	EcosystemURL   string
 	Classification string
@@ -1437,6 +1440,7 @@ type feedDropdowns struct {
 
 type cachedFeedSample struct {
 	CreatedAt      time.Time
+	Published      time.Time // see feedRow
 	SHA256         string
 	Filename       string
 	Classification string
@@ -3282,6 +3286,14 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 			fail(err)
 			return feedFetch{}, err
 		}
+		// The merge keeps only the newest feedLimit rows, and sightings far
+		// outnumber labelled files among the newest. A sighting no sensitivity
+		// admits would fill the page and push out the labelled files behind it
+		// (2026-12-15: 5 of 500 rows survived the filter), so only the ones
+		// the loosest setting admits join.
+		extra = slices.DeleteFunc(extra, func(r store.FeedRow) bool {
+			return !sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt)
+		})
 		for i := range extra {
 			admitted[string(extra[i].SHA256)] = true
 		}
@@ -3535,6 +3547,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			LabelBad:       sample.LabelBad,
 			FiresAt:        sample.FiresAt,
 			Accusers:       sample.Accusers,
+			Published:      sample.Published,
 			URLHost:        sample.URLHost,
 			AnalyzedAt:     sample.CreatedAt,
 			AnalyzedDate:   feedDate(sample.CreatedAt, now),
@@ -3904,6 +3917,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Desc:           row.Desc,
 			Blurb:          row.Blurb,
 			Downloads:      row.Downloads,
+			Published:      row.Published,
 			Why:            row.Why,
 			Conf:           row.Conf,
 			TopTraits:      row.TopTraits,

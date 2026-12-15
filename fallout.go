@@ -548,7 +548,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
 		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers, sensDefault) &&
-			week.holds(row.CreatedAt) &&
+			week.holds(row.CreatedAt) && !falloutOld(row.Published, row.CreatedAt) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
 			n++
@@ -834,7 +834,8 @@ func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerif
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		if week.holds(row.AnalyzedAt) && falloutTraceable(row.PURLBase, row.URLHost) &&
+		if week.holds(row.AnalyzedAt) && !falloutOld(row.Published, row.AnalyzedAt) &&
+			falloutTraceable(row.PURLBase, row.URLHost) &&
 			verified.matches(row.Corroborated) && len(falloutMisses(row, sens)) == 0 {
 			out = append(out, *row)
 		}
@@ -881,6 +882,19 @@ func falloutMisses(r *feedRow, sens sensitivity) []string {
 		misses = append(misses, "off-topic")
 	}
 	return misses
+}
+
+// falloutMaxAge is how long before hopper first saw a release it may have
+// been published and still be a catch. Older ones are samples added to the
+// corpus after the fact, not something the feeds just surfaced.
+const falloutMaxAge = 7 * 24 * time.Hour
+
+// falloutOld reports a release the registry published more than falloutMaxAge
+// before firstSeen. A release the registry gave no date for is not old. Such a
+// catch is neither Fallout nor a near miss for Review, which lists the ones
+// that fall short of the bars, so each list leaves it out.
+func falloutOld(published, firstSeen time.Time) bool {
+	return !published.IsZero() && firstSeen.Sub(published) > falloutMaxAge
 }
 
 // falloutMeter lights today's share of the week's busiest day across the
