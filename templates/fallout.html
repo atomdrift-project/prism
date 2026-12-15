@@ -5,7 +5,7 @@
                         <details class="wave">
                             <summary class="row">
                                 <span class="row-id">
-                                    <span class="row-name">{{template "crit" .Crit}}<span class="wave-name" title="{{.Name}}">{{.Name}}</span><span class="wave-count">{{.WaveSize}} catches</span></span>
+                                    <span class="row-name">{{template "crit" .Crit}}<span class="wave-name" title="{{.Name}}">{{.Name}}</span><svg class="wave-icon" viewBox="0 0 18 14" width="18" height="14" aria-hidden="true" focusable="false"><path d="M1 3q2-2.6 4 0t4 0 4 0 4 0M1 7.5q2-2.6 4 0t4 0 4 0 4 0M1 12q2-2.6 4 0t4 0 4 0 4 0"/></svg><span class="wave-count">{{.WaveSize}} catches</span></span>
                                     <span class="row-hash"><span class="wave-shape" title="Malecule shape">{{.Shape}}</span></span>
                                 </span>
                                 <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
@@ -66,11 +66,14 @@
         .wave-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14.5px; color: var(--ink); }
         .wave-name::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border-right: 1.5px solid var(--ink-soft); border-bottom: 1.5px solid var(--ink-soft); transform: rotate(-45deg); transition: transform 0.2s; }
         .wave[open] .wave-name::before { transform: rotate(45deg); }
+        .wave-icon { flex: none; align-self: center; fill: none; stroke: var(--toxic-muted); stroke-width: 1.6; stroke-linecap: round; }
         .wave-count { flex: none; padding: 0 7px; border: 1px solid var(--toxic-border); border-radius: 999px; background: var(--toxic-dim); color: var(--toxic-dark); font-family: var(--mono); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
-        .wave-shape { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--ink-light); }
+        .wave-shape { min-width: 0; padding-left: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--ink-light); }
         .wave-members { position: relative; margin: 0; padding: 0; list-style: none; }
         .wave-members::before { content: ""; position: absolute; top: 0; bottom: 0; left: 24px; width: 2px; background: var(--toxic-muted); }
         .wave-members .row-id { padding-left: 24px; }
+        /* Stacked, every cell of a row starts at its left edge, so all of it moves clear of the rule. */
+        @media (max-width: 760px) { .wave-members .row { padding-left: 44px; } .wave-members .row-id { padding-left: 0; } }
         .day-side { display: inline-flex; align-items: baseline; gap: 14px; }
         .expand-all { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; }
         .expand-all:hover { text-decoration: underline; text-underline-offset: 2px; }

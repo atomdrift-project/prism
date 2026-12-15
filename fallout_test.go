@@ -704,6 +704,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	for _, want := range []string{
 		// A wave is one row that opens to its catches, each linked.
 		`<details class="wave">`,
+		`<svg class="wave-icon"`,
 		`<span class="wave-count">23 catches</span>`,
 		`<span class="wave-shape" title="Malecule shape">O(CCa)</span>`,
 		`href="/` + testSHAHero + `"`,
