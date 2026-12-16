@@ -637,6 +637,34 @@ func TestCountAccusers(t *testing.T) {
 	}
 }
 
+func TestSummarizeSightingsEarliest(t *testing.T) {
+	sha := bytes.Repeat([]byte{0xab}, 32)
+	digest := hex.EncodeToString(sha)
+	t0 := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	rows := []store.FeedRow{
+		{SHA256: sha, Name: "pkg:npm/evil", Version: "1.2.3", Cited: true},
+	}
+	ledger := map[string][]store.Sighting{
+		digest: {
+			{Subject: digest, Source: "aikido", Claim: "malicious", FirstSeen: t0.Add(3 * time.Hour), PublishedAt: t0.Add(time.Hour)},
+			{Subject: digest, Source: "osm", Claim: "suspicious", FirstSeen: t0.Add(2 * time.Hour)},
+		},
+		"pkg:npm/evil": {
+			// Earlier, but for a vulnerability (not an accusation) and another release — must not pull earliest earlier.
+			{Subject: "pkg:npm/evil", Source: "ghsa", Claim: "vulnerable", PublishedAt: t0.Add(-24 * time.Hour)},
+			{Subject: "pkg:npm/evil", Source: "datadog", Claim: "malicious", Affected: "1.2.4", PublishedAt: t0.Add(-12 * time.Hour)},
+			{Subject: "pkg:npm/evil", Source: "socket", Claim: "malicious", Affected: "*", FirstSeen: t0.Add(30 * time.Minute)},
+		},
+	}
+	got := summarizeSightings(rows, ledger)[string(sha)]
+	if got.accusers != 3 {
+		t.Errorf("accusers = %d, want 3", got.accusers)
+	}
+	if want := t0.Add(30 * time.Minute); !got.earliest.Equal(want) {
+		t.Errorf("earliest = %v, want %v", got.earliest, want)
+	}
+}
+
 // A row with no LLM rationale still says something: what it claims to be,
 // what it does, or where it came from. These are the shapes the firehose
 // carries (galadriel, 2026-12-10).

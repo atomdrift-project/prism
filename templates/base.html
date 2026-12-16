@@ -189,6 +189,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .row-name, .row-hash { min-width: 0; display: flex; align-items: center; gap: 7px; }
         .row-name svg, .row-hash svg { flex: none; }
+        .first-badge { flex: none; padding: 0 5px; border: 1px solid var(--toxic-border); border-radius: 4px; background: var(--toxic-dim); color: var(--toxic-dark); font-family: var(--mono); font-size: 10.5px; font-weight: 600; line-height: 1.5; letter-spacing: 0.02em; white-space: nowrap; }
         .file-link { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); overflow-wrap: anywhere; }
         .file-link:hover, .file-link:hover .nm { text-decoration: underline; text-underline-offset: 2px; }
         /* One line: a long name gives up its middle, keeping version and extension. */
@@ -325,8 +326,13 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             </form>
 {{end}}
 {{define "sighted"}}<svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><title>Sighted by an external threat feed</title><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg>{{end}}
+{{- /* First-seen-here badge for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
+{{define "firstseen"}}<span class="first-badge" title="{{.FirstSeenTip}}">1st<span class="sr-only"> seen here</span></span>{{end}}
 {{- /* A review's ruling beside a row's name: a red flag for bad, a green check for good. Dot is a feedRow. */ -}}
 {{define "reviewed"}}{{if .ReviewedBad}}<svg role="img" aria-label="Reviewed: bad" viewBox="0 0 16 16" width="14" height="14"><title>Reviewed: bad</title><path d="M3.5 1.5v13" stroke="#be123c" stroke-width="1.6" stroke-linecap="round"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4z" fill="#be123c"/></svg>{{else if .ReviewedGood}}<svg role="img" aria-label="Reviewed: good" viewBox="0 0 16 16" width="14" height="14"><title>Reviewed: good</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}{{end}}
+{{- /* One status mark beside a row's name, in priority order: first seen here,
+       review ruling (bad flag or good check), else sighted by an external feed. */ -}}
+{{define "rowmark"}}{{if .FirstSeenHere}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}
@@ -344,7 +350,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                     <li class="row">
                         <span class="row-id">
                             {{- /* A file with no name goes by its short hash, so every row reads alike. */}}
-                            <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "reviewed" .}}{{if .Corroborated}}{{template "sighted"}}{{end}}{{template "rowextra" .}}</span>
+                            <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{template "rowextra" .}}</span>
                             {{- if .Artifacts}}
                             <span class="row-hashes">{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}</span>
                             {{- else}}

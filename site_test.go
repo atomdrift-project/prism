@@ -442,18 +442,78 @@ func TestCSPAllowsTheAPI(t *testing.T) {
 	}
 }
 
-// TestReviewMarks checks that list and preview rows mark a review's ruling —
-// a red flag for bad, a green check for good — and nothing else.
+// TestReviewMarks checks that list and preview rows render at most one status
+// mark in priority order: 1st (caught before any external feed), review ruling
+// (red flag for bad, green check for good), else sighted elsewhere.
 func TestReviewMarks(t *testing.T) {
 	tmpl := parseForTest(t, "home.html")
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name      string
-		row       feedRow
-		want, not string
+		name string
+		row  feedRow
+		want string
+		nots []string
 	}{
-		{"bad", feedRow{ReviewedBad: true}, `aria-label="Reviewed: bad"`, `Reviewed: good`},
-		{"good", feedRow{ReviewedGood: true}, `aria-label="Reviewed: good"`, `Reviewed: bad`},
-		{"unreviewed", feedRow{}, "", `Reviewed:`},
+		{
+			name: "first uncited beats reviewed bad",
+			row:  feedRow{Classification: "hostile", ReviewedBad: true},
+			want: `class="first-badge"`,
+			nots: []string{`Reviewed: bad`, `Sighted elsewhere`},
+		},
+		{
+			name: "first before external sighting beats bad and sighted",
+			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
+			want: `class="first-badge"`,
+			nots: []string{`Reviewed: bad`, `Sighted elsewhere`},
+		},
+		{
+			name: "corpus import never claims first",
+			row:  feedRow{Classification: "hostile", Feed: "bazaar", ReviewedBad: true},
+			want: `aria-label="Reviewed: bad"`,
+			nots: []string{`class="first-badge"`, `Sighted elsewhere`},
+		},
+		{
+			name: "own accusing feed never claims first",
+			row:  feedRow{Classification: "hostile", Feed: "aikido", Feeds: []string{"aikido"}, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
+			want: `aria-label="Sighted elsewhere"`,
+			nots: []string{`class="first-badge"`, `Reviewed:`},
+		},
+		{
+			name: "bad beats sighted when sighted earlier",
+			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
+			want: `aria-label="Reviewed: bad"`,
+			nots: []string{`class="first-badge"`, `Sighted elsewhere`, `Reviewed: good`},
+		},
+		{
+			name: "bad uncorroborated non-hostile",
+			row:  feedRow{ReviewedBad: true},
+			want: `aria-label="Reviewed: bad"`,
+			nots: []string{`class="first-badge"`, `Reviewed: good`, `Sighted elsewhere`},
+		},
+		{
+			name: "sighted alone when unreviewed and not first",
+			row:  feedRow{Classification: "hostile", Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
+			want: `aria-label="Sighted elsewhere"`,
+			nots: []string{`class="first-badge"`, `Reviewed:`},
+		},
+		{
+			name: "good check never claims first",
+			row:  feedRow{Classification: "benign", ReviewedGood: true},
+			want: `aria-label="Reviewed: good"`,
+			nots: []string{`class="first-badge"`, `Reviewed: bad`, `Sighted elsewhere`},
+		},
+		{
+			name: "benign uncited shows no mark",
+			row:  feedRow{Classification: "benign"},
+			want: "",
+			nots: []string{`class="first-badge"`, `Reviewed:`, `Sighted elsewhere`},
+		},
+		{
+			name: "unreviewed",
+			row:  feedRow{},
+			want: "",
+			nots: []string{`class="first-badge"`, `Reviewed:`, `Sighted elsewhere`},
+		},
 	} {
 		for _, def := range []string{"listrow", "homerow"} {
 			t.Run(tc.name+"/"+def, func(t *testing.T) {
@@ -463,8 +523,14 @@ func TestReviewMarks(t *testing.T) {
 				if err := tmpl.ExecuteTemplate(&b, def, row); err != nil {
 					t.Fatalf("execute: %v", err)
 				}
-				if got := b.String(); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
-					t.Errorf("%s row: want %q and no %q in\n%s", tc.name, tc.want, tc.not, got)
+				got := b.String()
+				if tc.want != "" && !strings.Contains(got, tc.want) {
+					t.Errorf("%s row: missing %q in\n%s", tc.name, tc.want, got)
+				}
+				for _, not := range tc.nots {
+					if strings.Contains(got, not) {
+						t.Errorf("%s row: unexpected %q in\n%s", tc.name, not, got)
+					}
 				}
 			})
 		}

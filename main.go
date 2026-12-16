@@ -21,6 +21,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"mime"
 	"mime/multipart"
@@ -997,7 +998,13 @@ type feedRow struct {
 	AnalyzedAt time.Time
 	// Published is when the registry says the release was published, zero
 	// when it gave none; falloutOld compares it with AnalyzedAt, first seen.
-	Published      time.Time
+	Published time.Time
+	// SightedAt is the earliest accusing external sighting's timestamp
+	// (earlier of PublishedAt and FirstSeen), zero when uncited or unknown.
+	SightedAt time.Time
+	// FirstAt is the earliest AnalyzedAt among artifacts folded into this
+	// release row; zero for single-file rows, which use AnalyzedAt directly.
+	FirstAt        time.Time
 	Source         string
 	EcosystemURL   string
 	Classification string
@@ -1108,6 +1115,50 @@ type feedRow struct {
 	// the exact-band rendering path in templates.
 	Threshold float64
 	Class     int
+}
+
+// firstSeenLead is the minimum lead our own analysis must hold over the
+// earliest external sighting to claim "1st", guarding against same-minute
+// ingest ordering when a sample and its sighting arrive together.
+const firstSeenLead = time.Minute
+
+// FirstSeenHere reports whether this hostile catch was discovered here first:
+// either no external threat feed has cited it, or we analyzed it before the
+// earliest external accusing sighting. Samples pulled from a commodity malware
+// corpus or from one of their own accusing threat feeds never claim it. Value
+// receiver on purpose: html/template calls it on non-addressable copies.
+//
+//nolint:gocritic // see above — a pointer receiver breaks template rendering
+func (r feedRow) FirstSeenHere() bool {
+	if r.Classification != "hostile" || r.DualUse || r.ReviewedGood {
+		return false
+	}
+	if feed := strings.ToLower(strings.TrimSpace(r.Feed)); feed != "" {
+		if malwareCorpusFeeds[feed] {
+			return false
+		}
+		if canonical := pkgparse.SightingFeed(feed); canonical != "" && slices.Contains(r.Feeds, canonical) {
+			return false
+		}
+	}
+	if !r.Corroborated {
+		return true
+	}
+	seen := r.FirstAt
+	if seen.IsZero() {
+		seen = r.AnalyzedAt
+	}
+	return !r.SightedAt.IsZero() && !seen.IsZero() && r.SightedAt.Sub(seen) >= firstSeenLead
+}
+
+// FirstSeenTip explains a row's "1st" badge in its title tooltip.
+//
+//nolint:gocritic // value receiver for html/template
+func (r feedRow) FirstSeenTip() string {
+	if !r.Corroborated {
+		return "First seen here — no external threat feed has this sample"
+	}
+	return "First seen here — caught before external threat feeds"
 }
 
 // Title is the most recognizable name for the sample: the marketplace display
@@ -1488,6 +1539,7 @@ type feedDropdowns struct {
 type cachedFeedSample struct {
 	CreatedAt      time.Time
 	Published      time.Time // see feedRow
+	SightedAt      time.Time // see feedRow
 	SHA256         string
 	Filename       string
 	Classification string
@@ -3335,8 +3387,9 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	// admitted holds the rows let in at a class the criticality filter below
 	// would otherwise drop: by the sightings ledger, or for the grade to judge.
 	admitted := map[string]bool{}
+	var sightings map[string]rowSighting
 	if args.sighted {
-		extra, extraTruncated, err := loadSightedRows(ctx, st, &base)
+		extra, extraSightings, extraTruncated, err := loadSightedRows(ctx, st, &base)
 		if err != nil {
 			fail(err)
 			return feedFetch{}, err
@@ -3354,27 +3407,13 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		}
 		rows = mergeFeedRows(rows, extra, unwindowed)
 		truncated = truncated || extraTruncated
+		sightings = extraSightings
 		logger.Debug("feed: sighted rows merged", "sighted", len(extra), "rows", len(rows))
 	}
-	var accusers map[string]int
-	if args.accusers {
-		cq := base
-		cq.Cited, cq.Classes = true, classNames([]int{1})
-		extra, extraTruncated, err := catalogFeedInWindow(ctx, st, &cq)
-		if err != nil {
-			fail(err)
-			return feedFetch{}, err
-		}
-		for i := range extra {
-			admitted[string(extra[i].SHA256)] = true
-		}
-		rows = mergeFeedRows(rows, extra, unwindowed)
-		truncated = truncated || extraTruncated
-		if accusers, err = accuserCounts(ctx, st, rows); err != nil {
-			fail(err)
-			return feedFetch{}, err
-		}
-		logger.Debug("feed: accusers counted", "cited_suspicious", len(extra), "accused", len(accusers), "rows", len(rows))
+	rows, sightings, truncated, err = loadFeedSightings(ctx, st, args, &base, rows, admitted, sightings, truncated, unwindowed)
+	if err != nil {
+		fail(err)
+		return feedFetch{}, err
 	}
 	dbBreaker.success()
 	recordDep(ctx, "hopper-db", "feed", "ok", feedStart)
@@ -3399,7 +3438,12 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		// feed shows is derivable from it, so there is no need to consult (and
 		// churn) the shared per-SHA result cache.
 		row := feedRowFromStore(&rows[i], now)
-		row.Accusers = accusers[string(rows[i].SHA256)]
+		if s, ok := sightings[string(rows[i].SHA256)]; ok {
+			if args.accusers {
+				row.Accusers = s.accusers
+			}
+			row.SightedAt = s.earliest
+		}
 		// Belt-and-suspenders check that the row's class falls into the
 		// requested set even after hopper's SQL filter. The criticality
 		// argument may be a named band ("hostile") or a comparison
@@ -3451,26 +3495,89 @@ func sortCachedFeedSamples(rows []cachedFeedSample) {
 // agrees it is not benign.
 var sightedClasses = []int{1, 2}
 
+// loadFeedSightings merges cited suspicious rows when args.accusers is set and
+// populates sighting summaries (accuser counts and earliest sighting times) for
+// the feed rows.
+func loadFeedSightings(
+	ctx context.Context, st *store.Store, args *feedQueryArgs, base *store.FeedQuery,
+	rows []store.FeedRow, admitted map[string]bool, existing map[string]rowSighting,
+	truncated, unwindowed bool,
+) (merged []store.FeedRow, summaries map[string]rowSighting, outTruncated bool, err error) {
+	if !args.accusers {
+		summaries, err = fillHostileSightings(ctx, st, rows, existing)
+		return rows, summaries, truncated, err
+	}
+	cq := *base
+	cq.Cited, cq.Classes = true, classNames([]int{1})
+	extra, extraTruncated, err := catalogFeedInWindow(ctx, st, &cq)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	for i := range extra {
+		admitted[string(extra[i].SHA256)] = true
+	}
+	merged = mergeFeedRows(rows, extra, unwindowed)
+	summaries, err = sightingSummaries(ctx, st, merged)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	logger.Debug("feed: accusers counted", "cited_suspicious", len(extra), "accused", len(summaries), "rows", len(merged))
+	return merged, summaries, truncated || extraTruncated, nil
+}
+
+// fillHostileSightings queries earliest sighting times for cited hostile rows
+// not already present in existing, so Malware and Firehose can also award
+// "1st" when our analysis preceded external feeds.
+func fillHostileSightings(
+	ctx context.Context, st *store.Store, rows []store.FeedRow, existing map[string]rowSighting,
+) (map[string]rowSighting, error) {
+	var need []store.FeedRow
+	for i := range rows {
+		r := &rows[i]
+		if !r.Cited || (r.Class != "hostile" && r.Reviewed != hopper.ReviewBad) {
+			continue
+		}
+		if _, ok := existing[string(r.SHA256)]; ok {
+			continue
+		}
+		need = append(need, *r)
+	}
+	if len(need) == 0 {
+		return existing, nil
+	}
+	more, err := sightingSummaries(ctx, st, need)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return more, nil
+	}
+	maps.Copy(existing, more)
+	return existing, nil
+}
+
 // loadSightedRows reads the files base selects, minus its label filter, that
 // the sightings ledger cites at sightedClasses and that a malicious or
 // suspicious claim names. Cited alone is not enough: an advisory that calls a
 // release vulnerable cites it too, and a legitimate package with a CVE is not
 // malware. A file hopper labels good stays out whatever names it.
-func loadSightedRows(ctx context.Context, st *store.Store, base *store.FeedQuery) ([]store.FeedRow, bool, error) {
+func loadSightedRows(
+	ctx context.Context, st *store.Store, base *store.FeedQuery,
+) (kept []store.FeedRow, summaries map[string]rowSighting, truncated bool, err error) {
 	q := *base
 	q.Label, q.Cited, q.Classes = "", true, classNames(sightedClasses)
 	rows, truncated, err := catalogFeedInWindow(ctx, st, &q)
 	if err != nil || len(rows) == 0 {
-		return nil, truncated, err
+		return nil, nil, truncated, err
 	}
-	accused, err := accuserCounts(ctx, st, rows)
+	summaries, err = sightingSummaries(ctx, st, rows)
 	if err != nil {
-		return nil, truncated, err
+		return nil, nil, truncated, err
 	}
-	kept := slices.DeleteFunc(rows, func(r store.FeedRow) bool {
-		return r.Label == "good" || accused[string(r.SHA256)] == 0
+	kept = slices.DeleteFunc(rows, func(r store.FeedRow) bool {
+		return r.Label == "good" || summaries[string(r.SHA256)].accusers == 0
 	})
-	return kept, truncated, nil
+	return kept, summaries, truncated, nil
 }
 
 // sightingBatch is how many subjects one ledger read asks about. hopper caps
@@ -3481,11 +3588,18 @@ const (
 	ledgerRowCap  = 4096 // hopper store's ledgerRows
 )
 
-// accuserCounts counts, for each cited row, the distinct sources whose
-// malicious or suspicious claim names its file or its release (see accuses),
-// keyed by raw sha256. An uncited row has no ledger rows to read; a row no
-// claim accuses has no entry.
-func accuserCounts(ctx context.Context, st *store.Store, rows []store.FeedRow) (map[string]int, error) {
+// rowSighting summarizes the accusing sightings for one row: how many distinct
+// sources accused it and the earliest accusing timestamp among them.
+type rowSighting struct {
+	earliest time.Time
+	accusers int
+}
+
+// sightingSummaries queries the sightings ledger for every cited row and
+// returns its accusing source count and earliest accusing timestamp, keyed by
+// raw sha256. An uncited row has no ledger rows to read; a row no claim
+// accuses has no entry.
+func sightingSummaries(ctx context.Context, st *store.Store, rows []store.FeedRow) (map[string]rowSighting, error) {
 	subjects := make([]string, 0, 2*len(rows))
 	for i := range rows {
 		if !rows[i].Cited {
@@ -3514,38 +3628,66 @@ func accuserCounts(ctx context.Context, st *store.Store, rows []store.FeedRow) (
 				"subjects", len(batch), "rows", n)
 		}
 	}
-	return countAccusers(rows, ledger), nil
+	return summarizeSightings(rows, ledger), nil
 }
 
-// countAccusers counts, for each cited row, the distinct sources among ledger
-// whose claim accuses its file or its release, keyed by raw sha256. ledger is
-// keyed by subject, as Store.Sightings returns it.
-func countAccusers(rows []store.FeedRow, ledger map[string][]store.Sighting) map[string]int {
-	counts := make(map[string]int)
+// sightingTime returns when an external sighting was first known: the earlier
+// of the source's PublishedAt and hopper's FirstSeen, or whichever is set.
+func sightingTime(g *store.Sighting) time.Time {
+	switch {
+	case g.PublishedAt.IsZero():
+		return g.FirstSeen
+	case g.FirstSeen.IsZero():
+		return g.PublishedAt
+	case g.PublishedAt.Before(g.FirstSeen):
+		return g.PublishedAt
+	default:
+		return g.FirstSeen
+	}
+}
+
+// summarizeSightings computes, for each cited row, the distinct accusing
+// sources and earliest accusing timestamp among ledger claims, keyed by raw
+// sha256. ledger is keyed by subject, as Store.Sightings returns it.
+func summarizeSightings(rows []store.FeedRow, ledger map[string][]store.Sighting) map[string]rowSighting {
+	out := make(map[string]rowSighting)
 	for i := range rows {
 		r := &rows[i]
 		if !r.Cited {
 			continue
 		}
 		var by []string
-		claims := ledger[hex.EncodeToString(r.SHA256)]
-		for j := range claims {
-			if accuses(&claims[j], "") {
-				by = append(by, claims[j].Source)
-			}
-		}
-		if strings.HasPrefix(r.Name, "pkg:") {
-			claims = ledger[r.Name]
+		var earliest time.Time
+		consider := func(claims []store.Sighting, version string) {
 			for j := range claims {
-				if accuses(&claims[j], r.Version) {
-					by = append(by, claims[j].Source)
+				if !accuses(&claims[j], version) {
+					continue
+				}
+				by = append(by, claims[j].Source)
+				if t := sightingTime(&claims[j]); !t.IsZero() && (earliest.IsZero() || t.Before(earliest)) {
+					earliest = t
 				}
 			}
 		}
+		consider(ledger[hex.EncodeToString(r.SHA256)], "")
+		if strings.HasPrefix(r.Name, "pkg:") {
+			consider(ledger[r.Name], r.Version)
+		}
 		slices.Sort(by)
 		if n := len(slices.Compact(by)); n > 0 {
-			counts[string(r.SHA256)] = n
+			out[string(r.SHA256)] = rowSighting{earliest: earliest, accusers: n}
 		}
+	}
+	return out
+}
+
+// countAccusers counts, for each cited row, the distinct sources among ledger
+// whose claim accuses its file or its release, keyed by raw sha256.
+func countAccusers(rows []store.FeedRow, ledger map[string][]store.Sighting) map[string]int {
+	summaries := summarizeSightings(rows, ledger)
+	counts := make(map[string]int, len(summaries))
+	for k, s := range summaries {
+		counts[k] = s.accusers
 	}
 	return counts
 }
@@ -3629,6 +3771,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			FiresAt:        sample.FiresAt,
 			Accusers:       sample.Accusers,
 			Published:      sample.Published,
+			SightedAt:      sample.SightedAt,
 			URLHost:        sample.URLHost,
 			AnalyzedAt:     sample.CreatedAt,
 			AnalyzedDate:   feedDate(sample.CreatedAt, now),
@@ -4016,6 +4159,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Blurb:          row.Blurb,
 			Downloads:      row.Downloads,
 			Published:      row.Published,
+			SightedAt:      row.SightedAt,
 			Why:            row.Why,
 			Conf:           row.Conf,
 			TopTraits:      row.TopTraits,

@@ -124,8 +124,12 @@ func foldReleaseGroup(group []feedRow) feedRow {
 	rep := group[best]
 	rep.Sources = slices.Clone(rep.Sources)
 	rep.Feeds = slices.Clone(rep.Feeds)
+	firstAt := rep.AnalyzedAt
 	for i := range group {
 		r := &group[i]
+		if !r.AnalyzedAt.IsZero() && (firstAt.IsZero() || r.AnalyzedAt.Before(firstAt)) {
+			firstAt = r.AnalyzedAt
+		}
 		if r.AnalyzedAt.After(rep.AnalyzedAt) {
 			rep.AnalyzedAt = r.AnalyzedAt
 			rep.AnalyzedDate = r.AnalyzedDate
@@ -133,6 +137,9 @@ func foldReleaseGroup(group []feedRow) feedRow {
 		}
 		if r.Corroborated {
 			rep.Corroborated = true
+		}
+		if !r.SightedAt.IsZero() && (rep.SightedAt.IsZero() || r.SightedAt.Before(rep.SightedAt)) {
+			rep.SightedAt = r.SightedAt
 		}
 		if r.ReviewedBad {
 			rep.ReviewedBad = true
@@ -160,6 +167,7 @@ func foldReleaseGroup(group []feedRow) feedRow {
 	}
 	slices.Sort(rep.Sources)
 	slices.Sort(rep.Feeds)
+	rep.FirstAt = firstAt
 
 	// Order artifacts with the representative first, then the rest by filename
 	// and digest so the chip bar stays deterministic across renders.
