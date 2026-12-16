@@ -1124,6 +1124,9 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		// catch.
 		ex := waveExemplar(members, heat)
 		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
+		if heading := waveHeading(members, &ex); heading != "" {
+			ex.Label = heading
+		}
 		waves = append(waves, falloutRow{
 			feedRow:        ex,
 			WaveLabel:      waveShape(ex.Shape),
@@ -1160,10 +1163,8 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		sortFeedRows(members)
 		ex := waveExemplar(members, heat)
 		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
-		// Title a same-package wave by its package name rather than pinning a
-		// single version in the summary header.
-		if title := ex.Title(); title != "" && !hexWall(title) {
-			ex.Label = title
+		if heading := waveHeading(members, &ex); heading != "" {
+			ex.Label = heading
 		}
 		waves = append(waves, falloutRow{
 			feedRow:        ex,
@@ -1283,6 +1284,48 @@ func falloutHeat(row *feedRow, ecoCount, formulaCount map[string]int, poolSize i
 		score++
 	}
 	return score
+}
+
+// waveMemberName returns a row's display name without its version, skipping
+// bare hash names.
+func waveMemberName(r *feedRow) string {
+	for _, cand := range []string{r.RegistryTitle, r.Package, r.Filename} {
+		if cand != "" && !isHashName(cand) && !hexWall(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
+// waveHeading titles a collapsed wave without pinning a version number: when
+// every member belongs to one package (PURL), it shows just that package name;
+// when a wave spans multiple packages, it shows "<oldest> and friends" using
+// the oldest named catch in the wave.
+func waveHeading(members []feedRow, ex *feedRow) string {
+	pkgs := make(map[string]struct{}, len(members))
+	for i := range members {
+		if id := cmp.Or(members[i].PURLBase, members[i].Package, members[i].RegistryTitle); id != "" {
+			pkgs[id] = struct{}{}
+		}
+	}
+	if len(pkgs) <= 1 {
+		return waveMemberName(ex)
+	}
+	oldestIdx := -1
+	for i := range members {
+		if waveMemberName(&members[i]) == "" {
+			continue
+		}
+		if oldestIdx < 0 ||
+			members[i].AnalyzedAt.Before(members[oldestIdx].AnalyzedAt) ||
+			(members[i].AnalyzedAt.Equal(members[oldestIdx].AnalyzedAt) && members[i].SHA256 < members[oldestIdx].SHA256) {
+			oldestIdx = i
+		}
+	}
+	if oldestIdx < 0 {
+		return waveMemberName(ex)
+	}
+	return waveMemberName(&members[oldestIdx]) + " and friends"
 }
 
 // waveExemplar picks the member that titles the wave: among members with a

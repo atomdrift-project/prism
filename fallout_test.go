@@ -141,6 +141,9 @@ func TestBuildFalloutViewWaves(t *testing.T) {
 	if wave.Package != "squat-c" {
 		t.Errorf("wave exemplar = %q, want the top-downloaded squat-c", wave.Package)
 	}
+	if wave.Name() != "squat-a and friends" {
+		t.Errorf("wave heading = %q, want %q", wave.Name(), "squat-a and friends")
+	}
 	if single := today.Rows[1]; single.Ecosystem != "aur" || single.IsWave() {
 		t.Errorf("second row must be the aur single, got %q (wave=%v)", single.Ecosystem, single.IsWave())
 	}
@@ -594,6 +597,53 @@ func TestFalloutWaveKey(t *testing.T) {
 	}
 	if r := npm("O"); falloutWaveKey(&r) == "" {
 		t.Error("a bare O is an objective and waves")
+	}
+}
+
+func TestFalloutWaveHeading(t *testing.T) {
+	mk := func(id byte, pkg, ver, formula string, age time.Duration) feedRow {
+		r := hostileRow(shaN(id), "javascript", "javascript", formula, pkg, age)
+		r.PURLBase = "pkg:npm/" + pkg
+		r.Version = ver
+		return r
+	}
+
+	// One PURL across multiple versions: show just the name, no version.
+	samePURL := []feedRow{
+		mk(1, "gs-uitk-string-utils", "4.999.999", "O(Eu)H(CmDb)", 5*time.Hour),
+		mk(2, "gs-uitk-string-utils", "6.999.999", "O(Eu)H(CmDb)", 3*time.Hour),
+		mk(3, "gs-uitk-string-utils", "20.999.999", "O(Eu)H(CmDb)", time.Hour),
+	}
+	waves, _ := splitWaves(samePURL, nil, nil, len(samePURL))
+	if len(waves) != 1 || waves[0].Name() != "gs-uitk-string-utils" {
+		t.Fatalf("same-PURL wave heading = %q (n=%d), want %q", waves[0].Name(), len(waves), "gs-uitk-string-utils")
+	}
+
+	// Multiple PURLs in one shape wave: "<oldest> and friends" without version,
+	// even when a newer member has higher downloads.
+	multiPURL := []feedRow{
+		mk(1, "gs-uitk-string-utils", "4.999.999", "O(Eu)H(CmDb)", 6*time.Hour),
+		func() feedRow {
+			r := mk(2, "gs-uitk-array-utils", "6.999.999", "O(Eu)H(CmDb)", 2*time.Hour)
+			r.Downloads = 5000
+			return r
+		}(),
+		mk(3, "gs-uitk-date-utils", "9.999.999", "O(Eu)H(CmDb)", time.Hour),
+	}
+	waves, _ = splitWaves(multiPURL, nil, nil, len(multiPURL))
+	if len(waves) != 1 || waves[0].Name() != "gs-uitk-string-utils and friends" {
+		t.Fatalf("multi-PURL wave heading = %q (n=%d), want %q", waves[0].Name(), len(waves), "gs-uitk-string-utils and friends")
+	}
+
+	// Same-package burst (no objective shape): just the name, no version.
+	burst := []feedRow{
+		mk(1, "burst-pkg", "1.0.1", "", 4*time.Hour),
+		mk(2, "burst-pkg", "1.0.2", "", 2*time.Hour),
+		mk(3, "burst-pkg", "1.0.3", "", time.Hour),
+	}
+	waves, _ = splitWaves(burst, nil, nil, len(burst))
+	if len(waves) != 1 || waves[0].Name() != "burst-pkg" {
+		t.Fatalf("package-burst wave heading = %q (n=%d), want %q", waves[0].Name(), len(waves), "burst-pkg")
 	}
 }
 
