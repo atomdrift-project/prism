@@ -63,27 +63,6 @@
         :root { --wave: #0284c7; --wave-ink: #0369a1; --wave-tint: #f0f9ff; --wave-border: #bae6fd; --wave-bg: #f3f5f8; --wave-bg-hover: #e8eef6; --wave-rule: #e2e8f0; }
         .cols, .row { grid-template-columns: minmax(0, 1.3fr) 96px minmax(0, 1fr) 76px; }
         .control-card > :last-child { border-bottom: 0; }
-        /* Seven-day Mon–Sun activity strip: proportional bars + jump links to each day card. */
-        .week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--rule); background: #ffffff; }
-        .wday { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 7px; border: 1px solid var(--rule); border-radius: 6px; background: var(--cream); color: var(--ink-soft); transition: border-color 0.15s, background 0.15s; }
-        .wday-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
-        .wday-num { font-family: var(--mono); font-size: 11px; font-weight: 500; opacity: 0.75; }
-        .wday-bar { display: block; width: 100%; height: 28px; }
-        .wday-track { fill: var(--rule); }
-        .wday-fill { fill: var(--toxic-muted); opacity: 0.65; transition: opacity 0.15s; }
-        .wday-count { font-family: var(--mono); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; color: var(--ink); }
-        a.wday { background: #ffffff; color: var(--ink-mid); }
-        a.wday:hover { border-color: var(--blue); color: var(--ink); }
-        a.wday:hover .wday-fill { opacity: 1; }
-        .wday.is-empty .wday-count { color: var(--ink-light); font-weight: 400; }
-        .wday.is-future { opacity: 0.48; border-style: dashed; background: #ffffff; }
-        .wday.is-future .wday-count { color: var(--ink-light); font-weight: 400; }
-        .wday.is-today { border-color: var(--ink); background: var(--ink); color: #ffffff; }
-        .wday.is-today .wday-num { color: #a1a1aa; opacity: 1; }
-        .wday.is-today .wday-track { fill: #27272a; }
-        .wday.is-today .wday-fill { fill: var(--toxic); opacity: 1; }
-        .wday.is-today .wday-count { color: var(--toxic); }
-        a.wday.is-today:hover { border-color: var(--toxic-muted); color: #ffffff; }
         /* One card per day so day boundaries read at a glance; TODAY carries a lime top stripe. */
         .day-card { scroll-margin-top: 16px; }
         .day-card.is-today::before { content: ""; display: block; height: 3px; background: linear-gradient(90deg, var(--toxic) 0%, var(--toxic-muted) 100%); }
@@ -134,11 +113,6 @@
         /* Stacked, every cell of a row starts at its left edge, so all of it moves clear of the rule. */
         @media (max-width: 760px) {
             .cols, .row { grid-template-columns: minmax(0, 1fr); }
-            .week-strip { gap: 4px; padding: 10px 12px; }
-            .wday { padding: 6px 5px 5px; gap: 4px; }
-            .wday-head { flex-direction: column; gap: 0; font-size: 10px; }
-            .wday-num { font-size: 10px; }
-            .wday-count { font-size: 11px; }
             .day-head { padding: 11px 16px 10px; }
             .wave-members::before { left: 26px; }
             .wave-members .row { padding-left: 46px; }
@@ -172,23 +146,6 @@
                     <a class="link" href="/fallout.atom">Atom feed</a>
                 </div>
             </div>
-            {{if .WeekStrip}}
-            <nav class="week-strip" aria-label="Days in week">
-                {{range .WeekStrip}}{{if .Count}}
-                <a class="wday{{if .Today}} is-today{{end}}" href="#{{.ID}}" title="{{.FullDate}}: {{.Count}} catches">
-                    <span class="wday-head"><span>{{.Short}}</span><span class="wday-num">{{.DayNum}}</span></span>
-                    <svg class="wday-bar" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="wday-track" x="0" y="26" width="100" height="2" rx="1"/><rect class="wday-fill" x="0" y="{{.BarY}}" width="100" height="{{.BarH}}" rx="2"/></svg>
-                    <span class="wday-count">{{.Count}}</span>
-                </a>
-                {{else}}
-                <div class="wday{{if .Today}} is-today{{else if .Future}} is-future{{else}} is-empty{{end}}" title="{{.FullDate}}{{if not .Future}}: 0 catches{{end}}">
-                    <span class="wday-head"><span>{{.Short}}</span><span class="wday-num">{{.DayNum}}</span></span>
-                    <svg class="wday-bar" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="wday-track" x="0" y="26" width="100" height="2" rx="1"/></svg>
-                    <span class="wday-count">{{if .Future}}—{{else}}0{{end}}</span>
-                </div>
-                {{end}}{{end}}
-            </nav>
-            {{end}}
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Days}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Days}}
             {{template "marklegend"}}

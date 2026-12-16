@@ -696,7 +696,6 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		Today: true,
 		Rows:  rows,
 	}
-	week := falloutWeekOf(falloutTestNow, falloutTestNow)
 	data := falloutPageData{
 		Nonce:         "test-script-nonce",
 		HasHopper:     true,
@@ -710,8 +709,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		Sectors: []falloutSector{
 			{Ecosystem: "npm", Color: "red", Count: 24, URL: "/fallout?ecosystem=npm"},
 		},
-		WeekStrip: falloutWeekStrip(week, []falloutDay{day}, falloutTestNow),
-		Days:      []falloutDay{day},
+		Days: []falloutDay{day},
 	}
 	var sb strings.Builder
 	if err := tmpl.Execute(&sb, data); err != nil {
@@ -741,7 +739,6 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`class="day-stats">24 catches · 1 wave · 1 single</span>`,
 		`class="eco-bar"`,
 		`class="eco-fill-yellow"`,
-		`class="week-strip"`,
 		`class="row is-fresh"`,
 		// The week nav: a link back through the archive, and no forward link
 		// on the week in progress.
@@ -774,27 +771,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	}
 }
 
-func TestFalloutWeekStripAndEcoBar(t *testing.T) {
-	// falloutTestNow is Tue Aug 4 2026; its week is Mon Aug 3 – Sun Aug 9.
-	week := falloutWeekOf(falloutTestNow, falloutTestNow)
-	days := []falloutDay{
-		{ID: "day-2026-08-04", Count: 10},
-		{ID: "day-2026-08-03", Count: 100},
-	}
-	strip := falloutWeekStrip(week, days, falloutTestNow)
-	if len(strip) != 7 {
-		t.Fatalf("strip len = %d, want 7", len(strip))
-	}
-	if strip[0].Short != "MON" || strip[0].Count != 100 || strip[0].BarH != falloutBarMaxH || strip[0].Today || strip[0].Future {
-		t.Errorf("Monday slot wrong: %+v", strip[0])
-	}
-	if strip[1].Short != "TUE" || strip[1].Count != 10 || !strip[1].Today || strip[1].Future || strip[1].BarH < 4 {
-		t.Errorf("Tuesday (today) slot wrong: %+v", strip[1])
-	}
-	if strip[2].Short != "WED" || strip[2].Count != 0 || strip[2].Today || !strip[2].Future || strip[2].BarH != 0 {
-		t.Errorf("Wednesday (future) slot wrong: %+v", strip[2])
-	}
-
+func TestFalloutEcoBarAndSummary(t *testing.T) {
 	rows := make([]feedRow, 0, 143)
 	for range 142 {
 		rows = append(rows, feedRow{Ecosystem: "javascript"})
