@@ -281,7 +281,9 @@ func TestMalwarePage(t *testing.T) {
 	}
 	body := rr.Body.String()
 	for _, want := range []string{
-		"<h1>Malware</h1>",
+		"<title>Zero-Day Malware - ",
+		"<h1>Zero-Day Malware</h1>",
+		`<p class="lede">Recently discovered malware across the Internet.</p>`,
 		`<a href="/malware" aria-current="page">Malware</a>`,
 		`id="search-input" value=""`, // one fixed question: the box stays empty
 		`title="OpenHash: Malware" href="/malware.atom"`,

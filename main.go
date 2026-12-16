@@ -5831,7 +5831,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	switch {
 	case scope.list == malwareList:
 		data.Chrome.Nav = "malware"
-		data.Title, data.Heading, data.Lede = "Malware", "Malware", "Known malware."
+		data.Title, data.Heading, data.Lede = "Zero-Day Malware", "Zero-Day Malware", "Recently discovered malware across the Internet."
 	case purlBase != "":
 		// A package page titles itself by the coordinate.
 		data.Title = purlDisplayString(purlCanonical)
