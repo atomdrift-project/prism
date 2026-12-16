@@ -443,8 +443,8 @@ func TestCSPAllowsTheAPI(t *testing.T) {
 }
 
 // TestReviewMarks checks that list and preview rows render at most one status
-// mark in priority order: 1st (caught before any external feed), review ruling
-// (red flag for bad, green check for good), else sighted elsewhere.
+// mark in priority order: 1st (caught before any external feed), confirmed
+// verdict (green check), else sighted elsewhere.
 func TestReviewMarks(t *testing.T) {
 	tmpl := parseForTest(t, "home.html")
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
@@ -455,64 +455,64 @@ func TestReviewMarks(t *testing.T) {
 		nots []string
 	}{
 		{
-			name: "first uncited beats reviewed bad",
+			name: "first uncited beats confirmed malicious",
 			row:  feedRow{Classification: "hostile", ReviewedBad: true},
 			want: `class="first-badge"`,
-			nots: []string{`Reviewed: bad`, `Sighted elsewhere`},
+			nots: []string{`Confirmed:`, `Sighted elsewhere`},
 		},
 		{
-			name: "first before external sighting beats bad and sighted",
+			name: "first before external sighting beats confirmed and sighted",
 			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
 			want: `class="first-badge"`,
-			nots: []string{`Reviewed: bad`, `Sighted elsewhere`},
+			nots: []string{`Confirmed:`, `Sighted elsewhere`},
 		},
 		{
 			name: "corpus import never claims first",
 			row:  feedRow{Classification: "hostile", Feed: "bazaar", ReviewedBad: true},
-			want: `aria-label="Reviewed: bad"`,
+			want: `aria-label="Confirmed: malicious"`,
 			nots: []string{`class="first-badge"`, `Sighted elsewhere`},
 		},
 		{
 			name: "own accusing feed never claims first",
 			row:  feedRow{Classification: "hostile", Feed: "aikido", Feeds: []string{"aikido"}, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
 			want: `aria-label="Sighted elsewhere"`,
-			nots: []string{`class="first-badge"`, `Reviewed:`},
+			nots: []string{`class="first-badge"`, `Confirmed:`},
 		},
 		{
-			name: "bad beats sighted when sighted earlier",
+			name: "confirmed beats sighted when sighted earlier",
 			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
-			want: `aria-label="Reviewed: bad"`,
-			nots: []string{`class="first-badge"`, `Sighted elsewhere`, `Reviewed: good`},
+			want: `aria-label="Confirmed: malicious"`,
+			nots: []string{`class="first-badge"`, `Sighted elsewhere`, `Confirmed: benign`},
 		},
 		{
-			name: "bad uncorroborated non-hostile",
+			name: "confirmed malicious uncorroborated non-hostile",
 			row:  feedRow{ReviewedBad: true},
-			want: `aria-label="Reviewed: bad"`,
-			nots: []string{`class="first-badge"`, `Reviewed: good`, `Sighted elsewhere`},
+			want: `aria-label="Confirmed: malicious"`,
+			nots: []string{`class="first-badge"`, `Confirmed: benign`, `Sighted elsewhere`},
 		},
 		{
 			name: "sighted alone when unreviewed and not first",
 			row:  feedRow{Classification: "hostile", Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
 			want: `aria-label="Sighted elsewhere"`,
-			nots: []string{`class="first-badge"`, `Reviewed:`},
+			nots: []string{`class="first-badge"`, `Confirmed:`},
 		},
 		{
-			name: "good check never claims first",
+			name: "confirmed benign never claims first",
 			row:  feedRow{Classification: "benign", ReviewedGood: true},
-			want: `aria-label="Reviewed: good"`,
-			nots: []string{`class="first-badge"`, `Reviewed: bad`, `Sighted elsewhere`},
+			want: `aria-label="Confirmed: benign"`,
+			nots: []string{`class="first-badge"`, `Confirmed: malicious`, `Sighted elsewhere`},
 		},
 		{
 			name: "benign uncited shows no mark",
 			row:  feedRow{Classification: "benign"},
 			want: "",
-			nots: []string{`class="first-badge"`, `Reviewed:`, `Sighted elsewhere`},
+			nots: []string{`class="first-badge"`, `Confirmed:`, `Sighted elsewhere`},
 		},
 		{
 			name: "unreviewed",
 			row:  feedRow{},
 			want: "",
-			nots: []string{`class="first-badge"`, `Reviewed:`, `Sighted elsewhere`},
+			nots: []string{`class="first-badge"`, `Confirmed:`, `Sighted elsewhere`},
 		},
 	} {
 		for _, def := range []string{"listrow", "homerow"} {

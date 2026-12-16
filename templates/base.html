@@ -162,6 +162,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .kv.first li:first-child { border-top: 0; }
         /* The list: one card, a filter bar, a column head, rows, a pager. */
         .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; min-height: 60px; padding: 8px 20px; border-bottom: 1px solid var(--rule); background: var(--cream); }
+        .legend { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; padding: 7px 20px; border-bottom: 1px solid var(--rule); background: var(--cream); font-size: 12px; color: var(--ink-soft); }
+        .bar + .legend { border-top: 1px solid #efeeec; margin-top: -1px; }
+        .legend-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+        .legend-item svg { flex: none; }
         .bar-side { margin-left: auto; display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; font-size: 13px; color: var(--ink-mid); }
         .bar-side a, .bar-side label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
         .bar-side input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
@@ -328,11 +332,20 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "sighted"}}<svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><title>Sighted by an external threat feed</title><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg>{{end}}
 {{- /* First-seen-here badge for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}<span class="first-badge" title="{{.FirstSeenTip}}">1st<span class="sr-only"> seen here</span></span>{{end}}
-{{- /* A review's ruling beside a row's name: a red flag for bad, a green check for good. Dot is a feedRow. */ -}}
-{{define "reviewed"}}{{if .ReviewedBad}}<svg role="img" aria-label="Reviewed: bad" viewBox="0 0 16 16" width="14" height="14"><title>Reviewed: bad</title><path d="M3.5 1.5v13" stroke="#be123c" stroke-width="1.6" stroke-linecap="round"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4z" fill="#be123c"/></svg>{{else if .ReviewedGood}}<svg role="img" aria-label="Reviewed: good" viewBox="0 0 16 16" width="14" height="14"><title>Reviewed: good</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}{{end}}
+{{- /* A review's ruling beside a row's name: a green check for confirmed verdicts. Dot is a feedRow. */ -}}
+{{define "reviewed"}}{{if .ReviewedBad}}<svg role="img" aria-label="Confirmed: malicious" viewBox="0 0 16 16" width="14" height="14"><title>Confirmed malicious</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if .ReviewedGood}}<svg role="img" aria-label="Confirmed: benign" viewBox="0 0 16 16" width="14" height="14"><title>Confirmed benign</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}{{end}}
 {{- /* One status mark beside a row's name, in priority order: first seen here,
-       review ruling (bad flag or good check), else sighted by an external feed. */ -}}
+       confirmed verdict (green check), else sighted by an external feed. */ -}}
 {{define "rowmark"}}{{if .FirstSeenHere}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
+{{- /* Key for the single status mark beside a row's name. */ -}}
+{{define "marklegend"}}
+            <div class="legend" aria-label="Row status key">
+                <span class="label">Key</span>
+                <span class="legend-item"><span class="first-badge" aria-hidden="true">1st</span> First seen here</span>
+                <span class="legend-item"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Confirmed</span>
+                <span class="legend-item"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg> Sighted elsewhere</span>
+            </div>
+{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}

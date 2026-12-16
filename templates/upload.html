@@ -109,6 +109,7 @@
             {{end}}
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Rows}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Rows}}
+            {{template "marklegend"}}
             <div class="scroll">
                 <div class="list">
                     <div class="cols label" aria-hidden="true"><span>{{if .Package}}File{{else}}Sample{{end}}</span><span>{{if .Package}}Version{{else if .List}}Platform{{else}}Ecosystem{{end}}</span><span>Description</span><span>Seen</span></div>

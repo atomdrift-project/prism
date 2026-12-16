@@ -111,6 +111,7 @@
             </div>
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Days}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Days}}
+            {{template "marklegend"}}
             <div class="scroll">
                 <div class="list">
                     <div class="cols label" aria-hidden="true"><span>Package</span><span>Ecosystem</span><span>Description</span><span>Seen</span></div>
