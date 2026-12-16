@@ -284,7 +284,7 @@ if (feedsFilter) {
 // in it, then opens them again. It is hidden until this runs; each wave still
 // folds on its own without it.
 for (const button of document.querySelectorAll("button.expand-all")) {
-  const band = button.closest(".day")?.nextElementSibling;
+  const band = button.closest(".day-card") || button.closest(".day")?.nextElementSibling;
   if (!band) continue;
   const waves = () => [...band.querySelectorAll("details.wave")];
   const sync = () => {

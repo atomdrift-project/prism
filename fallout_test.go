@@ -666,7 +666,10 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	}
 	wave := hostileRow(testSHAHero, "npm", "javascript", "O3(CCa2)", "solana-web3-utils", 2*time.Hour)
 	wave.TimeAgo = "2h ago"
+	wave.Fresh = true
 	member := hostileRow(testSHARow, "npm", "javascript", "O1(CCa)", "solana-web3-utilz", 3*time.Hour)
+	single := hostileRow(testSHABare, "aur", "shell", "H2(ExPe)", "librewolf-fix-bin", 4*time.Hour)
+	single.Fresh = true
 	rows := []falloutRow{{
 		feedRow:   wave,
 		Members:   []feedRow{wave, member},
@@ -675,8 +678,25 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		Ribbon:    "biggest blast radius",
 	}, {
 		// A catch in no wave is a plain row.
-		feedRow: hostileRow(testSHABare, "aur", "shell", "H2(ExPe)", "librewolf-fix-bin", 4*time.Hour),
+		feedRow: single,
 	}}
+	day := falloutDay{
+		Label:       "TODAY",
+		Sub:         "Tue Aug 4 · 24 catches · 1 wave · 1 single",
+		Summary:     "24 catches · 1 wave · 1 single",
+		ID:          "day-2026-08-04",
+		Date:        "Tue 4 Aug",
+		EcoBarLabel: "Ecosystem mix: javascript 23, shell 1",
+		EcoBar: []falloutEcoSeg{
+			{Ecosystem: "javascript", Color: "yellow", Count: 23, X: 0, W: 958},
+			{Ecosystem: "shell", Color: "slate", Count: 1, X: 958, W: 42},
+		},
+		Count: 24,
+		Waves: 1,
+		Today: true,
+		Rows:  rows,
+	}
+	week := falloutWeekOf(falloutTestNow, falloutTestNow)
 	data := falloutPageData{
 		Nonce:         "test-script-nonce",
 		HasHopper:     true,
@@ -690,7 +710,8 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		Sectors: []falloutSector{
 			{Ecosystem: "npm", Color: "red", Count: 24, URL: "/fallout?ecosystem=npm"},
 		},
-		Days: []falloutDay{{Label: "TODAY", Sub: "Mon Aug 4 · 24 catches · 1 wave · 0 singles", ID: "day-2026-08-04", Date: "Tue 4 Aug", Count: 24, Waves: 1, Rows: rows}},
+		WeekStrip: falloutWeekStrip(week, []falloutDay{day}, falloutTestNow),
+		Days:      []falloutDay{day},
 	}
 	var sb strings.Builder
 	if err := tmpl.Execute(&sb, data); err != nil {
@@ -713,8 +734,15 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`href="/` + testSHABare + `"`,
 		`<button type="button" class="expand-all" aria-expanded="true" hidden>Collapse all</button>`,
 		"/fallout?ecosystem=npm",
-		// The day head links to itself, so a day can be cited.
-		`href="#day-2026-08-04"`,
+		// The day head links to itself, so a day can be cited, and renders as its own card.
+		`class="card day-card is-today" id="day-2026-08-04"`,
+		`href="#day-2026-08-04">TODAY</a>`,
+		`class="day-date">Tue 4 Aug</span>`,
+		`class="day-stats">24 catches · 1 wave · 1 single</span>`,
+		`class="eco-bar"`,
+		`class="eco-fill-yellow"`,
+		`class="week-strip"`,
+		`class="row is-fresh"`,
 		// The week nav: a link back through the archive, and no forward link
 		// on the week in progress.
 		`href="/fallout?week=2026-07-27" rel="prev"`,
@@ -739,6 +767,60 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	// stopped (WCAG 2.2.1).
 	if strings.Contains(html, "http-equiv") {
 		t.Error("fallout page must not refresh itself")
+	}
+	// Strict style-src CSP forbids inline style attributes.
+	if strings.Contains(html, ` style="`) {
+		t.Error("fallout page must not use inline style attributes")
+	}
+}
+
+func TestFalloutWeekStripAndEcoBar(t *testing.T) {
+	// falloutTestNow is Tue Aug 4 2026; its week is Mon Aug 3 – Sun Aug 9.
+	week := falloutWeekOf(falloutTestNow, falloutTestNow)
+	days := []falloutDay{
+		{ID: "day-2026-08-04", Count: 10},
+		{ID: "day-2026-08-03", Count: 100},
+	}
+	strip := falloutWeekStrip(week, days, falloutTestNow)
+	if len(strip) != 7 {
+		t.Fatalf("strip len = %d, want 7", len(strip))
+	}
+	if strip[0].Short != "MON" || strip[0].Count != 100 || strip[0].BarH != falloutBarMaxH || strip[0].Today || strip[0].Future {
+		t.Errorf("Monday slot wrong: %+v", strip[0])
+	}
+	if strip[1].Short != "TUE" || strip[1].Count != 10 || !strip[1].Today || strip[1].Future || strip[1].BarH < 4 {
+		t.Errorf("Tuesday (today) slot wrong: %+v", strip[1])
+	}
+	if strip[2].Short != "WED" || strip[2].Count != 0 || strip[2].Today || !strip[2].Future || strip[2].BarH != 0 {
+		t.Errorf("Wednesday (future) slot wrong: %+v", strip[2])
+	}
+
+	rows := make([]feedRow, 0, 143)
+	for range 142 {
+		rows = append(rows, feedRow{Ecosystem: "javascript"})
+	}
+	rows = append(rows, feedRow{Ecosystem: "github"})
+	segs, label := falloutEcoBar(rows)
+	if len(segs) != 2 {
+		t.Fatalf("segs len = %d, want 2", len(segs))
+	}
+	if segs[0].Ecosystem != "javascript" || segs[0].Color != "yellow" || segs[1].Ecosystem != "github" || segs[1].Color != "slate" {
+		t.Errorf("unexpected eco order/colors: %+v", segs)
+	}
+	if segs[0].X != 0 || segs[1].X != segs[0].W || segs[0].W+segs[1].W != falloutEcoBarWidth || segs[1].W < 8 {
+		t.Errorf("eco bar geometry wrong: %+v", segs)
+	}
+	if label != "Ecosystem mix: javascript 142, github 1" {
+		t.Errorf("label = %q", label)
+	}
+	if got := falloutDaySummary(9, 0, 9); got != "9 catches" {
+		t.Errorf("summary(9,0,9) = %q", got)
+	}
+	if got := falloutDaySummary(24, 1, 0); got != "24 catches · 1 wave" {
+		t.Errorf("summary(24,1,0) = %q", got)
+	}
+	if got := falloutDaySummary(143, 3, 18); got != "143 catches · 3 waves · 18 singles" {
+		t.Errorf("summary(143,3,18) = %q", got)
 	}
 }
 

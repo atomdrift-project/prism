@@ -1103,6 +1103,8 @@ type feedRow struct {
 	ReviewedGood bool
 	// LabelBad marks a file hopper labels bad, by a review or a pool.
 	LabelBad bool
+	// Fresh marks a catch analyzed within the last six hours on Fallout.
+	Fresh bool
 	// Accusers counts the distinct sources whose malicious or suspicious claim
 	// names the file or its release (see accuses). Only a view that asks for
 	// it reads it (feedQueryArgs.accusers); it is zero everywhere else.

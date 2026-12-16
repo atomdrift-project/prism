@@ -360,7 +360,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "crit"}}{{with .}}<span class="crit {{.}}" title="{{.}}"><span class="sr-only">{{.}}: </span></span>{{end}}{{end}}
 {{- /* One row of a list. Dot is a feedRow, or something that embeds one. */ -}}
 {{define "listrow"}}
-                    <li class="row">
+                    <li class="row{{if .Fresh}} is-fresh{{end}}">
                         <span class="row-id">
                             {{- /* A file with no name goes by its short hash, so every row reads alike. */}}
                             <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{template "rowextra" .}}</span>

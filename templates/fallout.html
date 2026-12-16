@@ -3,7 +3,7 @@
 {{define "wave"}}
                     <li>
                         <details class="wave" open>
-                            <summary class="row">
+                            <summary class="row{{if .Fresh}} is-fresh{{end}}">
                                 <span class="row-id">
                                     <span class="row-name">{{template "crit" .Crit}}<span class="wave-name" title="{{.Name}}">{{.Name}}</span><svg class="wave-icon" viewBox="0 0 18 14" width="18" height="14" aria-hidden="true" focusable="false"><path d="M1 3q2-2.6 4 0t4 0 4 0 4 0M1 7.5q2-2.6 4 0t4 0 4 0 4 0M1 12q2-2.6 4 0t4 0 4 0 4 0"/></svg><span class="wave-count">{{.WaveSize}} catches</span></span>
                                     <span class="row-hash">{{if .WaveLabel}}<span class="wave-shape" title="{{.WaveLabelTitle}}">{{.WaveLabel}}</span>{{else if .Shape}}<span class="wave-shape" title="Malecule shape">{{.Shape}}</span>{{end}}</span>
@@ -61,9 +61,63 @@
         {{template "sitestyle" .}}
         /* A wave opens in place: white heading over a cool-grey tray anchored by a cerulean rail. */
         :root { --wave: #0284c7; --wave-ink: #0369a1; --wave-tint: #f0f9ff; --wave-border: #bae6fd; --wave-bg: #f3f5f8; --wave-bg-hover: #e8eef6; --wave-rule: #e2e8f0; }
+        .cols, .row { grid-template-columns: minmax(0, 1.3fr) 96px minmax(0, 1fr) 76px; }
+        .control-card > :last-child { border-bottom: 0; }
+        /* Seven-day Mon–Sun activity strip: proportional bars + jump links to each day card. */
+        .week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--rule); background: #ffffff; }
+        .wday { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 7px; border: 1px solid var(--rule); border-radius: 6px; background: var(--cream); color: var(--ink-soft); transition: border-color 0.15s, background 0.15s; }
+        .wday-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
+        .wday-num { font-family: var(--mono); font-size: 11px; font-weight: 500; opacity: 0.75; }
+        .wday-bar { display: block; width: 100%; height: 28px; }
+        .wday-track { fill: var(--rule); }
+        .wday-fill { fill: var(--toxic-muted); opacity: 0.65; transition: opacity 0.15s; }
+        .wday-count { font-family: var(--mono); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; color: var(--ink); }
+        a.wday { background: #ffffff; color: var(--ink-mid); }
+        a.wday:hover { border-color: var(--blue); color: var(--ink); }
+        a.wday:hover .wday-fill { opacity: 1; }
+        .wday.is-empty .wday-count { color: var(--ink-light); font-weight: 400; }
+        .wday.is-future { opacity: 0.48; border-style: dashed; background: #ffffff; }
+        .wday.is-future .wday-count { color: var(--ink-light); font-weight: 400; }
+        .wday.is-today { border-color: var(--ink); background: var(--ink); color: #ffffff; }
+        .wday.is-today .wday-num { color: #a1a1aa; opacity: 1; }
+        .wday.is-today .wday-track { fill: #27272a; }
+        .wday.is-today .wday-fill { fill: var(--toxic); opacity: 1; }
+        .wday.is-today .wday-count { color: var(--toxic); }
+        a.wday.is-today:hover { border-color: var(--toxic-muted); color: #ffffff; }
+        /* One card per day so day boundaries read at a glance; TODAY carries a lime top stripe. */
+        .day-card { scroll-margin-top: 16px; }
+        .day-card.is-today::before { content: ""; display: block; height: 3px; background: linear-gradient(90deg, var(--toxic) 0%, var(--toxic-muted) 100%); }
+        .day-card .day { display: block; padding: 0; border-top: 0; border-bottom: 1px solid var(--rule); background: var(--cream); }
+        .day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 13px 20px 11px; }
+        .day-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+        .day-card .day h2 { font-size: 17px; letter-spacing: 0.4px; color: var(--ink); }
+        .day-card .day h2 a:hover { color: var(--blue); }
+        .day-date { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
+        .day-side { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .day-stats { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+        .expand-all { padding: 2px 9px; border: 1px solid var(--rule); border-radius: 6px; background: #ffffff; color: var(--blue); font-family: var(--mono); font-size: 11px; font-weight: 500; line-height: 1.5; cursor: pointer; transition: border-color 0.15s; }
+        .expand-all:hover { border-color: var(--blue); }
+        .eco-bar { display: block; width: 100%; height: 4px; background: var(--rule); }
+        .eco-fill-red { fill: #ef4444; }
+        .eco-fill-rose { fill: #f43f5e; }
+        .eco-fill-orange { fill: #f97316; }
+        .eco-fill-yellow { fill: #eab308; }
+        .eco-fill-brown { fill: #b45309; }
+        .eco-fill-green { fill: #22c55e; }
+        .eco-fill-cyan { fill: #06b6d4; }
+        .eco-fill-blue { fill: #3b82f6; }
+        .eco-fill-indigo { fill: #6366f1; }
+        .eco-fill-purple { fill: #a855f7; }
+        .eco-fill-slate { fill: #94a3b8; }
+        /* Fresh (<6h) catches carry a lime edge tick and live dot beside their timestamp. */
+        .row.is-fresh { box-shadow: inset 3px 0 0 var(--toxic); }
+        .row.is-fresh:hover { box-shadow: inset 3px 0 0 var(--toxic-muted); }
+        .row.is-fresh .row-when { color: var(--ink); font-weight: 500; }
+        .row.is-fresh .row-when::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--toxic-muted); vertical-align: 1px; }
         .wave summary { cursor: pointer; list-style: none; background: #ffffff; }
         .wave summary::-webkit-details-marker { display: none; }
-        .wave summary:hover { background: var(--wave-tint); box-shadow: inset 3px 0 0 var(--wave); }
+        .wave summary.is-fresh { box-shadow: none; }
+        .wave summary:hover, .wave summary.is-fresh:hover { background: var(--wave-tint); box-shadow: inset 3px 0 0 var(--wave); }
         .wave-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14.5px; color: var(--ink); }
         .wave-name::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border-right: 1.5px solid var(--wave); border-bottom: 1.5px solid var(--wave); transform: rotate(-45deg); transition: transform 0.2s; }
         .wave[open] .wave-name::before { transform: rotate(45deg); }
@@ -73,14 +127,23 @@
         .wave-members { position: relative; margin: 0; padding: 0; list-style: none; background: var(--wave-bg); }
         .wave-members::before { content: ""; position: absolute; top: 0; bottom: 0; left: 38px; width: 3px; background: var(--wave); }
         .wave-members .row { border-top-color: var(--wave-rule); }
-        .wave-members .row:hover { background: var(--wave-bg-hover); box-shadow: none; }
+        .wave-members .row.is-fresh { box-shadow: none; }
+        .wave-members .row:hover, .wave-members .row.is-fresh:hover { background: var(--wave-bg-hover); box-shadow: none; }
         .wave-members .row-id { padding-left: 40px; }
         .wave-members .file-sha { color: var(--ink-soft); }
         /* Stacked, every cell of a row starts at its left edge, so all of it moves clear of the rule. */
-        @media (max-width: 760px) { .wave-members::before { left: 26px; } .wave-members .row { padding-left: 46px; } .wave-members .row-id { padding-left: 0; } }
-        .day-side { display: inline-flex; align-items: baseline; gap: 14px; }
-        .expand-all { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; }
-        .expand-all:hover { text-decoration: underline; text-underline-offset: 2px; }
+        @media (max-width: 760px) {
+            .cols, .row { grid-template-columns: minmax(0, 1fr); }
+            .week-strip { gap: 4px; padding: 10px 12px; }
+            .wday { padding: 6px 5px 5px; gap: 4px; }
+            .wday-head { flex-direction: column; gap: 0; font-size: 10px; }
+            .wday-num { font-size: 10px; }
+            .wday-count { font-size: 11px; }
+            .day-head { padding: 11px 16px 10px; }
+            .wave-members::before { left: 26px; }
+            .wave-members .row { padding-left: 46px; }
+            .wave-members .row-id { padding-left: 0; }
+        }
     </style>
 </head>
 <body>
@@ -94,7 +157,7 @@
             </div>
             {{with .SensMeter}}{{template "sensmenu" .}}{{end}}
         </div>
-        <section class="card" aria-label="Fallout, {{.WindowLabel}}">
+        <section class="card control-card" aria-label="Fallout, {{.WindowLabel}}">
             <div class="bar">
                 <nav class="pills" aria-label="Ecosystem">
                     <span class="label">Ecosystem</span>
@@ -109,34 +172,62 @@
                     <a class="link" href="/fallout.atom">Atom feed</a>
                 </div>
             </div>
+            {{if .WeekStrip}}
+            <nav class="week-strip" aria-label="Days in week">
+                {{range .WeekStrip}}{{if .Count}}
+                <a class="wday{{if .Today}} is-today{{end}}" href="#{{.ID}}" title="{{.FullDate}}: {{.Count}} catches">
+                    <span class="wday-head"><span>{{.Short}}</span><span class="wday-num">{{.DayNum}}</span></span>
+                    <svg class="wday-bar" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="wday-track" x="0" y="26" width="100" height="2" rx="1"/><rect class="wday-fill" x="0" y="{{.BarY}}" width="100" height="{{.BarH}}" rx="2"/></svg>
+                    <span class="wday-count">{{.Count}}</span>
+                </a>
+                {{else}}
+                <div class="wday{{if .Today}} is-today{{else if .Future}} is-future{{else}} is-empty{{end}}" title="{{.FullDate}}{{if not .Future}}: 0 catches{{end}}">
+                    <span class="wday-head"><span>{{.Short}}</span><span class="wday-num">{{.DayNum}}</span></span>
+                    <svg class="wday-bar" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="wday-track" x="0" y="26" width="100" height="2" rx="1"/></svg>
+                    <span class="wday-count">{{if .Future}}—{{else}}0{{end}}</span>
+                </div>
+                {{end}}{{end}}
+            </nav>
+            {{end}}
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Days}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Days}}
             {{template "marklegend"}}
-            <div class="scroll">
-                <div class="list">
-                    <div class="cols label" aria-hidden="true"><span>Package</span><span>Ecosystem</span><span>Description</span><span>Seen</span></div>
-                    {{range .Days}}
-                    <div class="day" id="{{.ID}}">
-                        <h2><a href="#{{.ID}}">{{.Date}}</a></h2>
-                        <span class="day-side">{{if .Waves}}<button type="button" class="expand-all" aria-expanded="true" hidden>Collapse all</button>{{end}}<span>{{.Count}}</span></span>
-                    </div>
-                    <ol>
-                        {{range .Rows}}{{if .IsWave}}{{template "wave" .}}{{else}}{{template "listrow" .}}{{end}}{{end}}
-                    </ol>
-                    {{end}}
-                </div>
-            </div>
             {{else if not .HasHopper}}
             <div class="empty">No database.</div>
             {{else if not .FeedDegraded}}
             <div class="empty">Nothing {{.WindowLabel}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}{{with .SelectedShape}} shaped {{.}}{{end}}.</div>
             {{end}}
-            <nav class="pager" aria-label="Weeks">
-                {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer week</a>{{else}}<span class="off" title="Week in progress">‹ Newer week</span>{{end}}
-                <span class="mid">{{.WindowLabel}}{{if not .CurrentWeek}} · <a href="{{.CurrentURL}}">This week</a>{{end}}</span>
-                {{if .OlderURL}}<a href="{{.OlderURL}}" rel="prev">Older week ›</a>{{else}}<span class="off" title="Oldest archived week">Older week ›</span>{{end}}
-            </nav>
         </section>
+        {{range .Days}}
+        <section class="card day-card{{if .Today}} is-today{{end}}" id="{{.ID}}" aria-labelledby="{{.ID}}-h">
+            <header class="day">
+                <div class="day-head">
+                    <div class="day-main">
+                        <h2 id="{{.ID}}-h"><a href="#{{.ID}}">{{if .Label}}{{.Label}}{{else}}{{.Date}}{{end}}</a></h2>
+                        {{if .Label}}<span class="day-date">{{.Date}}</span>{{end}}
+                    </div>
+                    <span class="day-side">
+                        <span class="day-stats">{{if .Summary}}{{.Summary}}{{else}}{{.Count}}{{end}}</span>
+                        {{if .Waves}}<button type="button" class="expand-all" aria-expanded="true" hidden>Collapse all</button>{{end}}
+                    </span>
+                </div>
+                {{if .EcoBar}}<svg class="eco-bar" viewBox="0 0 1000 4" preserveAspectRatio="none" role="img" aria-label="{{.EcoBarLabel}}">{{range .EcoBar}}<rect x="{{.X}}" y="0" width="{{.W}}" height="4" class="eco-fill-{{.Color}}"><title>{{.Ecosystem}}: {{.Count}}</title></rect>{{end}}</svg>{{end}}
+            </header>
+            <div class="scroll">
+                <div class="list">
+                    <div class="cols label" aria-hidden="true"><span>Package</span><span>Ecosystem</span><span>Description</span><span>Seen</span></div>
+                    <ol>
+                        {{range .Rows}}{{if .IsWave}}{{template "wave" .}}{{else}}{{template "listrow" .}}{{end}}{{end}}
+                    </ol>
+                </div>
+            </div>
+        </section>
+        {{end}}
+        <nav class="card pager" aria-label="Weeks">
+            {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer week</a>{{else}}<span class="off" title="Week in progress">‹ Newer week</span>{{end}}
+            <span class="mid">{{.WindowLabel}}{{if not .CurrentWeek}} · <a href="{{.CurrentURL}}">This week</a>{{end}}</span>
+            {{if .OlderURL}}<a href="{{.OlderURL}}" rel="prev">Older week ›</a>{{else}}<span class="off" title="Oldest archived week">Older week ›</span>{{end}}
+        </nav>
     </main>
     {{template "footer" .}}
     {{- /* Start fetching a sample page when a pointer settles on its link, so

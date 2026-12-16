@@ -277,17 +277,43 @@ type falloutRow struct {
 //nolint:gocritic // see above — a pointer receiver breaks template rendering
 func (r falloutRow) IsWave() bool { return r.WaveSize >= waveMinSize }
 
+// falloutEcoSeg is one slice of a day card's 4px ecosystem composition bar.
+type falloutEcoSeg struct {
+	Ecosystem string
+	Color     string
+	Count     int
+	X         int
+	W         int
+}
+
+// falloutWeekDay is one column of the 7-day Mon–Sun activity strip.
+type falloutWeekDay struct {
+	ID       string
+	Short    string
+	DayNum   string
+	FullDate string
+	Count    int
+	BarY     int
+	BarH     int
+	Today    bool
+	Future   bool
+}
+
 // falloutDay is one day band of the log.
 type falloutDay struct {
-	Label string // "TODAY", "YESTERDAY", or an uppercase weekday
-	Sub   string // "Mon Aug 4 · 21 catches · 2 waves · 4 singles"
-	// ID anchors the band so the rail can jump to it; Date and Count feed
-	// the rail's day list without re-parsing Sub.
-	ID    string
-	Date  string
-	Rows  []falloutRow
-	Count int
-	Waves int // how many of Rows are waves: the band's "Collapse all" needs one
+	Label   string // "TODAY", "YESTERDAY", or an uppercase weekday
+	Sub     string // "Mon Aug 4 · 21 catches · 2 waves · 4 singles"
+	Summary string // "21 catches · 2 waves · 4 singles" or "9 catches"
+	// ID anchors the band so the week strip can jump to it; Date and Count
+	// feed the header and strip without re-parsing Sub.
+	ID          string
+	Date        string
+	EcoBarLabel string
+	EcoBar      []falloutEcoSeg
+	Rows        []falloutRow
+	Count       int
+	Waves       int // how many of Rows are waves: the band's "Collapse all" needs one
+	Today       bool
 }
 
 // falloutSector is one chip in the ecosystem strip: a sector with damage in
@@ -326,6 +352,7 @@ type falloutPageData struct {
 	StyleNonce    string
 	BuildCommit   string
 	Days          []falloutDay
+	WeekStrip     []falloutWeekDay
 	Sectors       []falloutSector
 	SensMeter     []sensStep
 	MeterSegs     []bool
@@ -433,6 +460,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			)
 			viewMS = time.Since(viewStart).Milliseconds()
 			data.Days = view.Days
+			data.WeekStrip = view.WeekStrip
 			data.Sectors = view.Sectors
 			data.WeeklyCount = view.WeeklyCount
 			data.MeterSegs = view.MeterSegs
@@ -746,6 +774,7 @@ type falloutView struct {
 	// never claim more history than the page shows.
 	WindowLabel string
 	Days        []falloutDay
+	WeekStrip   []falloutWeekDay
 	Sectors     []falloutSector
 	MeterSegs   []bool
 	WeeklyCount int
@@ -837,6 +866,7 @@ func buildFalloutView(
 		})
 	}
 	view.Days = falloutDays(banded, ecoCount, formulaCount, len(shown), now)
+	view.WeekStrip = falloutWeekStrip(week, view.Days, now)
 	return view
 }
 
@@ -991,6 +1021,7 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 		if err != nil {
 			continue // impossible: the key came from Format with this layout
 		}
+		ecoBar, ecoBarLabel := falloutEcoBar(rows)
 		days = append(days, falloutDay{
 			Label: falloutDayLabel(date, now),
 			Sub: fmt.Sprintf("%s · %s · %d %s · %d %s",
@@ -998,14 +1029,119 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 				plural(len(rows), "catch", "catches"),
 				waveCount, pluralWord(waveCount, "wave", "waves"),
 				len(singles), pluralWord(len(singles), "single", "singles")),
-			ID:    "day-" + day,
-			Date:  date.Format("Mon 2 Jan"),
-			Count: len(rows),
-			Waves: waveCount,
-			Rows:  bandRows,
+			Summary:     falloutDaySummary(len(rows), waveCount, len(singles)),
+			ID:          "day-" + day,
+			Date:        date.Format("Mon 2 Jan"),
+			EcoBarLabel: ecoBarLabel,
+			EcoBar:      ecoBar,
+			Count:       len(rows),
+			Waves:       waveCount,
+			Today:       day == now.Format("2006-01-02"),
+			Rows:        bandRows,
 		})
 	}
 	return days
+}
+
+const (
+	falloutEcoBarWidth = 1000
+	falloutBarMaxH     = 28
+)
+
+// falloutDaySummary formats the compact breakdown in a day card's header,
+// omitting wave/single splits when there are no waves to fold.
+func falloutDaySummary(catches, waves, singles int) string {
+	base := plural(catches, "catch", "catches")
+	if waves == 0 {
+		return base
+	}
+	if singles == 0 {
+		return fmt.Sprintf("%s · %s", base, plural(waves, "wave", "waves"))
+	}
+	return fmt.Sprintf("%s · %s · %s",
+		base, plural(waves, "wave", "waves"), plural(singles, "single", "singles"))
+}
+
+// falloutEcoBar computes proportional SVG segments (summing to
+// falloutEcoBarWidth) for one day's ecosystem mix, sorted count-descending.
+func falloutEcoBar(rows []feedRow) (segs []falloutEcoSeg, label string) {
+	if len(rows) == 0 {
+		return nil, ""
+	}
+	counts := make(map[string]int, 8)
+	for i := range rows {
+		eco := rows[i].Ecosystem
+		if eco == "" {
+			eco = "other"
+		}
+		counts[eco]++
+	}
+	segs = make([]falloutEcoSeg, 0, len(counts))
+	for eco, n := range counts {
+		segs = append(segs, falloutEcoSeg{
+			Ecosystem: eco,
+			Color:     ecosystemColor(eco),
+			Count:     n,
+		})
+	}
+	slices.SortFunc(segs, func(a, b falloutEcoSeg) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Ecosystem, b.Ecosystem))
+	})
+	total := len(rows)
+	minW := min(8, falloutEcoBarWidth/len(segs))
+	x := 0
+	parts := make([]string, len(segs))
+	for i := range segs {
+		parts[i] = fmt.Sprintf("%s %d", segs[i].Ecosystem, segs[i].Count)
+		var w int
+		if i == len(segs)-1 {
+			w = max(1, falloutEcoBarWidth-x)
+		} else {
+			w = int(math.Round(float64(falloutEcoBarWidth) * float64(segs[i].Count) / float64(total)))
+			rem := len(segs) - 1 - i
+			w = max(minW, min(w, falloutEcoBarWidth-x-rem*minW))
+		}
+		segs[i].X = x
+		segs[i].W = w
+		x += w
+	}
+	return segs, "Ecosystem mix: " + strings.Join(parts, ", ")
+}
+
+// falloutWeekStrip builds the 7-day Mon–Sun activity strip for the current
+// view. Counts come from days (already narrowed to active filters) so every
+// clickable bar jumps to an existing day card below.
+func falloutWeekStrip(week falloutWeek, days []falloutDay, now time.Time) []falloutWeekDay {
+	byID := make(map[string]int, len(days))
+	busiest := 0
+	for i := range days {
+		byID[days[i].ID] = days[i].Count
+		busiest = max(busiest, days[i].Count)
+	}
+	todayKey := now.Format("2006-01-02")
+	strip := make([]falloutWeekDay, 7)
+	for i := range 7 {
+		d := week.Start.AddDate(0, 0, i)
+		key := d.Format("2006-01-02")
+		id := "day-" + key
+		count := byID[id]
+		barH := 0
+		if count > 0 && busiest > 0 {
+			barH = max(4, int(math.Round(float64(falloutBarMaxH)*float64(count)/float64(busiest))))
+		}
+		strip[i] = falloutWeekDay{
+			ID:       id,
+			Short:    strings.ToUpper(d.Format("Mon")),
+			DayNum:   d.Format("2"),
+			FullDate: d.Format("Mon 2 Jan"),
+			Count:    count,
+			BarY:     falloutBarMaxH - barH,
+			BarH:     barH,
+			Today:    key == todayKey,
+			Future:   key > todayKey,
+		}
+	}
+	return strip
 }
 
 // splitWaves partitions one day's folded release rows into collapsed waves and
@@ -1272,10 +1408,12 @@ func normalizeFalloutIdentity(r *feedRow) {
 func decorateFalloutRows(rows []falloutRow, now time.Time) {
 	for i := range rows {
 		normalizeFalloutIdentity(&rows[i].feedRow)
+		rows[i].HeatClass = decayClass(now.Sub(rows[i].AnalyzedAt))
+		rows[i].Fresh = rows[i].HeatClass == "heat-2"
 		for j := range rows[i].Members {
 			normalizeFalloutIdentity(&rows[i].Members[j])
+			rows[i].Members[j].Fresh = decayClass(now.Sub(rows[i].Members[j].AnalyzedAt)) == "heat-2"
 		}
-		rows[i].HeatClass = decayClass(now.Sub(rows[i].AnalyzedAt))
 		if len(rows[i].TopTraits) > 2 {
 			rows[i].TopTraits = rows[i].TopTraits[:2]
 		}
