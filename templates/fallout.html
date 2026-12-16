@@ -59,21 +59,25 @@
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
-        /* A wave opens in place: its catches hang off a lime rule under it. */
-        .wave summary { cursor: pointer; list-style: none; }
+        /* A wave opens in place: white heading over a cool-grey tray anchored by a cerulean rail. */
+        :root { --wave: #0284c7; --wave-ink: #0369a1; --wave-tint: #f0f9ff; --wave-border: #bae6fd; --wave-bg: #f3f5f8; --wave-bg-hover: #e8eef6; --wave-rule: #e2e8f0; }
+        .wave summary { cursor: pointer; list-style: none; background: #ffffff; }
         .wave summary::-webkit-details-marker { display: none; }
-        .wave summary:hover { background: var(--cream); box-shadow: inset 3px 0 0 var(--toxic-muted); }
+        .wave summary:hover { background: var(--wave-tint); box-shadow: inset 3px 0 0 var(--wave); }
         .wave-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14.5px; color: var(--ink); }
-        .wave-name::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border-right: 1.5px solid var(--ink-soft); border-bottom: 1.5px solid var(--ink-soft); transform: rotate(-45deg); transition: transform 0.2s; }
+        .wave-name::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border-right: 1.5px solid var(--wave); border-bottom: 1.5px solid var(--wave); transform: rotate(-45deg); transition: transform 0.2s; }
         .wave[open] .wave-name::before { transform: rotate(45deg); }
-        .wave-icon { flex: none; align-self: center; fill: none; stroke: var(--toxic-muted); stroke-width: 1.6; stroke-linecap: round; }
-        .wave-count { flex: none; padding: 0 7px; border: 1px solid var(--toxic-border); border-radius: 999px; background: var(--toxic-dim); color: var(--toxic-dark); font-family: var(--mono); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+        .wave-icon { flex: none; align-self: center; fill: none; stroke: var(--wave); stroke-width: 1.6; stroke-linecap: round; }
+        .wave-count { flex: none; padding: 0 7px; border: 1px solid var(--wave-border); border-radius: 999px; background: var(--wave-tint); color: var(--wave-ink); font-family: var(--mono); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
         .wave-shape { min-width: 0; padding-left: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--ink-light); }
-        .wave-members { position: relative; margin: 0; padding: 0; list-style: none; }
-        .wave-members::before { content: ""; position: absolute; top: 0; bottom: 0; left: 24px; width: 2px; background: var(--toxic-muted); }
-        .wave-members .row-id { padding-left: 24px; }
+        .wave-members { position: relative; margin: 0; padding: 0; list-style: none; background: var(--wave-bg); }
+        .wave-members::before { content: ""; position: absolute; top: 0; bottom: 0; left: 38px; width: 3px; background: var(--wave); }
+        .wave-members .row { border-top-color: var(--wave-rule); }
+        .wave-members .row:hover { background: var(--wave-bg-hover); box-shadow: none; }
+        .wave-members .row-id { padding-left: 40px; }
+        .wave-members .file-sha { color: var(--ink-soft); }
         /* Stacked, every cell of a row starts at its left edge, so all of it moves clear of the rule. */
-        @media (max-width: 760px) { .wave-members .row { padding-left: 44px; } .wave-members .row-id { padding-left: 0; } }
+        @media (max-width: 760px) { .wave-members::before { left: 26px; } .wave-members .row { padding-left: 46px; } .wave-members .row-id { padding-left: 0; } }
         .day-side { display: inline-flex; align-items: baseline; gap: 14px; }
         .expand-all { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; }
         .expand-all:hover { text-decoration: underline; text-underline-offset: 2px; }

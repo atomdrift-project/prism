@@ -18,11 +18,13 @@ package main
 // zone arrives in the tz cookie (see viewerLocation) and reaches every band
 // through the location carried on the now passed to buildFalloutView.
 //
-// Within a day, waves lead (largest first) and singles follow by heat. A wave
-// is an exact-key campaign: same day band, ecosystem, file type, and malecule
-// formula, three members or more. Its row is titled by its best exemplar —
-// the top-downloaded member when install counts are known, the hottest
-// otherwise — because 23 typosquats of one drainer kit are one event, not 23.
+// Within a day, every row — waves and singles alike — reads newest first: a
+// wave sits at its newest catch's timestamp, and its own members sort newest
+// first too. A wave is an exact-key campaign: same day band, provider, and
+// behavioral malecule shape (or same package PURL), three members or more. Its
+// row is titled by its best exemplar — the top-downloaded member when install
+// counts are known, the hottest otherwise — because 23 typosquats of one
+// drainer kit are one event, not 23.
 
 import (
 	"cmp"
@@ -248,9 +250,6 @@ func (f falloutVerificationFilter) matches(corroborated bool) bool {
 //nolint:govet // fieldalignment: embedded-first reads better on a struct built a page at a time
 type falloutRow struct {
 	feedRow
-
-	// Lead marks the day's biggest campaign, the one row the band lifts.
-	Lead bool
 
 	// HeatClass buckets the row's age for the decay halo: "heat-2" under six
 	// hours, "heat-1" under a day, "heat-0" once the particle has cooled.
@@ -753,7 +752,7 @@ type falloutView struct {
 }
 
 // buildFalloutView assembles the log from the week's snapshot rows: the
-// window, the sector strip, and the day bands with waves first. selectedEco,
+// window, the sector strip, and the day bands in newest-first order. selectedEco,
 // when set, narrows the day bands to one sector; the strip always shows every
 // sector with damage so the filter chips stay navigable.
 //
@@ -958,9 +957,10 @@ func falloutSectors(rows []feedRow, selectedEco string) []falloutSector {
 	return sectors
 }
 
-// falloutDays groups the shown rows into day bands, newest day first, each
-// band waves-first then singles by heat. Bands break at midnight in now's
-// zone, so a catch lands in the day the reader saw it happen.
+// falloutDays groups the shown rows into day bands, newest day first, with
+// waves and singles together in newest-first order (each wave placed at its
+// newest member's timestamp). Bands break at midnight in now's zone, so a
+// catch lands in the day the reader saw it happen.
 func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSize int, now time.Time) []falloutDay {
 	loc := now.Location()
 	byDay := make(map[string][]feedRow, 8)
@@ -979,21 +979,10 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 		rows := byDay[day]
 		waves, singles := splitWaves(rows, ecoCount, formulaCount, poolSize)
 		waveCount := len(waves)
-		// One lead per day: the biggest campaign, given the band. Everything
-		// else — the smaller waves included — reads in the order it landed,
-		// because a page where every third row is highlighted highlights
-		// nothing.
 		bandRows := make([]falloutRow, 0, len(waves)+len(singles))
-		if len(waves) > 0 {
-			waves[0].Lead = true
-			bandRows = append(bandRows, waves[0])
-			waves = waves[1:]
-		}
-		rest := make([]falloutRow, 0, len(waves)+len(singles))
-		rest = append(rest, waves...)
-		rest = append(rest, singles...)
-		sortFalloutRows(rest)
-		bandRows = append(bandRows, rest...)
+		bandRows = append(bandRows, waves...)
+		bandRows = append(bandRows, singles...)
+		sortFalloutRows(bandRows)
 		if len(bandRows) == 0 {
 			continue
 		}
@@ -1019,8 +1008,9 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 	return days
 }
 
-// splitWaves partitions one day's folded release rows into collapsed waves,
-// biggest first, and singles, newest first. Campaigns sharing a provider and
+// splitWaves partitions one day's folded release rows into collapsed waves and
+// singles, both newest first (with each wave's timestamp taken from its newest
+// member, and its members sorted newest first). Campaigns sharing a provider and
 // behavioral shape (falloutWaveKey) wave first; remaining releases that share
 // a package identity (PURLBase, three or more releases on the same day) wave
 // together as a package burst even when metadata or missing formulas kept them
@@ -1053,7 +1043,7 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		// The exemplar names the wave; the wave is as recent as its newest
 		// catch.
 		ex := waveExemplar(members, heat)
-		ex.AnalyzedAt, ex.AnalyzedDate = members[0].AnalyzedAt, members[0].AnalyzedDate
+		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
 		waves = append(waves, falloutRow{
 			feedRow:        ex,
 			WaveLabel:      waveShape(ex.Shape),
@@ -1089,7 +1079,7 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		}
 		sortFeedRows(members)
 		ex := waveExemplar(members, heat)
-		ex.AnalyzedAt, ex.AnalyzedDate = members[0].AnalyzedAt, members[0].AnalyzedDate
+		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
 		// Title a same-package wave by its package name rather than pinning a
 		// single version in the summary header.
 		if title := ex.Title(); title != "" && !hexWall(title) {
@@ -1104,14 +1094,7 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		})
 	}
 
-	slices.SortStableFunc(waves, func(a, b falloutRow) int {
-		return cmp.Or(
-			cmp.Compare(b.WaveSize, a.WaveSize),
-			b.AnalyzedAt.Compare(a.AnalyzedAt),
-			cmp.Compare(a.WaveLabel, b.WaveLabel),
-			cmp.Compare(a.SHA256, b.SHA256),
-		)
-	})
+	sortFalloutRows(waves)
 	sortFalloutRows(singles)
 	return waves, singles
 }

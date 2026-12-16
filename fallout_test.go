@@ -1122,8 +1122,86 @@ func TestFalloutGraded(t *testing.T) {
 	}
 }
 
+// TestBuildFalloutViewNewestFirstWithWaves verifies that every day band —
+// waves and singles together — sorts strictly newest first, placing each wave
+// at its newest member's timestamp (even when its exemplar is older) and
+// sorting each wave's members newest first.
+func TestBuildFalloutViewNewestFirstWithWaves(t *testing.T) {
+	// Older, larger wave (4 members): newest member at -2h, highest-download
+	// exemplar at -5h, others at -3h and -4h.
+	bigWaveAges := []time.Duration{4 * time.Hour, 2 * time.Hour, 5 * time.Hour, 3 * time.Hour}
+	var rows []feedRow
+	for i, age := range bigWaveAges {
+		r := hostileRow(shaN(byte(i)), "npm", "javascript", "O(CCa)", "big-"+string(rune('a'+i)), age)
+		r.PURLBase = "pkg:npm/big-" + string(rune('a'+i))
+		r.Version = "1.0.0"
+		if i == 2 {
+			r.Downloads = 50000 // older exemplar at -5h, wave must still sit at -2h
+		}
+		rows = append(rows, r)
+	}
+	// Newer, smaller wave (3 members): newest member at -1h, others at -6h and -3h30m.
+	smallWaveAges := []time.Duration{6 * time.Hour, 1 * time.Hour, 3*time.Hour + 30*time.Minute}
+	for i, age := range smallWaveAges {
+		r := hostileRow(shaN(byte(10+i)), "pypi", "whl", "O(Xe)", "small-"+string(rune('a'+i)), age)
+		r.PURLBase = "pkg:pypi/small-" + string(rune('a'+i))
+		r.Version = "1.0.0"
+		rows = append(rows, r)
+	}
+	// Singles: one newest of all (-30m), one between the two waves (-90m), one oldest (-7h).
+	rows = append(rows,
+		hostileRow(shaN(20), "aur", "shell", "H(Ex)", "single-newest", 30*time.Minute),
+		hostileRow(shaN(21), "crates", "rust", "H(Ex)", "single-middle", 90*time.Minute),
+		hostileRow(shaN(22), "go", "zip", "H(Ex)", "single-oldest", 7*time.Hour),
+	)
+
+	view := falloutTestView(rows, falloutTestNow, "")
+	if len(view.Days) != 1 {
+		t.Fatalf("days = %d, want 1", len(view.Days))
+	}
+	got := view.Days[0].Rows
+	if len(got) != 5 {
+		t.Fatalf("rows = %d, want 5 (3 singles + 2 waves)", len(got))
+	}
+	// Expected newest-first order:
+	// 0: single-newest (-30m)
+	// 1: small wave    (-1h, newest member)
+	// 2: single-middle (-90m)
+	// 3: big wave      (-2h, newest member; exemplar is big-c from -5h)
+	// 4: single-oldest (-7h)
+	wantOrder := []struct {
+		name   string
+		isWave bool
+		age    time.Duration
+	}{
+		{"single-newest", false, 30 * time.Minute},
+		{"small-", true, 1 * time.Hour},
+		{"single-middle", false, 90 * time.Minute},
+		{"big-c", true, 2 * time.Hour},
+		{"single-oldest", false, 7 * time.Hour},
+	}
+	for i, want := range wantOrder {
+		if got[i].IsWave() != want.isWave {
+			t.Errorf("row[%d] IsWave = %v, want %v (pkg=%q)", i, got[i].IsWave(), want.isWave, got[i].Package)
+		}
+		if !strings.HasPrefix(got[i].Package, want.name) {
+			t.Errorf("row[%d] Package = %q, want prefix %q", i, got[i].Package, want.name)
+		}
+		if wantAt := falloutTestNow.Add(-want.age); !got[i].AnalyzedAt.Equal(wantAt) {
+			t.Errorf("row[%d] AnalyzedAt = %v, want %v", i, got[i].AnalyzedAt, wantAt)
+		}
+		// Within every wave, members must be strictly newest first.
+		for j := 1; j < len(got[i].Members); j++ {
+			if got[i].Members[j].AnalyzedAt.After(got[i].Members[j-1].AnalyzedAt) {
+				t.Errorf("wave[%d] members not newest-first at %d: %v after %v",
+					i, j, got[i].Members[j].AnalyzedAt, got[i].Members[j-1].AnalyzedAt)
+			}
+		}
+	}
+}
+
 // TestBuildFalloutViewStableAcrossInputOrders confirms that Fallout day bands,
-// lead-wave selection, wave exemplars, wave members, singles, and ribbons are
+// wave ordering, wave exemplars, wave members, singles, and ribbons are
 // completely independent of input row order — even when timestamps, wave sizes,
 // downloads, and heat tie.
 func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
@@ -1148,7 +1226,7 @@ func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
 		r.Version = "1.0.0"
 		base = append(base, r)
 	}
-	// One slightly newer wave of the same size (3) should always win Lead.
+	// One slightly newer wave of the same size (3) should always come first.
 	for i := range 3 {
 		r := hostileRow(shaN(byte(10+i)), "go", "zip", "O(Ca)", "wave-newest-"+string(rune('a'+i)), 30*time.Minute)
 		r.PURLBase = "pkg:golang/example.com/newest-" + string(rune('a'+i))
@@ -1162,9 +1240,6 @@ func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
 			sb.WriteString(d.ID + ":")
 			for _, r := range d.Rows {
 				sb.WriteString(r.SHA256[:4])
-				if r.Lead {
-					sb.WriteString("*L")
-				}
 				if r.Ribbon != "" {
 					sb.WriteString("[" + r.Ribbon + "]")
 				}
@@ -1186,7 +1261,7 @@ func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
 		t.Fatalf("unexpected view: %+v", wantView)
 	}
 	if got := wantView.Days[0].Rows[0].Package; !strings.HasPrefix(got, "wave-newest-") {
-		t.Errorf("lead wave = %q, want newest wave when wave sizes tie", got)
+		t.Errorf("first row = %q, want newest wave", got)
 	}
 	want := fingerprint(wantView)
 
