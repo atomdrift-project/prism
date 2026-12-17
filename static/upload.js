@@ -353,9 +353,7 @@ if (filterForm) {
 }
 
 if (input && form) {
-  input.addEventListener("change", () => {
-    if (input.files.length === 0) return;
-    const file = input.files[0];
+  const submitFile = (file) => {
     if (file.size > maxSize) {
       uploadStatus.className = "top-upload-status is-error";
       uploadStatus.innerHTML =
@@ -365,6 +363,11 @@ if (input && form) {
     }
     setAnalyzingStatus(file.name);
     form.submit();
+  };
+
+  input.addEventListener("change", () => {
+    if (input.files.length === 0) return;
+    submitFile(input.files[0]);
   });
 
   form.addEventListener("submit", () => {
@@ -375,6 +378,47 @@ if (input && form) {
       setStatusText("Analysis server starting; up to a minute.");
     }, 15000);
   });
+
+  const dropOverlay = document.getElementById("drop-overlay");
+  if (dropOverlay) {
+    let dragDepth = 0;
+    const hasFiles = (ev) => Boolean(ev.dataTransfer?.types?.includes("Files"));
+    const hideDrop = () => {
+      dragDepth = 0;
+      dropOverlay.hidden = true;
+    };
+
+    window.addEventListener("dragenter", (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      dragDepth += 1;
+      dropOverlay.hidden = false;
+    });
+
+    window.addEventListener("dragover", (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "copy";
+    });
+
+    window.addEventListener("dragleave", (ev) => {
+      if (dragDepth === 0) return;
+      dragDepth -= 1;
+      if (dragDepth === 0 || ev.relatedTarget === null) hideDrop();
+    });
+
+    window.addEventListener("drop", (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      hideDrop();
+      const file = ev.dataTransfer.files?.[0];
+      if (!file) return;
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      submitFile(file);
+    });
+  }
 }
 
 // --- "Files indexed" counter ---------------------------------------------
