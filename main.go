@@ -2198,9 +2198,15 @@ func main() {
 	cli.StringVar(&sponsorURL, "sponsor-url", os.Getenv("SPONSOR_URL"), "sponsor contact on the Contributing page (overrides SPONSOR_URL env; empty omits it)")
 	var rateLimit int
 	var rateWindow time.Duration
+	var botDelay time.Duration
+	var botConcurrency int
+	var anonRateLimit float64
 	var logLevelFlag string
 	cli.IntVar(&rateLimit, "rate-limit", 20, "max requests per client IP per --rate-window before 429/challenge (0 disables; served freely up to this rate, only the excess is shed)")
 	cli.DurationVar(&rateWindow, "rate-window", 5*time.Minute, "window over which --rate-limit applies, as a sustained token-bucket rate with a burst of --rate-limit")
+	cli.DurationVar(&botDelay, "bot-delay", defaultBotDelay, "delay applied to detected bots/scrapers before handling (0 disables bot slowdown)")
+	cli.IntVar(&botConcurrency, "bot-concurrency", defaultBotConcurrency, "max concurrent handler executions for detected bots (0 disables concurrency cap)")
+	cli.Float64Var(&anonRateLimit, "anon-rate-limit", defaultAnonRateLimit, "aggregate requests/sec across all unverified browser-like visitors before serving the challenge (0 disables global cap)")
 	cli.StringVar(&logLevelFlag, "log-level", os.Getenv("LOG_LEVEL"), "log verbosity: debug, info, warn, error (overrides LOG_LEVEL env; default info)")
 	if err := cli.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -2432,8 +2438,15 @@ func main() {
 	// is then a pass-through. Keyed on the real client IP via clientIP.
 	rl := newRateLimiter(rateLimit, rateWindow)
 	if rl != nil {
+		rl.configureBotControl(botDelay, botConcurrency, defaultBotMaxWaiting, anonRateLimit)
 		go rl.sweepIdle(ctx)
-		logger.Info("rate limiting enabled", "limit", rateLimit, "window", rateWindow.String())
+		logger.Info("rate limiting enabled",
+			"limit", rateLimit,
+			"window", rateWindow.String(),
+			"bot_delay", botDelay.String(),
+			"bot_concurrency", botConcurrency,
+			"anon_rate_limit", anonRateLimit,
+		)
 	}
 
 	server := &http.Server{
@@ -4435,18 +4448,21 @@ func isBrowserNavigation(r *http.Request) bool {
 }
 
 // botUAMarkers are lower-case User-Agent substrings that identify crawlers,
-// monitors, and HTTP libraries.
+// monitors, headless browsers, and HTTP libraries.
 var botUAMarkers = []string{
 	"bot", "crawl", "spider", "slurp", "scrapy", "uptime", "monitor",
 	"headless", "lightpanda", "phantomjs", "lighthouse", "pingdom", "statuscake",
-	"curl/", "wget/", "python", "go-http-client", "okhttp", "java/",
-	"node-fetch", "axios/", "libwww", "httpclient", "facebookexternalhit",
+	"playwright", "puppeteer", "selenium", "meta-externalagent", "anthropic-ai",
+	"curl/", "wget/", "python", "aiohttp", "httpx", "go-http-client", "okhttp",
+	"java/", "node-fetch", "axios/", "undici", "libwww", "httpclient",
+	"facebookexternalhit", "zgrab", "nuclei",
 }
 
-// looksLikeBot reports whether ua is empty or self-identifies as automation.
-func looksLikeBot(ua string) bool {
+// hasBotUAMarker reports whether ua explicitly self-identifies as automation
+// via one of botUAMarkers (false for an empty UA).
+func hasBotUAMarker(ua string) bool {
 	if ua == "" {
-		return true
+		return false
 	}
 	ua = strings.ToLower(ua)
 	for _, m := range botUAMarkers {
@@ -4455,6 +4471,42 @@ func looksLikeBot(ua string) bool {
 		}
 	}
 	return false
+}
+
+// looksLikeBot reports whether ua is empty or self-identifies as automation.
+func looksLikeBot(ua string) bool {
+	return ua == "" || hasBotUAMarker(ua)
+}
+
+// hasBrowserAccept reports whether the Accept header matches a real browser
+// document navigation. Every current browser (Chrome, Edge, Firefox, Safari)
+// advertises both text/html and application/xhtml+xml on page loads; HTTP
+// libraries and naive scrapers typically send */*, empty, text/html alone, or
+// application/json.
+func hasBrowserAccept(r *http.Request) bool {
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "text/html") && strings.Contains(accept, "application/xhtml+xml")
+}
+
+// botReason classifies a GET/HEAD document request as automated traffic and
+// returns a bounded reason label ("ua", "accept", "fetch_meta", "lang"), or ""
+// when the request carries the consistent header set of a real browser
+// navigation (non-bot UA, browser Accept, Sec-Fetch-Mode: navigate, and
+// Accept-Language).
+func botReason(r *http.Request) string {
+	if looksLikeBot(r.UserAgent()) {
+		return "ua"
+	}
+	if !hasBrowserAccept(r) {
+		return "accept"
+	}
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+		return "fetch_meta"
+	}
+	if strings.TrimSpace(r.Header.Get("Accept-Language")) == "" {
+		return "lang"
+	}
+	return ""
 }
 
 // invalidateSampleCaches drops every per-sha cache entry for sha: the rendered
@@ -6119,6 +6171,23 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 			})
 			return
 		}
+		// Client disconnected mid-lookup: nothing left to write, and not a
+		// server fault. Record 499 so logs and metrics show the abort without
+		// falsely inflating 5xx or writing an error page into a broken pipe.
+		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+			reqLogger.Debug("client disconnected during result lookup")
+			w.WriteHeader(statusClientClosedRequest)
+			return
+		}
+		if errors.Is(err, errBreakerOpen) {
+			reqLogger.Warn("result lookup rejected by circuit breaker", "error", err)
+			w.Header().Set("Retry-After", "10")
+			renderError(w, r, http.StatusServiceUnavailable, errorData{
+				Title:   "Temporarily unavailable",
+				Message: "The analysis backend is busy. Try again shortly.",
+			})
+			return
+		}
 		reqLogger.Warn("failed to retrieve or regenerate result",
 			"error", err,
 			"hopper_api_addr", hopperAPIAddr,
@@ -6171,16 +6240,18 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 		// When it is, inline it: a second round trip the browser cannot even
 		// start until the HTML has parsed costs more than the bytes do.
 		//
-		// Not for a self-identified bot: most never fetch the members, and a
-		// crawler walking the catalog misses this cache on every page, so each
-		// warm was a whole render thrown away (2026-12-01: Lightpanda, from
-		// thousands of IPs, drove most of prism's CPU this way). One that does
-		// fetch them pays for the render then.
+		// Not for bots or non-browser fetches: most never fetch the members,
+		// and a crawler walking the catalog misses this cache on every page, so
+		// each warm was a whole render thrown away (2026-12-01: Lightpanda;
+		// 2026-12-17: residential-proxy scrapers spoofing Chrome UAs without
+		// running JS). Requiring a full browser navigation (Fetch Metadata +
+		// browser Accept + non-bot UA) and bounding warmMembers concurrency
+		// keeps wasted background renders from saturating CPU and DB slots.
 		if cached, ok, cerr := membersCache.Get(ctx, membersKey(sha)); cerr == nil && ok && cached.HasContent {
 			data.MembersHTML = template.HTML(cached.ContentHTML)  //nolint:gosec // rendered by our own templates
 			data.MembersTraits = template.HTML(cached.TraitsHTML) //nolint:gosec // rendered by our own templates
 			data.DeferredMembers = false
-		} else if !looksLikeBot(r.UserAgent()) {
+		} else if isBrowserNavigation(r) && hasBrowserAccept(r) {
 			warmMembers(ctx, sha, &res)
 		}
 	}
@@ -6658,6 +6729,19 @@ const membersWarmTimeout = 30 * time.Second
 const fontPreloadLink = `</static/fonts/inter-latin.woff2>; rel=preload; as=font; type="font/woff2"; crossorigin, ` +
 	`</static/fonts/oxanium-latin.woff2>; rel=preload; as=font; type="font/woff2"; crossorigin`
 
+// statusClientClosedRequest is the non-standard HTTP status (499, nginx /
+// Cloudflare convention) recorded when the client disconnects before prism
+// finishes answering. It keeps aborted requests out of 5xx alerts without
+// misreporting them as 200.
+const statusClientClosedRequest = 499
+
+// maxWarmMembersInFlight caps concurrent background warmMembers renders so a
+// burst of cold archive pages cannot pin CPU or starve primary DB lookups.
+// Excess warms are dropped; a real browser simply fetches /file/{sha}/members.
+const maxWarmMembersInFlight = 4
+
+var warmMembersSlots = make(chan struct{}, maxWarmMembersInFlight)
+
 // warmMembers builds the archive-member payload in the background while the
 // page HTML is still being written, so the browser's fetch a few milliseconds
 // later is a cache hit rather than the thing it waits on. FetchTTL
@@ -6665,15 +6749,23 @@ const fontPreloadLink = `</static/fonts/inter-latin.woff2>; rel=preload; as=font
 // of starting a second one, and a warm that loses the race costs nothing.
 //
 // The request context is detached (values kept, cancellation dropped): this
-// outlives the response it was started from by design.
+// outlives the response it was started from by design. When the hopper-db
+// breaker is not closed or all warmMembersSlots are busy, the warm is skipped
+// rather than queueing unbounded background work.
 func warmMembers(ctx context.Context, sha string, res *storedResult) {
-	if membersCache == nil {
+	if membersCache == nil || dbBreaker.currentState() != breakerClosed {
+		return
+	}
+	select {
+	case warmMembersSlots <- struct{}{}:
+	default:
 		return
 	}
 	// The goroutine outlives the request that started it, so it works from its
 	// own copy rather than the handler's.
 	parent := *res
 	go func() {
+		defer func() { <-warmMembersSlots }()
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), membersWarmTimeout)
 		defer cancel()
 		_, err := membersCache.FetchTTL(wctx, membersKey(sha), auxCacheTTL, func(lctx context.Context) (cachedMembers, error) {
@@ -7324,9 +7416,15 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 
 	_, res, err := lookupResult(r.Context(), sha, reqLogger)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
+		switch {
+		case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
+			w.WriteHeader(statusClientClosedRequest)
+		case errors.Is(err, errBreakerOpen):
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		case strings.Contains(err.Error(), "not found"):
 			http.Error(w, "not found", http.StatusNotFound)
-		} else {
+		default:
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		}
 		return
@@ -7576,9 +7674,15 @@ func serveFileJSON(w http.ResponseWriter, r *http.Request, sha, ip string) {
 	// (the interactive page defers them, but an API caller wants everything).
 	res, err := enrichedResult(r.Context(), sha)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
+		switch {
+		case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
+			w.WriteHeader(statusClientClosedRequest)
+		case errors.Is(err, errBreakerOpen):
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		case strings.Contains(err.Error(), "not found"):
 			http.Error(w, "not found", http.StatusNotFound)
-		} else {
+		default:
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		}
 		return

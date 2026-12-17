@@ -47,8 +47,8 @@ var (
 // slot while a result page still loads (2026-12-14: eight 150 s feed queries
 // held the whole pool, and lookups timed out and opened the breaker).
 const (
-	hopperPoolConns = 16
-	feedConnSlots   = hopperPoolConns - 4
+	hopperPoolConns = 32
+	feedConnSlots   = hopperPoolConns / 2
 )
 
 // feedSlots holds one token per feed query on the database.

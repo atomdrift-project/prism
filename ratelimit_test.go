@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -151,5 +155,247 @@ func TestRateLimiterNilPassThrough(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("nil limiter must pass through every request, got %d", w.Code)
 		}
+	}
+}
+
+func browserRequest(ip string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/file/abc", http.NoBody)
+	r.Header.Set("Cf-Connecting-Ip", ip)
+	r.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
+	r.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+	r.Header.Set("Sec-Fetch-Mode", "navigate")
+	r.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	return r
+}
+
+func TestBotReasonDetection(t *testing.T) {
+	const (
+		chromeUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+		safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+		browserA = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+	)
+	tests := []struct {
+		name   string
+		ua     string
+		accept string
+		mode   string
+		lang   string
+		want   string
+	}{
+		{"chrome navigation", chromeUA, browserA, "navigate", "en-US,en;q=0.9", ""},
+		{"safari navigation", safariUA, browserA, "navigate", "en-GB", ""},
+		{"empty ua", "", browserA, "navigate", "en-US", "ua"},
+		{"curl ua", "curl/8.10.1", "*/*", "", "", "ua"},
+		{"playwright ua", "Mozilla/5.0 Playwright/1.50", browserA, "navigate", "en-US", "ua"},
+		{"spoofed chrome with wildcard accept", chromeUA, "*/*", "navigate", "en-US", "accept"},
+		{"spoofed chrome with bare text/html", chromeUA, "text/html", "navigate", "en-US", "accept"},
+		{"spoofed chrome with json accept", chromeUA, "application/json", "navigate", "en-US", "accept"},
+		{"spoofed chrome missing fetch metadata", chromeUA, browserA, "", "en-US", "fetch_meta"},
+		{"spoofed chrome missing accept-language", chromeUA, browserA, "navigate", "", "lang"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/file/abc", http.NoBody)
+			if tt.ua != "" {
+				r.Header.Set("User-Agent", tt.ua)
+			}
+			if tt.accept != "" {
+				r.Header.Set("Accept", tt.accept)
+			}
+			if tt.mode != "" {
+				r.Header.Set("Sec-Fetch-Mode", tt.mode)
+			}
+			if tt.lang != "" {
+				r.Header.Set("Accept-Language", tt.lang)
+			}
+			if got := botReason(r); got != tt.want {
+				t.Errorf("botReason() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBotTarpitSlowsWithoutKilling(t *testing.T) {
+	rl := newRateLimiter(20, time.Minute)
+	const delay = 40 * time.Millisecond
+	rl.configureBotControl(delay, 2, 8, 0)
+	h := rl.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Genuine browser navigation is not delayed.
+	start := time.Now()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, browserRequest("1.1.1.1"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("browser status = %d, want 200", w.Code)
+	}
+	if elapsed := time.Since(start); elapsed >= delay {
+		t.Errorf("browser was delayed by %v (delay=%v)", elapsed, delay)
+	}
+
+	// Spoofed Chrome with non-browser Accept is slowed down but still gets 200.
+	botReq := browserRequest("2.2.2.2")
+	botReq.Header.Set("Accept", "*/*")
+	start = time.Now()
+	bw := httptest.NewRecorder()
+	h.ServeHTTP(bw, botReq)
+	if bw.Code != http.StatusOK {
+		t.Fatalf("bot status = %d, want 200 (slowed, not killed)", bw.Code)
+	}
+	if elapsed := time.Since(start); elapsed < delay {
+		t.Errorf("bot returned in %v, want >= %v", elapsed, delay)
+	}
+
+	// A visitor with a valid pass cookie bypasses the tarpit even without browser headers.
+	pw := httptest.NewRecorder()
+	issuePass(pw, reqWithIP("/x", "3.3.3.3"))
+	passReq := reqWithIP("/file/abc", "3.3.3.3")
+	passReq.AddCookie(pw.Result().Cookies()[0])
+	start = time.Now()
+	prw := httptest.NewRecorder()
+	h.ServeHTTP(prw, passReq)
+	if prw.Code != http.StatusOK {
+		t.Fatalf("pass-cookie status = %d, want 200", prw.Code)
+	}
+	if elapsed := time.Since(start); elapsed >= delay {
+		t.Errorf("pass-cookie visitor was delayed by %v", elapsed)
+	}
+}
+
+func TestBotTarpitAbortsOnClientCancel(t *testing.T) {
+	rl := newRateLimiter(20, time.Minute)
+	rl.configureBotControl(time.Second, 2, 8, 0)
+	var called atomic.Bool
+	h := rl.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/file/abc", http.NoBody)
+	r.Header.Set("Cf-Connecting-Ip", "4.4.4.4")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+
+	if w.Code != statusClientClosedRequest {
+		t.Errorf("canceled bot status = %d, want %d", w.Code, statusClientClosedRequest)
+	}
+	if called.Load() {
+		t.Error("downstream handler must not run after client canceled during bot delay")
+	}
+	if got := rl.botWaiting.Load(); got != 0 {
+		t.Errorf("botWaiting = %d after cancel, want 0", got)
+	}
+}
+
+func TestBotTarpitConcurrencyAndQueueCap(t *testing.T) {
+	rl := newRateLimiter(100, time.Minute)
+	// Concurrency 1, max 1 waiting: 1st enters handler, 2nd waits for slot,
+	// 3rd overflows wait queue and gets 429 immediately.
+	rl.configureBotControl(0, 1, 1, 0)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var inFlight, maxInFlight atomic.Int32
+	h := rl.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		inFlight.Add(-1)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	var wg sync.WaitGroup
+	// 1st bot grabs the sole execution slot.
+	wg.Go(func() {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, reqWithIP("/file/a", "10.0.0.1"))
+		if w.Code != http.StatusOK {
+			t.Errorf("bot 1 status = %d, want 200", w.Code)
+		}
+	})
+	<-entered
+
+	// 2nd bot fills the 1-deep wait queue.
+	wg.Go(func() {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, reqWithIP("/file/b", "10.0.0.2"))
+		if w.Code != http.StatusOK {
+			t.Errorf("bot 2 status = %d, want 200", w.Code)
+		}
+	})
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if rl.botWaiting.Load() == 1 {
+			break
+		}
+	}
+
+	// 3rd bot hits the wait-queue cap and is shed immediately with 429.
+	w3 := httptest.NewRecorder()
+	h.ServeHTTP(w3, reqWithIP("/file/c", "10.0.0.3"))
+	if w3.Code != http.StatusTooManyRequests {
+		t.Fatalf("bot 3 overflow status = %d, want 429", w3.Code)
+	}
+	if w3.Header().Get("Retry-After") == "" {
+		t.Error("queue-overflow 429 must include Retry-After")
+	}
+
+	close(release)
+	wg.Wait()
+	if got := maxInFlight.Load(); got != 1 {
+		t.Errorf("max concurrent bots = %d, want 1", got)
+	}
+	if got := rl.botWaiting.Load(); got != 0 {
+		t.Errorf("botWaiting after drain = %d, want 0", got)
+	}
+}
+
+func TestAnonGlobalLimitsDistributedFlood(t *testing.T) {
+	rl := newRateLimiter(20, time.Minute)
+	// Aggregate unverified-browser limit: 1 rps (burst 2).
+	rl.configureBotControl(0, 0, 0, 1.0)
+	h := rl.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// First 2 distinct IPs consume the aggregate burst.
+	for i := range 2 {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, browserRequest("192.0.2."+strconv.Itoa(i+1)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("burst request %d: got %d, want 200", i+1, w.Code)
+		}
+	}
+
+	// 3rd distinct IP is shed with the solvable HTML challenge page.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, browserRequest("192.0.2.99"))
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("over aggregate limit: got %d, want 429", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "/_/challenge") {
+		t.Error("over-limit browser should get the solvable challenge page")
+	}
+
+	// A human with a valid pass cookie still browses unthrottled during the flood.
+	pw := httptest.NewRecorder()
+	issuePass(pw, reqWithIP("/x", "192.0.2.200"))
+	r := browserRequest("192.0.2.200")
+	r.AddCookie(pw.Result().Cookies()[0])
+	hw := httptest.NewRecorder()
+	h.ServeHTTP(hw, r)
+	if hw.Code != http.StatusOK {
+		t.Fatalf("verified human during flood: got %d, want 200", hw.Code)
 	}
 }

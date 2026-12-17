@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -72,6 +73,41 @@ func (b *breaker) allow() error {
 	}
 }
 
+// allowBestEffort reports whether a best-effort auxiliary call (such as
+// release siblings or a cached-verdict freshness check) may proceed. It
+// fast-fails whenever the breaker is not closed, without claiming the
+// half-open recovery probe slot — leaving primary lookups to drive recovery
+// and keeping tight auxiliary timeouts from poisoning the shared breaker.
+func (b *breaker) allowBestEffort() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch b.state {
+	case breakerOpen:
+		if wait := b.cooldown - time.Since(b.openedAt); wait > 0 {
+			return fmt.Errorf("%w after %d consecutive failures, next probe in %s",
+				errBreakerOpen, b.failures, wait.Round(time.Millisecond))
+		}
+		return fmt.Errorf("%w, awaiting primary recovery probe", errBreakerOpen)
+	case breakerHalfOpen:
+		return fmt.Errorf("%w, recovery probe in flight", errBreakerOpen)
+	default:
+		return nil
+	}
+}
+
+// aborted releases a half-open probe slot without counting a dependency
+// failure — used when a caller's own context was canceled before the
+// dependency answered. Leaving the breaker in half-open would stall every
+// subsequent caller on "recovery probe in flight"; returning to open without
+// touching openedAt lets the very next caller probe immediately.
+func (b *breaker) aborted() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.state == breakerHalfOpen {
+		b.state = breakerOpen
+	}
+}
+
 // currentState returns the breaker's position for telemetry. Held under mu
 // so the read is consistent with concurrent allow/success/failure callers.
 func (b *breaker) currentState() breakerState {
@@ -113,15 +149,26 @@ func (b *breaker) failure() {
 	}
 }
 
-// dbFailed records a failed hopper-db call on dbBreaker. An error PostgreSQL
-// raised about the query itself — SQLSTATE class 22 (data exception), 23
-// (integrity violation) or 42 (syntax error or access rule violation: an
-// undefined table, a missing grant) — is the server answering. No cooldown
-// makes that query valid, so it counts as a healthy answer: tripping the
-// breaker would take every other hopper-db read down with the one bad query
-// (2026-12-01: a replica missing verdict.rulesets failed every lookup, and the
-// open breaker then failed detail pages and feeds that never touch it).
+// dbFailed records a failed hopper-db call on dbBreaker. Two classes of errors
+// do not indicate a broken database:
+//
+//   - context.Canceled: the caller (typically an HTTP client or proxy) hung up
+//     mid-query. Counting disconnects as DB failures turns client timeouts into
+//     a self-inflicted circuit-breaker storm (2026-12-17: a residential-proxy
+//     scraper storm canceled ~18k in-flight lookups and tripped the breaker
+//     1,755 times in 22 minutes). If this call held a half-open probe, aborted
+//     releases the slot so the next caller probes immediately.
+//   - PostgreSQL SQLSTATE class 22 (data exception), 23 (integrity violation)
+//     or 42 (syntax error or access rule violation: an undefined table, a
+//     missing grant): the server answered, and no cooldown makes that query
+//     valid, so it counts as a healthy answer (2026-12-01: a replica missing
+//     verdict.rulesets failed every lookup, and the open breaker then failed
+//     detail pages and feeds that never touch it).
 func dbFailed(err error) {
+	if errors.Is(err, context.Canceled) {
+		dbBreaker.aborted()
+		return
+	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && len(pg.Code) == 5 {
 		switch pg.Code[:2] {
 		case "22", "23", "42":

@@ -90,7 +90,7 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 		}})
 		return
 	}
-	rec, atom, err := lookupWithOpinion(r.Context(), sha, true)
+	rec, atom, err := lookupWithOpinion(r.Context(), sha, true, false)
 	a := answerAtPolicy(sha, rec, err, atom, policy)
 	level := slog.LevelDebug
 	if err != nil {
@@ -179,22 +179,30 @@ func hostileLikelihood(firesAt *int, defaultFPR int, reviewed *hopper.LookupRevi
 	return &v
 }
 
-// lookupRecord reads the record hopper's /v1/lookup serves for sha, gated by
-// the shared hopper-db breaker. hopper.ErrNotFound means nothing is known.
+// lookupRecord reads the record hopper's /v1/lookup serves for sha for
+// best-effort cached-verdict checks. It fast-fails when dbBreaker is open
+// without tripping or probing the shared breaker on its tight lookupTimeout.
+// hopper.ErrNotFound means nothing is known.
 func lookupRecord(ctx context.Context, sha string) (*hopper.LookupRecord, error) {
-	rec, _, err := lookupWithOpinion(ctx, sha, false)
+	rec, _, err := lookupWithOpinion(ctx, sha, false, true)
 	return rec, err
 }
 
-func lookupWithOpinion(ctx context.Context, sha string, withOpinion bool) (*hopper.LookupRecord, store.Opinion, error) {
+func lookupWithOpinion(ctx context.Context, sha string, withOpinion, bestEffort bool) (*hopper.LookupRecord, store.Opinion, error) {
 	var atom store.Opinion
 	st := hopperStore.Load()
 	if st == nil {
 		return nil, atom, errors.New("hopper db not connected")
 	}
-	if err := dbBreaker.allow(); err != nil {
+	var allowErr error
+	if bestEffort {
+		allowErr = dbBreaker.allowBestEffort()
+	} else {
+		allowErr = dbBreaker.allow()
+	}
+	if allowErr != nil {
 		recordDep(ctx, "hopper-db", "sha-lookup", "rejected", time.Time{})
-		return nil, atom, err
+		return nil, atom, allowErr
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
@@ -204,11 +212,15 @@ func lookupWithOpinion(ctx context.Context, sha string, withOpinion bool) (*hopp
 		atom, err = lookupAtomscanOpinion(ctx, st, sha)
 	}
 	if err != nil && !errors.Is(err, hopper.ErrNotFound) {
-		dbFailed(err)
+		if !bestEffort {
+			dbFailed(err)
+		}
 		recordDep(ctx, "hopper-db", "sha-lookup", "error", start)
 		return nil, atom, err
 	}
-	dbBreaker.success()
+	if !bestEffort {
+		dbBreaker.success()
+	}
 	recordDep(ctx, "hopper-db", "sha-lookup", "ok", start)
 	return rec, atom, err
 }

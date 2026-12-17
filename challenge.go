@@ -88,9 +88,10 @@ func challengeMAC(ip string, answer, exp int64) string {
 
 // wantsChallenge reports whether an over-limit request should get the solvable
 // challenge page rather than a bare 429: only browser navigations (a GET asking
-// for HTML). Scripts and file-download bots get the plain 429.
+// for HTML from a client whose User-Agent does not self-identify as a bot).
+// Scripts, self-identified crawlers, and file-download bots get the plain 429.
 func wantsChallenge(r *http.Request) bool {
-	return r.Method == http.MethodGet && acceptsHTML(r)
+	return r.Method == http.MethodGet && acceptsHTML(r) && !hasBotUAMarker(r.UserAgent())
 }
 
 // randOperand returns a small positive integer for the arithmetic problem.

@@ -22,6 +22,8 @@ import (
 //
 //	prism_dependency_requests_total{dependency,operation,outcome}
 //	prism_dependency_duration_seconds{dependency,operation,outcome}
+//	prism_bot_throttled_total{reason,outcome}
+//	prism_ratelimit_shed_total{reason}
 //	prism_circuit_breaker_state{dependency}
 //	prism_backend_up{dependency}
 //	prism_hopper_db_connected
@@ -32,8 +34,10 @@ import (
 // constants at each call site, and outcome is one of ok/error/rejected.
 // Nothing user-controlled (sha256, IP, query text) is ever a label.
 var (
-	depRequests metric.Int64Counter
-	depDuration metric.Float64Histogram
+	depRequests   metric.Int64Counter
+	depDuration   metric.Float64Histogram
+	botThrottled  metric.Int64Counter
+	rateLimitShed metric.Int64Counter
 	// clientRenderDuration records browser-side detail-page render phases from
 	// the molecule.js RUM beacon (handleFileRUM) — the wall-clock the user
 	// actually experienced (TTFB, DOM-ready, Three.js molecule build, first
@@ -89,6 +93,26 @@ func initDependencyMetrics() {
 		clientRenderDuration = clientDuration
 	} else {
 		logger.Warn("client render histogram unavailable", "error", err)
+	}
+
+	botCounter, err := m.Int64Counter(
+		"prism.bot.throttled",
+		metric.WithDescription("Bot-classified requests handled by the slowdown tarpit (delayed/canceled/shed)."),
+	)
+	if err == nil {
+		botThrottled = botCounter
+	} else {
+		logger.Warn("bot throttle counter unavailable", "error", err)
+	}
+
+	shedCounter, err := m.Int64Counter(
+		"prism.ratelimit.shed",
+		metric.WithDescription("Requests shed with 429 by limiter reason (per_ip/bot_queue/anon_global)."),
+	)
+	if err == nil {
+		rateLimitShed = shedCounter
+	} else {
+		logger.Warn("rate-limit shed counter unavailable", "error", err)
 	}
 
 	registerReliabilityGauges(m)
@@ -236,6 +260,29 @@ func recordDep(ctx context.Context, dependency, operation, outcome string, start
 	if !start.IsZero() && depDuration != nil {
 		depDuration.Record(ctx, time.Since(start).Seconds(), attrs)
 	}
+}
+
+// recordBotThrottled increments prism.bot.throttled for a bot request that was
+// delayed, canceled mid-delay, or shed at the queue cap.
+func recordBotThrottled(ctx context.Context, reason, outcome string) {
+	if botThrottled == nil {
+		return
+	}
+	botThrottled.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("reason", reason),
+		attribute.String("outcome", outcome),
+	))
+}
+
+// recordRateLimitShed increments prism.ratelimit.shed when a request is shed
+// with 429.
+func recordRateLimitShed(ctx context.Context, reason string) {
+	if rateLimitShed == nil {
+		return
+	}
+	rateLimitShed.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("reason", reason),
+	))
 }
 
 // recordClientRender records one browser-side render phase (in seconds) under

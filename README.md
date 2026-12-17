@@ -91,6 +91,9 @@ Flags override matching environment variables.
 | `--no-cache` | — | off | Disable persistent cache storage |
 | `--rate-limit` | — | `20` | Requests per client window; `0` disables |
 | `--rate-window` | — | `5m` | Rate-limit window |
+| `--bot-delay` | — | `2s` | Delay applied to detected bots/scrapers before handling; `0` disables |
+| `--bot-concurrency` | — | `4` | Max concurrent handlers for detected bots; `0` disables |
+| `--anon-rate-limit` | — | `25` | Aggregate requests/sec across unverified browser-like visitors before challenge; `0` disables |
 | `--log-level` | `LOG_LEVEL` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`) |
 | — | `PRISM_CSRF_KEY_FILE` | — | File containing the upload/action HMAC key; also signs sign-in sessions |
 | — | `PRISM_SSO_KEY_FILE` / `PRISM_SSO_KEY` | — | The console's `LAB_SSO_KEY`. Unset, download sign-in is only logged |

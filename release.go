@@ -402,7 +402,7 @@ func lookupReleaseSiblingsFromHopper(ctx context.Context, purlBase, version stri
 	if st == nil {
 		return nil
 	}
-	if err := dbBreaker.allow(); err != nil {
+	if err := dbBreaker.allowBestEffort(); err != nil {
 		recordDep(ctx, "hopper-db", "siblings", "rejected", time.Time{})
 		return nil
 	}
@@ -416,12 +416,10 @@ func lookupReleaseSiblingsFromHopper(ctx context.Context, purlBase, version stri
 		Limit:    maxReleaseSiblings,
 	})
 	if err != nil {
-		dbFailed(err)
 		recordDep(ctx, "hopper-db", "siblings", "error", start)
 		log.Debug("release siblings lookup failed", "purl", purlBase, "version", version, "error", err)
 		return nil
 	}
-	dbBreaker.success()
 	recordDep(ctx, "hopper-db", "siblings", "ok", start)
 	if len(rows) < 2 {
 		return nil
