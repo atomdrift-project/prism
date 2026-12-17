@@ -399,3 +399,57 @@ func TestAnonGlobalLimitsDistributedFlood(t *testing.T) {
 		t.Fatalf("verified human during flood: got %d, want 200", hw.Code)
 	}
 }
+
+func TestBotControlExemptRoutes(t *testing.T) {
+	rl := newRateLimiter(100, time.Minute)
+	const delay = 40 * time.Millisecond
+	rl.configureBotControl(delay, 2, 8, 0)
+	h := rl.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	sha := strings.Repeat("a", 64)
+	tests := []struct {
+		name      string
+		path      string
+		accept    string
+		ua        string
+		wantDelay bool
+	}{
+		{"homepage uptime monitor", "/", "*/*", "UptimeRobot/2.0", false},
+		{"malware atom feed", "/malware.atom", "application/atom+xml", "newsboat/2.36", false},
+		{"fallout atom feed", "/fallout.atom", "*/*", "Feedly/1.0", false},
+		{"legacy atom feed", "/feed.atom", "*/*", "curl/8.10.1", false},
+		{"robots.txt", "/robots.txt", "*/*", "SemrushBot/7", false},
+		{"fallout.json API", "/fallout.json", "application/json", "curl/8.10.1", false},
+		{"api fallout JSON", "/api/fallout", "application/json", "python-requests/2.32", false},
+		{"sha.json API", "/" + sha + ".json", "application/json", "curl/8.10.1", false},
+		{"file sha.json API", "/file/" + sha + ".json", "*/*", "curl/8.10.1", false},
+		{"content-negotiated sha JSON API", "/" + sha, "application/json", "curl/8.10.1", false},
+		{"content-negotiated sha curl default", "/" + sha, "*/*", "curl/8.10.1", false},
+		{"sha HTML page scraped by bot", "/" + sha, "text/html", "Mozilla/5.0 Chrome/140.0.0.0", true},
+		{"sha download scraped by bot", "/" + sha + ".dl", "*/*", "curl/8.10.1", true},
+		{"firehose HTML scraped by bot", "/firehose", "text/html", "Mozilla/5.0 Chrome/140.0.0.0", true},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := reqWithIP(tt.path, "198.51.100."+strconv.Itoa(i+1))
+			r.Header.Set("Accept", tt.accept)
+			r.Header.Set("User-Agent", tt.ua)
+			start := time.Now()
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			elapsed := time.Since(start)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", w.Code)
+			}
+			if tt.wantDelay && elapsed < delay {
+				t.Errorf("expected bot delay >= %v, got %v", delay, elapsed)
+			}
+			if !tt.wantDelay && elapsed >= delay {
+				t.Errorf("exempt route was delayed by %v (delay=%v)", elapsed, delay)
+			}
+		})
+	}
+}

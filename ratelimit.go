@@ -304,11 +304,10 @@ func (rl *rateLimiter) limit(next http.Handler) http.Handler {
 			shedRequest(w, r, ip, retryAfter)
 			return
 		}
-		// Apply bot slowdown and aggregate flood protection to GET/HEAD
-		// document routes (excluding interactive sign-in redirects and POST
-		// fetches, which legitimately send non-navigate Fetch Metadata).
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			r.URL.Path != "/_/signin" && r.URL.Path != "/_/auth" {
+		// Bot slowdown and distributed flood protection apply to HTML pages
+		// and downloads only — never to /, Atom feeds, JSON API endpoints,
+		// robots.txt (already rateLimitExempt), or sign-in / POST routes.
+		if !botControlExempt(r) {
 			if reason := botReason(r); reason != "" {
 				if rl.botControlActive() {
 					release, proceed := rl.paceBot(w, r, reason)
@@ -328,6 +327,36 @@ func (rl *rateLimiter) limit(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// botControlExempt reports whether r should bypass bot slowdown and aggregate
+// flood controls (per-IP rate limiting still applies unless rateLimitExempt
+// matched). Bot protection targets HTML pages and file downloads only:
+//
+//   - / (homepage): pre-cached and commonly probed by uptime monitors, which
+//     would treat a 2s tarpit as downtime.
+//   - *.atom: Atom feeds fetched by RSS/Atom readers with tight timeouts.
+//   - *.json, /api/*, and content-negotiated /{sha256} without Accept: text/html:
+//     machine-readable JSON API endpoints meant for scripts and CLI tools.
+//   - /_/signin, /_/auth, and non-GET/HEAD requests: interactive flows and
+//     JS POST actions that legitimately send non-navigate Fetch Metadata.
+func botControlExempt(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return true
+	}
+	p := r.URL.Path
+	if p == "/" || p == "/_/signin" || p == "/_/auth" {
+		return true
+	}
+	if strings.HasSuffix(p, ".atom") || strings.HasSuffix(p, ".json") || strings.HasPrefix(p, "/api/") {
+		return true
+	}
+	// Content-negotiated GET /{sha256}: non-HTML callers receive the JSON
+	// lookup API (see handleSHA), while HTML callers receive the detail page.
+	if len(p) == 65 && p[0] == '/' && validSHA256(strings.ToLower(p[1:])) && !acceptsHTML(r) {
+		return true
+	}
+	return false
 }
 
 func shedRequest(w http.ResponseWriter, r *http.Request, ip string, retryAfter time.Duration) {
