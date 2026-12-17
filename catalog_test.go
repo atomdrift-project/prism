@@ -323,6 +323,32 @@ func TestFeedRowReviewed(t *testing.T) {
 
 // A reviewer's description is a row's line in place of the LLM's reading,
 // without the LLM's confidence; the LLM's grade still gates the fallout log.
+// A file ruled good reads as what it is; any other ruling, and a ruling given
+// no identity, as why.
+func TestRulingSays(t *testing.T) {
+	for _, c := range []struct{ label, identity, description, want string }{
+		{"good", "homebridge-google-tv 1.2.4 (npm)", "ADB TV control; not malicious", "homebridge-google-tv 1.2.4 (npm)"},
+		{"good", "", "signed vendor updater", "signed vendor updater"},
+		{"bad", "evil 1.0.0", "dropper fetching a second stage", "dropper fetching a second stage"},
+		{"dual-use", "sqlmap", "automates SQL injection", "automates SQL injection"},
+	} {
+		if got := rulingSays(c.label, c.identity, c.description); got != c.want {
+			t.Errorf("rulingSays(%q, %q, %q) = %q, want %q", c.label, c.identity, c.description, got, c.want)
+		}
+	}
+}
+
+func TestFeedRowGoodRulingShowsIdentity(t *testing.T) {
+	row := feedRowFromStore(&store.FeedRow{
+		Label: "good", Class: "benign", Reviewed: "good", LLMClass: "hostile", LLMWhy: "shell injection",
+		Identity: "homebridge-google-tv 1.2.4 (npm)", Description: "ADB TV control; not malicious",
+		DescribedBy: store.DescribedByRuling,
+	}, time.Now())
+	if row.Why != "homebridge-google-tv 1.2.4 (npm)" || row.Conf != 0 {
+		t.Errorf("why %q at %d%%; want the ruling's identity at 0%%", row.Why, row.Conf)
+	}
+}
+
 func TestFeedRowDescribedByRuling(t *testing.T) {
 	llmConf := 0.9
 	for _, reviewed := range []string{"", "bad", "dual-use"} {
@@ -832,14 +858,14 @@ func TestCatalogResultReviewDescription(t *testing.T) {
 		t.Fatalf("undescribed: review description %q", res.ReviewDescription)
 	}
 	before := res.VerdictKey
-	if err := w.Describe(ctx, digest("package bytes"), "dropper fetching a second stage"); err != nil {
+	if err := w.Describe(ctx, digest("package bytes"), "evil 1.0.0 postinstall", "dropper fetching a second stage"); err != nil {
 		t.Fatal(err)
 	}
 	if res, err = catalogResult(ctx, w, pkg); err != nil {
 		t.Fatal(err)
 	}
 	if res.ReviewDescription != "dropper fetching a second stage" {
-		t.Errorf("review description %q, want the reviewer's", res.ReviewDescription)
+		t.Errorf("review description %q, want the reviewer's reason, not the identity", res.ReviewDescription)
 	}
 	if res.VerdictKey == before {
 		t.Error("a reviewer's description leaves the page's verdict key as it was")

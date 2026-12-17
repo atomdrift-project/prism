@@ -625,7 +625,7 @@ func storedResultFromSample(s *store.Sample, filename string, env []byte) stored
 		res.SourceDomain = cmp.Or(res.SourceDomain, s.Location.Feed)
 	}
 	if s.DescribedBy == store.DescribedByRuling {
-		res.ReviewDescription = s.Description
+		res.ReviewDescription = rulingSays(s.Label, s.Identity, s.Description)
 	}
 	atom := s.Opinions["atomscan"]
 	res.AnalyzedAt, res.TraitsVersion, res.UpdatedAt = atom.FormedAt, atom.Ruleset, atom.FormedAt
@@ -706,6 +706,17 @@ func classNames(classes []int) []string {
 	return out
 }
 
+// rulingSays is the line a ruling's description shows as, for a file labelled
+// label: a file ruled good is named by what it is (its identity), since why it
+// is not malicious is the review's business; any other shows why it got its
+// ruling. A ruling given without an identity shows its description.
+func rulingSays(label, identity, description string) string {
+	if label == hopper.ReviewGood && identity != "" {
+		return identity
+	}
+	return description
+}
+
 // feedRowFromStore maps one row of the store's feed onto prism's. A review's
 // class takes precedence over atomscan's, as on the detail page
 // (hopper.LookupReview), and drops the scanners' confidence. Its line is the
@@ -713,6 +724,9 @@ func classNames(classes []int) []string {
 // LLM's reading; the LLM's confidence goes only with the LLM's words.
 func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 	why, grade, conf := r.Description, r.LLMClass, 0
+	if r.DescribedBy == store.DescribedByRuling {
+		why = rulingSays(r.Label, r.Identity, r.Description)
+	}
 	class, reviewed := r.Class, true
 	switch r.Reviewed {
 	case hopper.ReviewGood:

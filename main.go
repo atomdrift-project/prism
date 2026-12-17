@@ -776,7 +776,8 @@ type resultData struct {
 	LLMInterpretation string
 	LLMConfidence     int
 	// ReviewDescription is what the person who ruled on the file said it is
-	// (hopper mv -description), while their ruling stands. It is shown in the
+	// (hopper mv -identity -description, rulingSays), while their ruling
+	// stands: for a file ruled good, its identity. It is shown in the
 	// hero in place of LLMInterpretation, which it usually corrects, and is
 	// the page's summary and social-preview description.
 	ReviewDescription string
