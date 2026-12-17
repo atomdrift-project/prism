@@ -1810,7 +1810,12 @@
             {{if .RegistryDesc}}
             <div class="hero-listing" title="marketplace listing description">“{{.RegistryDesc}}”</div>
             {{end}}
-            {{if .LLMInterpretation}}
+            {{if .ReviewDescription}}
+            <div class="hero-llm">
+                <span class="hero-llm-tag" title="Description from the reviewer who ruled on this file">Review</span>
+                <span class="hero-llm-text">{{.ReviewDescription}}</span>
+            </div>
+            {{else if .LLMInterpretation}}
             <div class="hero-llm">
                 <span class="hero-llm-tag" title="AI interpretation{{if .LLMConfidence}} · {{.LLMConfidence}}% confidence{{end}}">AI</span>
                 <span class="hero-llm-text">{{.LLMInterpretation}}</span>

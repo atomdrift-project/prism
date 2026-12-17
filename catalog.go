@@ -624,6 +624,9 @@ func storedResultFromSample(s *store.Sample, filename string, env []byte) stored
 		res.Source, res.Feed = s.Location.Source, s.Location.Feed
 		res.SourceDomain = cmp.Or(res.SourceDomain, s.Location.Feed)
 	}
+	if s.DescribedBy == store.DescribedByRuling {
+		res.ReviewDescription = s.Description
+	}
 	atom := s.Opinions["atomscan"]
 	res.AnalyzedAt, res.TraitsVersion, res.UpdatedAt = atom.FormedAt, atom.Ruleset, atom.FormedAt
 	if s.Scan != nil {
@@ -705,9 +708,11 @@ func classNames(classes []int) []string {
 
 // feedRowFromStore maps one row of the store's feed onto prism's. A review's
 // class takes precedence over atomscan's, as on the detail page
-// (hopper.LookupReview), and drops the scanners' confidence.
+// (hopper.LookupReview), and drops the scanners' confidence. Its line is the
+// store's description: a reviewer's, while their ruling stands, else the
+// LLM's reading; the LLM's confidence goes only with the LLM's words.
 func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
-	why, grade, conf := r.LLMWhy, r.LLMClass, 0
+	why, grade, conf := r.Description, r.LLMClass, 0
 	class, reviewed := r.Class, true
 	switch r.Reviewed {
 	case hopper.ReviewGood:
@@ -722,7 +727,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		if why == "" {
 			grade = ""
 		}
-	case why != "" && r.LLMConf != nil:
+	case r.DescribedBy == store.DescribedByLLM && r.LLMConf != nil:
 		conf = int(*r.LLMConf*100 + 0.5)
 	case why == "":
 		grade = ""

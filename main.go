@@ -775,6 +775,11 @@ type resultData struct {
 	// through VerdictTip rather than a separate badge.
 	LLMInterpretation string
 	LLMConfidence     int
+	// ReviewDescription is what the person who ruled on the file said it is
+	// (hopper mv -description), while their ruling stands. It is shown in the
+	// hero in place of LLMInterpretation, which it usually corrects, and is
+	// the page's summary and social-preview description.
+	ReviewDescription string
 	// Headline is the hero's identity line, sharing the feed rows' grammar
 	// (marketplace title → package → filename, plus attributed version) so
 	// the name the user clicked in the feed is the name on the page.
@@ -932,27 +937,30 @@ type resultData struct {
 
 // storedResult is what we persist in fido/datastore.
 type storedResult struct {
-	CachedAt        time.Time
-	AnalyzedAt      time.Time
-	CreatedAt       time.Time
-	FirstAnalyzedAt time.Time
-	UpdatedAt       time.Time
-	RawLitmus       string
-	Label           string
-	Classification  string
-	Formula         string
-	FileType        string
-	Strings         string
-	Traits          string
-	Sections        string
-	SourceURL       string
-	SourceDomain    string
-	Ecosystem       string
-	Metrics         string
-	Source          string
-	Feed            string
-	Package         string
-	Version         string
+	// ReviewDescription is what the person who ruled on the file said it is,
+	// while their ruling stands (store.Sample.Description from a ruling).
+	ReviewDescription string
+	CachedAt          time.Time
+	AnalyzedAt        time.Time
+	CreatedAt         time.Time
+	FirstAnalyzedAt   time.Time
+	UpdatedAt         time.Time
+	RawLitmus         string
+	Label             string
+	Classification    string
+	Formula           string
+	FileType          string
+	Strings           string
+	Traits            string
+	Sections          string
+	SourceURL         string
+	SourceDomain      string
+	Ecosystem         string
+	Metrics           string
+	Source            string
+	Feed              string
+	Package           string
+	Version           string
 	// RegistryTitle/RegistryDesc (with RegistryDownloads below, by the other
 	// numerics) mirror hopper's provenance registry-record scalars
 	// (marketplace listing title, capped short description, install count);
@@ -8790,6 +8798,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	data.Headline = identityHeadline(res.RegistryTitle, res.Package, filename, res.Version)
 	data.ShowFilename = filename != "" && filename != data.Headline && !isHashName(filename)
 	data.RegistryDesc = truncDesc(res.RegistryDesc)
+	data.ReviewDescription = res.ReviewDescription
 	data.Users = formatCount(res.RegistryDownloads)
 	if !res.CreatedAt.IsZero() {
 		data.FirstSeenAt = res.CreatedAt.Format("2 Jan 2006 15:04 UTC")
@@ -8826,6 +8835,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 			data.MetaDesc = llm.Interpretation
 		}
 	}
+	data.MetaDesc = cmp.Or(data.ReviewDescription, data.MetaDesc)
 
 	// Use thresholds from litmus response, with sensible defaults.
 	data.SuspiciousT = mlResp.suspiciousT()
@@ -9132,7 +9142,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// Keep the hero quiet when there is no written interpretation. The trait
 	// chips below are the concise explanation; a generated count sentence here
 	// duplicated them and could disagree with the notable-trait threshold.
-	data.Summary = data.LLMInterpretation
+	data.Summary = cmp.Or(data.ReviewDescription, data.LLMInterpretation)
 
 	// The 3D molecule and the galaxy were retired in favour of the server-drawn
 	// malecule above; nothing renders them any more. Building them cost a full

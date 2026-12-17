@@ -28,7 +28,11 @@ func TestVerdictKey(t *testing.T) {
 	reviewed.FiresAt, reviewed.Reviewed = new(-1), &hopper.LookupReview{Label: hopper.ReviewGood, Source: "triage"}
 	findings := base()
 	findings.Findings = []hopper.LookupFinding{{ID: "x", Crit: 5}}
-	for name, rec := range map[string]*hopper.LookupRecord{"a raiser dropped": unraised, "a review": reviewed} {
+	described := base()
+	described.Reason = new("dropper fetching a second stage")
+	for name, rec := range map[string]*hopper.LookupRecord{
+		"a raiser dropped": unraised, "a review": reviewed, "a reviewer's description": described,
+	} {
 		if verdictKey(rec) == verdictKey(base()) {
 			t.Errorf("%s does not change the key", name)
 		}

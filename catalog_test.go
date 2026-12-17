@@ -310,10 +310,29 @@ func TestFeedRowReviewed(t *testing.T) {
 		{"hostile", "bad", "hostile", 0},
 		{"suspicious", "dual-use", "suspicious", 90},
 	} {
-		row := feedRowFromStore(&store.FeedRow{Class: c.class, Reviewed: c.reviewed, LLMWhy: "why", LLMConf: &llmConf}, time.Now())
+		row := feedRowFromStore(&store.FeedRow{
+			Class: c.class, Reviewed: c.reviewed, LLMWhy: "why", LLMConf: &llmConf,
+			Description: "why", DescribedBy: store.DescribedByLLM,
+		}, time.Now())
 		if row.Classification != c.want || row.Conf != c.conf || row.ReviewedBad != (c.reviewed == "bad") {
 			t.Errorf("%s reviewed %q: %s at %d%% (reviewed bad %t), want %s at %d%%",
 				c.class, c.reviewed, row.Classification, row.Conf, row.ReviewedBad, c.want, c.conf)
+		}
+	}
+}
+
+// A reviewer's description is a row's line in place of the LLM's reading,
+// without the LLM's confidence; the LLM's grade still gates the fallout log.
+func TestFeedRowDescribedByRuling(t *testing.T) {
+	llmConf := 0.9
+	for _, reviewed := range []string{"", "bad", "dual-use"} {
+		row := feedRowFromStore(&store.FeedRow{
+			Class: "hostile", Reviewed: reviewed, LLMClass: "hostile", LLMWhy: "legitimate vendor file", LLMConf: &llmConf,
+			Description: "dropper fetching a second stage", DescribedBy: store.DescribedByRuling,
+		}, time.Now())
+		if row.Why != "dropper fetching a second stage" || row.Conf != 0 || row.LLMGrade != "hostile" {
+			t.Errorf("reviewed %q: why %q at %d%%, grade %q; want the reviewer's description at 0%%, grade hostile",
+				reviewed, row.Why, row.Conf, row.LLMGrade)
 		}
 	}
 }
@@ -796,5 +815,33 @@ func TestRegistryRows(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("rows %v, want %v", got, want)
+	}
+}
+
+// A reviewer's description reaches the detail page, and is the reason the
+// page's lookup serves, so a corrected description rebuilds a cached page.
+func TestCatalogResultReviewDescription(t *testing.T) {
+	w := newTestStore(t)
+	pkg, _ := evilPackage(t, w)
+	ctx := t.Context()
+	res, err := catalogResult(ctx, w, pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ReviewDescription != "" {
+		t.Fatalf("undescribed: review description %q", res.ReviewDescription)
+	}
+	before := res.VerdictKey
+	if err := w.Describe(ctx, digest("package bytes"), "dropper fetching a second stage"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = catalogResult(ctx, w, pkg); err != nil {
+		t.Fatal(err)
+	}
+	if res.ReviewDescription != "dropper fetching a second stage" {
+		t.Errorf("review description %q, want the reviewer's", res.ReviewDescription)
+	}
+	if res.VerdictKey == before {
+		t.Error("a reviewer's description leaves the page's verdict key as it was")
 	}
 }

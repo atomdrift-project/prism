@@ -18,7 +18,8 @@ import (
 const verdictTTL = 10 * time.Minute
 
 // verdictKey fingerprints what a page shows of hopper's lookup: the level,
-// what raised it, and the review that settled it. "" when there was none.
+// what raised it, the review that settled it, and the reason, which a
+// reviewer's description replaces. "" when there was none.
 func verdictKey(rec *hopper.LookupRecord) string {
 	if rec == nil {
 		return ""
@@ -27,9 +28,10 @@ func verdictKey(rec *hopper.LookupRecord) string {
 		FiresAt      *int                  `json:"f"`
 		Reviewed     *hopper.LookupReview  `json:"v"`
 		AnalyzedAt   *string               `json:"a"`
+		Reason       *string               `json:"s,omitempty"`
 		RaisedBy     []hopper.LookupRaiser `json:"r"`
 		WeakSighting bool                  `json:"w,omitempty"`
-	}{rec.FiresAt, rec.Reviewed, rec.AnalyzedAt, rec.RaisedBy, weakSighting(rec)})
+	}{rec.FiresAt, rec.Reviewed, rec.AnalyzedAt, rec.Reason, rec.RaisedBy, weakSighting(rec)})
 	if err != nil {
 		return ""
 	}
