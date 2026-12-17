@@ -65,7 +65,7 @@ func currentVerdict(ctx context.Context, sha string, res *storedResult, reqLogge
 		reqLogger.Warn("verdict moved but the rebuild failed; serving the cached page", "error", err)
 		return
 	}
-	reqLogger.Info("verdict moved; page rebuilt",
+	reqLogger.Debug("verdict moved; page rebuilt",
 		"was", res.VerdictKey, "now", fresh.VerdictKey, "duration_ms", time.Since(start).Milliseconds())
 	if err := cache.SetAsync(ctx, sha, fresh); err != nil {
 		reqLogger.Warn("rebuilt page not cached", "error", err)

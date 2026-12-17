@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -91,7 +92,11 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 	}
 	rec, atom, err := lookupWithOpinion(r.Context(), sha, true)
 	a := answerAtPolicy(sha, rec, err, atom, policy)
-	logger.Info("sha lookup",
+	level := slog.LevelDebug
+	if err != nil {
+		level = slog.LevelWarn
+	}
+	logger.Log(r.Context(), level, "sha lookup",
 		"sha256", sha,
 		"status", a.Status,
 		"severity", a.Severity,

@@ -21,7 +21,8 @@
 #      keeps its old inode; no ETXTBSY risk).
 #   2. Renames .new -> live path (atomic on the same filesystem).
 #   3. Spawns the replacement via daemon(8) with /var/run/prism.next.pid
-#      and /var/log/prism.next.log so it can run beside the old.
+#      appending to /var/log/prism.log (with -H so newsyslog can rotate via
+#      SIGHUP) so it can run beside the old.
 #   4. Polls http://127.0.0.1:8080/_/health until the replacement answers.
 #   5. SIGTERMs the old PID. main.go's 5-second graceful shutdown closes
 #      its listener immediately (kernel stops routing new conns to it)
@@ -293,7 +294,7 @@ command="/usr/sbin/daemon"
 # HOME is set so pgx can locate ~prism/.pgpass for the hopper database password.
 # OTEL_EXPORTER_OTLP_ENDPOINT points at the self-hosted fleet (host otel).
 prism_env="HOME=/home/prism PORT=8080 HOPPER_API_ADDR=${prism_hopper_api_addr} HOPPER_DSN=${prism_hopper_dsn} PRISM_READONLY=${prism_readonly} PRISM_CSRF_KEY=${prism_csrf_key} OTEL_EXPORTER_OTLP_ENDPOINT=${prism_otel_endpoint} OTEL_DEPLOYMENT_ENVIRONMENT=prod"
-command_args="-c -f -P ${pidfile} -S -R 5 -o ${prism_log} -u prism /usr/bin/env ${prism_env} /usr/local/bin/prism --public --uploads"
+command_args="-c -f -H -P ${pidfile} -R 5 -o ${prism_log} -u prism /usr/bin/env ${prism_env} /usr/local/bin/prism --public --uploads"
 
 run_rc_command "$1"
 EOF
@@ -422,18 +423,22 @@ if [ "$NEEDS_PRISM_RESTART" = 1 ]; then
         [ -z "$PRISM_HOPPER_DSN" ] && PRISM_HOPPER_DSN="postgres://hopper@hopper-db/hopper?sslmode=disable"
         PRISM_READONLY_VAL=$(doas bastille cmd "$RUN" sh -c 'sysrc -n prism_readonly 2>/dev/null' || true)
         [ -z "$PRISM_READONLY_VAL" ] && PRISM_READONLY_VAL="0"
+        PRISM_OTEL_ENDPOINT=$(doas bastille cmd "$RUN" sh -c 'sysrc -n prism_otel_endpoint 2>/dev/null' || true)
+        [ -z "$PRISM_OTEL_ENDPOINT" ] && PRISM_OTEL_ENDPOINT="http://otel:9090/api/v1/otlp"
 
         log "Starting replacement prism alongside old one"
-        # daemon flags mirror rc.d/prism's command_args; only pidfile and
-        # logfile differ so the two instances don't fight. -R 5 keeps the
-        # restart-on-exit guarantee in case the new process crashes mid-
-        # bootstrap. The CSRF key is read from sysrc and passed so the
-        # replacement signs tokens with the same key as the outgoing process;
-        # -x is off around it so the key never reaches the deploy log.
+        # daemon flags mirror rc.d/prism's command_args; only pidfile differs
+        # so the two instances don't fight while both append to /var/log/prism.log
+        # during the ~5s drain. -H reopens /var/log/prism.log on SIGHUP for
+        # newsyslog, and -R 5 keeps the restart-on-exit guarantee in case the
+        # new process crashes mid-bootstrap. The CSRF key is read from sysrc
+        # and passed so the replacement signs tokens with the same key as the
+        # outgoing process; -x is off around it so the key never reaches the
+        # deploy log.
         set +x
         PRISM_CSRF_KEY=$(doas bastille cmd "$RUN" sh -c 'sysrc -n prism_csrf_key 2>/dev/null' || true)
         doas bastille cmd "$RUN" /usr/sbin/daemon \
-            -c -f -P /var/run/prism.next.pid -S -R 5 -o /var/log/prism.next.log \
+            -c -f -H -P /var/run/prism.next.pid -R 5 -o /var/log/prism.log \
             -u prism /usr/bin/env \
                 HOME=/home/prism \
                 PORT=8080 \
@@ -441,6 +446,8 @@ if [ "$NEEDS_PRISM_RESTART" = 1 ]; then
                 HOPPER_DSN="$PRISM_HOPPER_DSN" \
                 PRISM_READONLY="$PRISM_READONLY_VAL" \
                 PRISM_CSRF_KEY="$PRISM_CSRF_KEY" \
+                OTEL_EXPORTER_OTLP_ENDPOINT="$PRISM_OTEL_ENDPOINT" \
+                OTEL_DEPLOYMENT_ENVIRONMENT=prod \
                 /usr/local/bin/prism --public --uploads
         set -x
 
@@ -478,8 +485,10 @@ if [ "$NEEDS_PRISM_RESTART" = 1 ]; then
         done
 
         # Promote the next pidfile so `service prism stop/restart/status`
-        # keeps managing the right process going forward.
+        # and newsyslog keep managing the right process going forward, and
+        # remove any legacy prism.next.log left by earlier deploys.
         doas bastille cmd "$RUN" mv -f /var/run/prism.next.pid /var/run/prism.pid
+        doas bastille cmd "$RUN" rm -f /var/log/prism.next.log
         log "Hot-swap complete"
     else
         # ---- First deploy (no prism running) -------------------------------
@@ -495,5 +504,16 @@ if ! doas bastille cmd "$RUN" service cloudflared status >/dev/null 2>&1; then
     log "Starting cloudflared (first deploy)"
     doas bastille service "$RUN" cloudflared start
 fi
+
+# Installed after prism is running with daemon -H so newsyslog's SIGHUP to
+# /var/run/prism.pid never hits a pre-upgrade supervisor without -H.
+# Rotates daily at midnight (or at 100 MiB under burst load), keeping 3
+# gzipped rotations (~72h).
+log "Configuring newsyslog rotation for /var/log/prism.log"
+doas bastille cmd "$RUN" mkdir -p /usr/local/etc/newsyslog.conf.d
+doas bastille cmd "$RUN" tee /usr/local/etc/newsyslog.conf.d/prism.conf >/dev/null <<'EOF'
+# logfilename       [owner:group] mode count size   when flags [/pid_file]        [sig_num]
+/var/log/prism.log  root:wheel    600  3     102400 @T00 ZC    /var/run/prism.pid
+EOF
 
 log "Deployment complete"

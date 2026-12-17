@@ -115,7 +115,7 @@ func serveChallenge(w http.ResponseWriter, r *http.Request, retryAfter time.Dura
 	exp := time.Now().Add(challengeMaxAge).Unix()
 	token := strconv.FormatInt(exp, 10) + "." + challengeMAC(clientIP(r), a+b, exp)
 	next := sanitizeNext(r.URL.RequestURI())
-	logger.Info("challenge shown", "client_ip", clientIP(r), "next", next)
+	logger.Debug("challenge shown", "client_ip", clientIP(r), "next", next)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))

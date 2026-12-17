@@ -2141,10 +2141,17 @@ func (f *finding) UnmarshalJSON(data []byte) error {
 
 //nolint:maintidx,gocognit // main is inherently complex: flag parsing, config, template init, server setup
 func main() {
-	// Initialize structured logger with JSON output for production. Tee
-	// through obs so records also reach OTLP/Loki without touching the
-	// existing stdout-JSON contract container log collectors rely on.
-	baseHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
+	// Initialize concise structured text logger for stdout/file output,
+	// defaulting to INFO (overridable via --log-level / LOG_LEVEL). Tee
+	// through obs so records also reach OTLP/Loki with the same level filter.
+	logLevel := new(slog.LevelVar)
+	logLevel.Set(slog.LevelInfo)
+	if envLvl := os.Getenv("LOG_LEVEL"); envLvl != "" {
+		if lvl, ok := parseLogLevel(envLvl); ok {
+			logLevel.Set(lvl)
+		}
+	}
+	baseHandler := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})
 
 	ctx, cancelApp := context.WithCancel(context.Background())
 	obsShutdown, err := obs.Init(ctx, obs.Config{ServiceName: "prism", DisableSlog: true})
@@ -2179,10 +2186,19 @@ func main() {
 	cli.StringVar(&sponsorURL, "sponsor-url", os.Getenv("SPONSOR_URL"), "sponsor contact on the Contributing page (overrides SPONSOR_URL env; empty omits it)")
 	var rateLimit int
 	var rateWindow time.Duration
+	var logLevelFlag string
 	cli.IntVar(&rateLimit, "rate-limit", 20, "max requests per client IP per --rate-window before 429/challenge (0 disables; served freely up to this rate, only the excess is shed)")
 	cli.DurationVar(&rateWindow, "rate-window", 5*time.Minute, "window over which --rate-limit applies, as a sustained token-bucket rate with a burst of --rate-limit")
+	cli.StringVar(&logLevelFlag, "log-level", os.Getenv("LOG_LEVEL"), "log verbosity: debug, info, warn, error (overrides LOG_LEVEL env; default info)")
 	if err := cli.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
+	}
+	if logLevelFlag != "" {
+		if lvl, ok := parseLogLevel(logLevelFlag); ok {
+			logLevel.Set(lvl)
+		} else {
+			logger.Warn("unknown log level; keeping info", "log_level", logLevelFlag)
+		}
 	}
 	// Env-var fallback so the rc.d script can flip these without shipping a new
 	// binary. The CLI flag wins if both are set.
@@ -2746,8 +2762,24 @@ func (sr *statusRecorder) Flush() {
 	}
 }
 
-// requestLogger logs every HTTP request with method, path, status, and duration.
-// Health checks are logged at Debug to avoid noise.
+// parseLogLevel parses a case-insensitive log level name (debug, info, warn, error).
+func parseLogLevel(s string) (slog.Level, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, true
+	case "info":
+		return slog.LevelInfo, true
+	case "warn", "warning":
+		return slog.LevelWarn, true
+	case "error":
+		return slog.LevelError, true
+	default:
+		return slog.LevelInfo, false
+	}
+}
+
+// requestLogger logs one concise line per incoming HTTP request.
+// Health checks and static assets are logged at Debug to avoid noise.
 func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -2757,21 +2789,17 @@ func requestLogger(next http.Handler) http.Handler {
 
 		// Health checks and static assets at debug to reduce noise.
 		level := slog.LevelInfo
-		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/_/health" || r.URL.Path == "/_/metrik" {
+		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/_/health" || r.URL.Path == "/_/metrik" || r.URL.Path == "/favicon.ico" {
 			level = slog.LevelDebug
 		}
-		logger.Log(r.Context(), level, "http request",
+		logger.Log(r.Context(), level, "http",
 			"method", r.Method,
+			"host", r.Host,
 			"path", r.URL.RequestURI(),
 			"status", sr.status,
-			"duration_ms", duration.Milliseconds(),
-			"bytes_in", r.ContentLength,
-			"bytes_out", sr.bytes,
-			"client_ip", clientIP(r),
-			"host", r.Host,
-			"proto", r.Proto,
-			"referer", r.Referer(),
-			"user_agent", r.UserAgent(),
+			"ms", duration.Milliseconds(),
+			"bytes", sr.bytes,
+			"ip", clientIP(r),
 		)
 	})
 }
@@ -6042,12 +6070,12 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	}
 
 	reqLogger := logger.With("sha256", sha, "client_ip", ip)
-	reqLogger.Info("file request received")
+	reqLogger.Debug("file request received")
 
 	// A hard refresh (Cmd-Shift-R) drops every per-sha cache up front so the
 	// lookups below rebuild the page from the current hopper state.
 	if isHardRefresh(r) {
-		reqLogger.Info("hard refresh: bypassing sample caches")
+		reqLogger.Debug("hard refresh: bypassing sample caches")
 		invalidateSampleCaches(r.Context(), sha, "hard-refresh")
 	}
 
@@ -6065,7 +6093,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	lookupDur := time.Since(lookupStart)
 	if err != nil {
 		if pend, ok := errors.AsType[*pendingAnalysisError](err); ok {
-			reqLogger.Info("rendering pending state", "filename", pend.Filename)
+			reqLogger.Debug("rendering pending state", "filename", pend.Filename)
 			renderPending(w, r, sha, pend.Filename, pend.StartedAt)
 			return
 		}
@@ -6102,7 +6130,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 		res.Filename = uploadFilename
 	}
 
-	reqLogger.Info("rendering result",
+	reqLogger.Debug("rendering result",
 		"filename", res.Filename,
 		"cache_hit", cacheHit,
 		"duration_ms", time.Since(requestStart).Milliseconds(),
@@ -6207,13 +6235,11 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	}
 	tmplDur := time.Since(tmplStart)
 
-	// Always-on phase breakdown of the whole detail render. Emitted for every
-	// request (not just sampled traces) so a slow page is never invisible, and
-	// escalated to WARN past the slow threshold. molecule_bytes is the payload
-	// the browser must parse and lay out — the server-side proxy for client
-	// render cost.
+	// Phase breakdown of the detail render: Debug normally (the single http
+	// request line covers normal traffic), escalated to Warn past the slow
+	// threshold so slow pages stay visible.
 	totalDur := time.Since(requestStart)
-	level := slog.LevelInfo
+	level := slog.LevelDebug
 	if totalDur >= slowDetailThreshold {
 		level = slog.LevelWarn
 	}
@@ -6271,7 +6297,7 @@ func handleFileRUM(w http.ResponseWriter, r *http.Request) {
 	recordClientRender(ctx, "dom_content", size, domContent/1000)
 	recordClientRender(ctx, "molecule_build", size, build/1000)
 	recordClientRender(ctx, "first_render", size, firstRender/1000)
-	logger.Info("client render timing",
+	logger.Debug("client render timing",
 		"sha256", sha,
 		"atoms", t.Atoms,
 		"size", size,
@@ -7265,7 +7291,7 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 	// rescan/upload CSRF protection but on a GET, where the token rides
 	// in the query string rather than a form body.
 	if !csrfValid(r, "download", r.URL.Query().Get("t")) {
-		reqLogger.Warn("download rejected: missing or invalid token")
+		reqLogger.Debug("download rejected: missing or invalid token")
 		http.Error(w, "download is button-only; reload the file page and try again", http.StatusForbidden)
 		return
 	}
@@ -8977,7 +9003,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// Flag when we have limited analysis info (unknown file type AND no findings)
 	if (data.FileType == "UNKNOWN" || data.FileType == "") && totalFindings == 0 {
 		data.LimitedInfo = true
-		logger.Info("limited analysis info for file",
+		logger.Debug("limited analysis info for file",
 			"filename", filename,
 			"sha256", sha256Hex,
 			"file_type", data.FileType,

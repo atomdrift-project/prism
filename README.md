@@ -91,6 +91,7 @@ Flags override matching environment variables.
 | `--no-cache` | — | off | Disable persistent cache storage |
 | `--rate-limit` | — | `20` | Requests per client window; `0` disables |
 | `--rate-window` | — | `5m` | Rate-limit window |
+| `--log-level` | `LOG_LEVEL` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`) |
 | — | `PRISM_CSRF_KEY_FILE` | — | File containing the upload/action HMAC key; also signs sign-in sessions |
 | — | `PRISM_SSO_KEY_FILE` / `PRISM_SSO_KEY` | — | The console's `LAB_SSO_KEY`. Unset, download sign-in is only logged |
 | — | `CONSOLE_ORIGIN` | `https://console.atomdrift.com` | Where download sign-in happens |
