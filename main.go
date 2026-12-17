@@ -1094,7 +1094,11 @@ type feedRow struct {
 	// Artifacts holds every file folded under this row's exact versioned PURL
 	// (PURLBase+Version) when more than one exists; nil for single-file rows.
 	Artifacts []releaseArtifact
-	Conf      int
+	// foldedShapes carries any additional malecule shapes from sibling
+	// artifacts folded into this release row, so wave detection matches a
+	// campaign if any artifact of the release shared its shape.
+	foldedShapes []string
+	Conf         int
 	// Corroborated marks a sample an external threat feed, scanner, blog, or
 	// advisory has cited (hopper's sightings ledger, via samples.corroborated) —
 	// the per-row "✓" mark. The citing sources stay off the feed page; the

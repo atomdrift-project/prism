@@ -61,12 +61,13 @@ type cachedSiblings struct {
 
 // releaseKey identifies one versioned package release. Empty when either
 // coordinate is missing, so unattributed uploads and versionless rows never
-// fold together.
+// fold together. Normalizing with purlDisplayString ensures escaped and
+// unescaped npm scopes (pkg:npm/%40scope/pkg vs pkg:npm/@scope/pkg) match.
 func releaseKey(purlBase, version string) string {
 	if purlBase == "" || version == "" {
 		return ""
 	}
-	return purlBase + "\x00" + version
+	return purlDisplayString(purlBase) + "\x00" + version
 }
 
 // foldReleaseRows collapses feed rows that share an exact versioned PURL
@@ -124,6 +125,7 @@ func foldReleaseGroup(group []feedRow) feedRow {
 	rep := group[best]
 	rep.Sources = slices.Clone(rep.Sources)
 	rep.Feeds = slices.Clone(rep.Feeds)
+	var extraShapes []string
 	firstAt := rep.AnalyzedAt
 	for i := range group {
 		r := &group[i]
@@ -154,6 +156,9 @@ func foldReleaseGroup(group []feedRow) feedRow {
 		if r.Accusers > rep.Accusers {
 			rep.Accusers = r.Accusers
 		}
+		if r.Shape != "" && r.Shape != rep.Shape && !slices.Contains(extraShapes, r.Shape) {
+			extraShapes = append(extraShapes, r.Shape)
+		}
 		for _, src := range r.Sources {
 			if !slices.Contains(rep.Sources, src) {
 				rep.Sources = append(rep.Sources, src)
@@ -167,6 +172,8 @@ func foldReleaseGroup(group []feedRow) feedRow {
 	}
 	slices.Sort(rep.Sources)
 	slices.Sort(rep.Feeds)
+	slices.Sort(extraShapes)
+	rep.foldedShapes = extraShapes
 	rep.FirstAt = firstAt
 
 	// Order artifacts with the representative first, then the rest by filename

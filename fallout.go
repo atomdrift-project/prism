@@ -20,11 +20,13 @@ package main
 //
 // Within a day, every row — waves and singles alike — reads newest first: a
 // wave sits at its newest catch's timestamp, and its own members sort newest
-// first too. A wave is an exact-key campaign: same day band, provider, and
-// behavioral malecule shape (or same package PURL), three members or more. Its
-// row is titled by its best exemplar — the top-downloaded member when install
-// counts are known, the hottest otherwise — because 23 typosquats of one
-// drainer kit are one event, not 23.
+// first too. Releases sharing an exact versioned PURL fold into one row with
+// multiple hashes first; a wave then groups connected releases on the same day
+// that share a provider + behavioral malecule shape or the same version-less
+// package PURL (three catches or more, or two or more distinct versions of the
+// same package). Its row is titled by its best exemplar — the top-downloaded
+// member when install counts are known, the hottest otherwise — because 23
+// typosquats of one drainer kit are one event, not 23.
 
 import (
 	"cmp"
@@ -58,8 +60,10 @@ const (
 	// falloutWeekLayout is how a week is spelled in a URL and a cache key: the
 	// date of the Monday it starts on.
 	falloutWeekLayout = "2006-01-02"
-	// waveMinSize is the smallest campaign worth collapsing: below three
-	// members, showing the rows individually reads better than a wave row.
+	// waveMinSize is the smallest multi-package campaign worth collapsing:
+	// below three members, unrelated packages read better individually than
+	// as a wave row. Multiple distinct versions of the same package PURL
+	// still collapse at two or more.
 	waveMinSize = 3
 )
 
@@ -275,7 +279,7 @@ type falloutRow struct {
 // {{range}} yields, which cannot reach a pointer receiver's method set.
 //
 //nolint:gocritic // see above — a pointer receiver breaks template rendering
-func (r falloutRow) IsWave() bool { return r.WaveSize >= waveMinSize }
+func (r falloutRow) IsWave() bool { return r.WaveSize >= 2 }
 
 // falloutEcoSeg is one slice of a day card's 4px ecosystem composition bar.
 type falloutEcoSeg struct {
@@ -1090,33 +1094,87 @@ func falloutEcoBar(rows []feedRow) (segs []falloutEcoSeg, label string) {
 
 // splitWaves partitions one day's folded release rows into collapsed waves and
 // singles, both newest first (with each wave's timestamp taken from its newest
-// member, and its members sorted newest first). Campaigns sharing a provider and
-// behavioral shape (falloutWaveKey) wave first; remaining releases that share
-// a package identity (PURLBase, three or more releases on the same day) wave
-// together as a package burst even when metadata or missing formulas kept them
-// out of a shape wave. Every row lands in one of them, so the band holds as
-// many catches as it counts.
+// member, and its members sorted newest first). Releases on the same day form
+// connected components across two equivalence keys:
+//
+//  1. Same provider and behavioral malecule shape (falloutWaveKey, checking
+//     the primary shape and any sibling shapes folded under the same release).
+//  2. Same version-less package PURL (PURLBase), so versions of one package
+//     never split across separate waves or stray singles when their shape
+//     drifts between releases.
+//
+// A component collapses into a wave when it holds at least waveMinSize folded
+// releases, or at least two distinct versions of the same package PURL. A
+// single version shipping multiple files was already folded into one row by
+// foldReleaseRows, so it stays a single with multiple hashes unless other
+// versions or matching PURLs join it. Every row lands in one of waves or
+// singles, so the band holds as many catches as it counts.
 func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize int) (waves, singles []falloutRow) {
-	groups := make(map[string][]feedRow, len(rows))
-	var keys []string
-	var rem []feedRow
-	for i := range rows {
-		key := falloutWaveKey(&rows[i])
+	n := len(rows)
+	if n == 0 {
+		return nil, nil
+	}
+	parent := make([]int, n)
+	for i := range parent {
+		parent[i] = i
+	}
+	find := func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[rb] = ra
+		}
+	}
+
+	byShape := make(map[string]int, n)
+	byPkg := make(map[string]int, n)
+	connectShape := func(key string, i int) {
 		if key == "" {
-			rem = append(rem, rows[i])
-			continue
+			return
 		}
-		if _, seen := groups[key]; !seen {
-			keys = append(keys, key)
+		if first, seen := byShape[key]; seen {
+			union(first, i)
+		} else {
+			byShape[key] = i
 		}
-		groups[key] = append(groups[key], rows[i])
+	}
+	for i := range rows {
+		connectShape(falloutWaveKey(&rows[i]), i)
+		for _, shape := range rows[i].foldedShapes {
+			connectShape(falloutWaveKeyForShape(&rows[i], shape), i)
+		}
+		if base := purlDisplayString(rows[i].PURLBase); base != "" {
+			if first, seen := byPkg[base]; seen {
+				union(first, i)
+			} else {
+				byPkg[base] = i
+			}
+		}
+	}
+
+	comps := make(map[int][]feedRow, n)
+	var roots []int
+	for i := range rows {
+		r := find(i)
+		if _, seen := comps[r]; !seen {
+			roots = append(roots, r)
+		}
+		comps[r] = append(comps[r], rows[i])
 	}
 
 	heat := func(r *feedRow) float64 { return falloutHeat(r, ecoCount, formulaCount, poolSize) }
-	for _, key := range keys {
-		members := groups[key]
-		if len(members) < waveMinSize {
-			rem = append(rem, members...)
+	for _, r := range roots {
+		members := comps[r]
+		if len(members) < waveMinSize && !hasSamePURLVersions(members) {
+			for i := range members {
+				singles = append(singles, falloutRow{feedRow: members[i]})
+			}
 			continue
 		}
 		sortFeedRows(members)
@@ -1127,49 +1185,11 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		if heading := waveHeading(members, &ex); heading != "" {
 			ex.Label = heading
 		}
+		label, title := waveSubLabel(members, &ex)
 		waves = append(waves, falloutRow{
 			feedRow:        ex,
-			WaveLabel:      waveShape(ex.Shape),
-			WaveLabelTitle: "Malecule shape",
-			Members:        members,
-			WaveSize:       len(members),
-		})
-	}
-
-	// Second pass: group remaining releases of the exact same package
-	// (PURLBase) when a single package lands waveMinSize or more versions on
-	// the same day.
-	byPkg := make(map[string][]feedRow, len(rem))
-	var pkgKeys []string
-	for i := range rem {
-		base := rem[i].PURLBase
-		if base == "" {
-			singles = append(singles, falloutRow{feedRow: rem[i]})
-			continue
-		}
-		if _, seen := byPkg[base]; !seen {
-			pkgKeys = append(pkgKeys, base)
-		}
-		byPkg[base] = append(byPkg[base], rem[i])
-	}
-	for _, base := range pkgKeys {
-		members := byPkg[base]
-		if len(members) < waveMinSize {
-			for i := range members {
-				singles = append(singles, falloutRow{feedRow: members[i]})
-			}
-			continue
-		}
-		sortFeedRows(members)
-		ex := waveExemplar(members, heat)
-		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
-		if heading := waveHeading(members, &ex); heading != "" {
-			ex.Label = heading
-		}
-		waves = append(waves, falloutRow{
-			feedRow:        ex,
-			WaveLabel:      purlDisplayString(base),
-			WaveLabelTitle: "Same package",
+			WaveLabel:      label,
+			WaveLabelTitle: title,
 			Members:        members,
 			WaveSize:       len(members),
 		})
@@ -1178,6 +1198,102 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 	sortFalloutRows(waves)
 	sortFalloutRows(singles)
 	return waves, singles
+}
+
+// hasSamePURLVersions reports whether members contain at least two distinct
+// non-empty versions of the same package PURL. Two versions of one package
+// wave together even below waveMinSize, whereas multiple files of a single
+// version (or versionless rows) do not.
+func hasSamePURLVersions(members []feedRow) bool {
+	seen := make(map[string]string, len(members))
+	for i := range members {
+		base, ver := purlDisplayString(members[i].PURLBase), members[i].Version
+		if base == "" || ver == "" {
+			continue
+		}
+		if prev, ok := seen[base]; ok && prev != ver {
+			return true
+		}
+		seen[base] = ver
+	}
+	return false
+}
+
+// waveSubLabel chooses the secondary label under a wave's heading: when every
+// member belongs to one package PURL and their shapes differ or are absent,
+// show that package PURL ("Same package"); otherwise show the shared or
+// dominant behavioral malecule shape ("Malecule shape"). Deterministic across
+// input orders.
+func waveSubLabel(members []feedRow, ex *feedRow) (label, title string) {
+	singlePkg := true
+	pkgBase := ""
+	allSameShape := true
+	sharedKey := ""
+	shapeCounts := make(map[string]int, len(members))
+
+	for i := range members {
+		base := purlDisplayString(members[i].PURLBase)
+		if base == "" || (pkgBase != "" && base != pkgBase) {
+			singlePkg = false
+		} else if pkgBase == "" {
+			pkgBase = base
+		}
+
+		key := falloutWaveKey(&members[i])
+		if key == "" || (sharedKey != "" && key != sharedKey) {
+			allSameShape = false
+		} else if sharedKey == "" {
+			sharedKey = key
+		}
+
+		// Count each distinct objective waveShape a member exhibits (at most
+		// once per member so a multi-artifact release doesn't double-count).
+		seenForMember := make(map[string]struct{}, 1+len(members[i].foldedShapes))
+		addShape := func(shape string) {
+			if !hasObjective(shape) {
+				return
+			}
+			ws := waveShape(shape)
+			if !hasObjective(ws) {
+				return
+			}
+			if _, dup := seenForMember[ws]; !dup {
+				seenForMember[ws] = struct{}{}
+				shapeCounts[ws]++
+			}
+		}
+		addShape(members[i].Shape)
+		for _, s := range members[i].foldedShapes {
+			addShape(s)
+		}
+	}
+
+	if singlePkg && pkgBase != "" && !allSameShape {
+		return pkgBase, "Same package"
+	}
+	if allSameShape && sharedKey != "" {
+		return waveShape(ex.Shape), "Malecule shape"
+	}
+	exShape := ""
+	if hasObjective(ex.Shape) {
+		exShape = waveShape(ex.Shape)
+	}
+	bestShape := ""
+	bestCount := 0
+	for s, count := range shapeCounts {
+		if count > bestCount ||
+			(count == bestCount && s == exShape) ||
+			(count == bestCount && bestShape != exShape && (bestShape == "" || s < bestShape)) {
+			bestShape, bestCount = s, count
+		}
+	}
+	if bestShape != "" {
+		return bestShape, "Malecule shape"
+	}
+	if pkgBase != "" {
+		return pkgBase, "Same package"
+	}
+	return "", ""
 }
 
 // sortFalloutRows orders fallout rows newest first, breaking ties
@@ -1201,7 +1317,11 @@ func sortFalloutRows(rows []falloutRow) {
 // make two catches one campaign, so it forms no wave, nor does a catch with no
 // malecule. "" for a catch that waves with nothing.
 func falloutWaveKey(r *feedRow) string {
-	if !hasObjective(r.Shape) {
+	return falloutWaveKeyForShape(r, r.Shape)
+}
+
+func falloutWaveKeyForShape(r *feedRow, shape string) string {
+	if !hasObjective(shape) {
 		return ""
 	}
 	provider := r.URLHost
@@ -1211,11 +1331,11 @@ func falloutWaveKey(r *feedRow) string {
 	if provider == "" {
 		return ""
 	}
-	shape := waveShape(r.Shape)
-	if !hasObjective(shape) {
+	ws := waveShape(shape)
+	if !hasObjective(ws) {
 		return ""
 	}
-	return provider + "\x00" + shape
+	return provider + "\x00" + ws
 }
 
 // waveShape drops the packaging-metadata tier (Md) from a canonical mol.Shape
@@ -1304,7 +1424,7 @@ func waveMemberName(r *feedRow) string {
 func waveHeading(members []feedRow, ex *feedRow) string {
 	pkgs := make(map[string]struct{}, len(members))
 	for i := range members {
-		if id := cmp.Or(members[i].PURLBase, members[i].Package, members[i].RegistryTitle); id != "" {
+		if id := cmp.Or(purlDisplayString(members[i].PURLBase), members[i].Package, members[i].RegistryTitle); id != "" {
 			pkgs[id] = struct{}{}
 		}
 	}

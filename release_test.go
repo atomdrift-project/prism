@@ -378,3 +378,134 @@ func TestFoldReleaseRowsStableAcrossInputOrders(t *testing.T) {
 		}
 	}
 }
+
+func mkWaveRow(id byte, purl, pkg, ver, fn, formula string, age time.Duration) feedRow {
+	r := hostileRow(shaN(id), "javascript", "npm", formula, pkg, age)
+	r.PURLBase = purl
+	r.Version = ver
+	r.Filename = fn
+	return r
+}
+
+func TestFalloutSingleVersionManyFilesStaysSingle(t *testing.T) {
+	rows := []feedRow{
+		mkWaveRow(0, "pkg:pypi/tronspec", "tronspec", "0.0.1", "tronspec-0.0.1.tar.gz", "O(Xe)H(CmDb)Md(Bk)", time.Hour),
+		mkWaveRow(1, "pkg:pypi/tronspec", "tronspec", "0.0.1", "tronspec-0.0.1-cp311.whl", "O(Xe)H(CmDb)Md(In)", time.Hour),
+		mkWaveRow(2, "pkg:pypi/tronspec", "tronspec", "0.0.1", "tronspec-0.0.1-cp312.whl", "O(Xe)H(CmDb)Md(In)", time.Hour),
+		mkWaveRow(3, "pkg:pypi/tronspec", "tronspec", "0.0.1", "tronspec-0.0.1-cp313.whl", "O(Xe)H(CmDb)Md(In)", time.Hour),
+	}
+	view := falloutTestView(rows, falloutTestNow, "")
+	if view.WeeklyCount != 1 || len(view.Days) != 1 {
+		t.Fatalf("WeeklyCount=%d days=%d, want 1 and 1", view.WeeklyCount, len(view.Days))
+	}
+	day := view.Days[0]
+	if day.Waves != 0 || len(day.Rows) != 1 || day.Rows[0].IsWave() {
+		t.Fatalf("single version with 4 files became wave: waves=%d rows=%d isWave=%v", day.Waves, len(day.Rows), day.Rows[0].IsWave())
+	}
+	if len(day.Rows[0].Artifacts) != 4 {
+		t.Errorf("Artifacts = %d, want 4", len(day.Rows[0].Artifacts))
+	}
+}
+
+func TestFalloutFoldedReleaseJoinsShapeWaveViaSiblingShape(t *testing.T) {
+	// sdist wins exemplar (filename sorts before wheel, same metadata) with
+	// shape S1, while the wheel carries shape S2 matching two other PURLs.
+	sdist := mkWaveRow(0, "pkg:pypi/tronspec", "tronspec", "0.0.1", "a-tronspec-0.0.1.tar.gz", "O(Xe)H(Cm)Md(Bk)", time.Hour)
+	whl := mkWaveRow(1, "pkg:pypi/tronspec", "tronspec", "0.0.1", "b-tronspec-0.0.1.whl", "O(Xe)H(CmDb)Md(In)", time.Hour)
+	other1 := mkWaveRow(2, "pkg:pypi/peer-one", "peer-one", "0.0.1", "peer_one-0.0.1.whl", "O(Xe)H(CmDb)Md(In)", 2*time.Hour)
+	other2 := mkWaveRow(3, "pkg:pypi/peer-two", "peer-two", "0.0.1", "peer_two-0.0.1.whl", "O(Xe)H(CmDb)Md(In)", 3*time.Hour)
+
+	view := falloutTestView([]feedRow{sdist, whl, other1, other2}, falloutTestNow, "")
+	if view.WeeklyCount != 3 || len(view.Days) != 1 {
+		t.Fatalf("WeeklyCount=%d days=%d, want 3 and 1", view.WeeklyCount, len(view.Days))
+	}
+	day := view.Days[0]
+	if day.Waves != 1 || len(day.Rows) != 1 || !day.Rows[0].IsWave() || day.Rows[0].WaveSize != 3 {
+		t.Fatalf("got waves=%d rows=%d size=%d, want 1 wave of 3", day.Waves, len(day.Rows), day.Rows[0].WaveSize)
+	}
+	if day.Rows[0].WaveLabel != "O(Xe)H(CmDb)" || day.Rows[0].WaveLabelTitle != "Malecule shape" {
+		t.Errorf("WaveLabel=%q (%q), want O(Xe)H(CmDb) (Malecule shape)", day.Rows[0].WaveLabel, day.Rows[0].WaveLabelTitle)
+	}
+	foundFolded := false
+	for _, m := range day.Rows[0].Members {
+		if m.PURLBase == "pkg:pypi/tronspec" && len(m.Artifacts) == 2 {
+			foundFolded = true
+		}
+	}
+	if !foundFolded {
+		t.Errorf("expected folded tronspec release with 2 artifacts inside wave")
+	}
+}
+
+func TestFalloutTwoVersionsOfSamePURLWave(t *testing.T) {
+	rows := []feedRow{
+		mkWaveRow(0, "pkg:npm/%40hongmaple0820/memloom", "@hongmaple0820/memloom", "5.0.15", "memloom-5.0.15.tgz", "K(AmLiMcTe)O(CErEuXe)", time.Hour),
+		mkWaveRow(1, "pkg:npm/@hongmaple0820/memloom", "@hongmaple0820/memloom", "5.0.14", "memloom-5.0.14.tgz", "K(AmLi)O(CErEuXe)", 4*time.Hour),
+		// Two distinct PURLs sharing a shape stay below waveMinSize=3.
+		mkWaveRow(2, "pkg:npm/unrelated-a", "unrelated-a", "1.0.0", "a.tgz", "O(Ca)H(Cm)", 2*time.Hour),
+		mkWaveRow(3, "pkg:npm/unrelated-b", "unrelated-b", "1.0.0", "b.tgz", "O(Ca)H(Cm)", 3*time.Hour),
+		// Two versionless rows of one PURL without distinct versions stay singles.
+		mkWaveRow(4, "pkg:npm/no-version", "no-version", "", "nv1.tgz", "", 5*time.Hour),
+		mkWaveRow(5, "pkg:npm/no-version", "no-version", "", "nv2.tgz", "", 6*time.Hour),
+	}
+	view := falloutTestView(rows, falloutTestNow, "")
+	day := view.Days[0]
+	if day.Waves != 1 || len(day.Rows) != 5 {
+		t.Fatalf("waves=%d rows=%d, want 1 wave + 4 singles (5 rows)", day.Waves, len(day.Rows))
+	}
+	var wave falloutRow
+	for _, r := range day.Rows {
+		if r.IsWave() {
+			wave = r
+		}
+	}
+	if wave.WaveSize != 2 || wave.Name() != "@hongmaple0820/memloom" {
+		t.Errorf("wave = %q (size %d), want @hongmaple0820/memloom (size 2)", wave.Name(), wave.WaveSize)
+	}
+	if wave.WaveLabel != "pkg:npm/@hongmaple0820/memloom" || wave.WaveLabelTitle != "Same package" {
+		t.Errorf("WaveLabel = %q (%q), want pkg:npm/@hongmaple0820/memloom (Same package)", wave.WaveLabel, wave.WaveLabelTitle)
+	}
+}
+
+func TestFalloutSamePURLMergesWavesAndSingles(t *testing.T) {
+	// Two shape waves bridged by shared PURLs (like memloom 5.0.14 + 5.0.15),
+	// plus a drifted version of one member that would previously sit alone.
+	rows := []feedRow{
+		mkWaveRow(0, "pkg:npm/%40hongmaple0820/magpie-memloom", "@hongmaple0820/magpie-memloom", "5.0.15", "m15.tgz", "O(CEuXe)H(Cm)K(LiMcTe)", time.Hour),
+		mkWaveRow(1, "pkg:npm/%40hongmaple0820/opencode-memloom", "@hongmaple0820/opencode-memloom", "5.0.15", "o15.tgz", "O(CEuXe)H(Cm)K(LiMcTe)", time.Hour),
+		mkWaveRow(2, "pkg:npm/%40hongmaple0820/dsh-memloom", "@hongmaple0820/dsh-memloom", "5.0.15", "d15.tgz", "O(CEuXe)H(Cm)K(LiMcTe)", time.Hour),
+		mkWaveRow(3, "pkg:npm/%40hongmaple0820/magpie-memloom", "@hongmaple0820/magpie-memloom", "5.0.14", "m14.tgz", "O(CEuXe)H(Cm)K(Li)", 3*time.Hour),
+		mkWaveRow(4, "pkg:npm/%40hongmaple0820/opencode-memloom", "@hongmaple0820/opencode-memloom", "5.0.14", "o14.tgz", "O(CEuXe)H(Cm)K(Li)", 3*time.Hour),
+		mkWaveRow(5, "pkg:npm/%40hongmaple0820/dsh-memloom", "@hongmaple0820/dsh-memloom", "5.0.14", "d14.tgz", "O(CEuXe)H(Cm)K(Li)", 3*time.Hour),
+		mkWaveRow(6, "pkg:npm/%40hongmaple0820/dsh-memloom", "@hongmaple0820/dsh-memloom", "5.0.13", "d13.tgz", "O(CEu)H(CmDb)", 5*time.Hour),
+	}
+	view := falloutTestView(rows, falloutTestNow, "")
+	day := view.Days[0]
+	if day.Waves != 1 || len(day.Rows) != 1 || !day.Rows[0].IsWave() || day.Rows[0].WaveSize != 7 {
+		t.Fatalf("got waves=%d rows=%d size=%d, want 1 merged wave of 7", day.Waves, len(day.Rows), day.Rows[0].WaveSize)
+	}
+	if day.Rows[0].WaveLabelTitle != "Malecule shape" {
+		t.Errorf("WaveLabelTitle = %q, want Malecule shape", day.Rows[0].WaveLabelTitle)
+	}
+
+	// Verify input-order stability across shuffles.
+	fingerprint := func(v falloutView) string {
+		var sb strings.Builder
+		for _, r := range v.Days[0].Rows {
+			sb.WriteString(r.Name() + "|" + r.WaveLabel + "|" + r.WaveLabelTitle + ":")
+			for _, m := range r.Members {
+				sb.WriteString(m.SHA256[:4] + ",")
+			}
+		}
+		return sb.String()
+	}
+	want := fingerprint(view)
+	rng := rand.New(rand.NewPCG(19, 23))
+	for trial := range 20 {
+		perm := slices.Clone(rows)
+		rng.Shuffle(len(perm), func(i, j int) { perm[i], perm[j] = perm[j], perm[i] })
+		if got := fingerprint(falloutTestView(perm, falloutTestNow, "")); got != want {
+			t.Fatalf("trial %d produced different merged wave:\n got: %s\nwant: %s", trial, got, want)
+		}
+	}
+}
