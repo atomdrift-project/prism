@@ -1605,7 +1605,8 @@ type cachedFeedSample struct {
 
 // cleaveReport is constructed from JSONL output (multiple lines).
 type cleaveReport struct {
-	Files []cleaveFile `json:"files"`
+	Files     []cleaveFile `json:"files"`
+	Truncated bool         `json:"truncated,omitempty"`
 }
 
 // cleaveFile represents a file entry in cleave compact output.
@@ -1741,8 +1742,9 @@ func (f *cleaveFacts) UnmarshalJSON(data []byte) error {
 
 func (r *cleaveReport) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Files    []cleaveFile `json:"files"`
-		OldFiles []cleaveFile `json:"fs"`
+		Files     []cleaveFile `json:"files"`
+		OldFiles  []cleaveFile `json:"fs"`
+		Truncated bool         `json:"truncated"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -1751,6 +1753,7 @@ func (r *cleaveReport) UnmarshalJSON(data []byte) error {
 	if len(r.Files) == 0 {
 		r.Files = raw.OldFiles
 	}
+	r.Truncated = raw.Truncated
 	return nil
 }
 
@@ -1835,8 +1838,44 @@ func (f *cleaveFile) UnmarshalJSON(data []byte) error {
 	if f.Size == 0 {
 		f.Size = raw.OldSize
 	}
+	f.backfillNoteSpans()
 	f.applyFacts()
 	return nil
+}
+
+// backfillNoteSpans lifts legacy v7 window notes (ctx[].n) onto their findings'
+// Spans when a finding carries no spans of its own. Before cleave v8, byte
+// spans rode on each context window rather than on the finding list.
+func (f *cleaveFile) backfillNoteSpans() {
+	hasNotes := false
+	for i := range f.Ctx {
+		if len(f.Ctx[i].Notes) > 0 {
+			hasNotes = true
+			break
+		}
+	}
+	if !hasNotes {
+		return
+	}
+	byID := make(map[string]*finding, len(f.Findings))
+	for i := range f.Findings {
+		if len(f.Findings[i].Spans) == 0 {
+			byID[f.Findings[i].ID] = &f.Findings[i]
+		}
+	}
+	for i := range f.Ctx {
+		for _, n := range f.Ctx[i].Notes {
+			target, ok := byID[n.ID]
+			if !ok {
+				continue
+			}
+			span := [2]int64{n.Offset, n.Size}
+			if !slices.Contains(target.Spans, span) {
+				target.Spans = append(target.Spans, span)
+			}
+		}
+		f.Ctx[i].Notes = nil
+	}
 }
 
 func (f *cleaveFile) applyFacts() {
@@ -1970,26 +2009,37 @@ type sectionInfo struct {
 // in `s` as byte text (v9, see byteTextDecode) or in `b` Z85-encoded (v7/v8);
 // a window carries one or the other. Legacy (v6 and earlier): pre-rendered text
 // in `t`, offset in `l`.
+// contextNote is a legacy v7 per-window match annotation (`ctx[].n`), which
+// recorded byte spans on the window before cleave v8 moved `spans` onto each
+// finding.
+type contextNote struct {
+	ID     string `json:"i"`
+	Offset int64  `json:"o"`
+	Size   int64  `json:"z"`
+}
+
 type contextWindow struct {
-	Line   *int64 `json:"-"` // v8: source line of the first byte
-	Col    *int64 `json:"-"` // v8: source column of the first byte
-	Addr   *int64 `json:"-"` // v7: byte offset of a source line (ln is the line number)
-	Text   string `json:"t"`
-	Data   []byte `json:"-"`
-	Offset int64  `json:"ln"`
+	Line   *int64        `json:"-"` // v8: source line of the first byte
+	Col    *int64        `json:"-"` // v8: source column of the first byte
+	Addr   *int64        `json:"-"` // v7: byte offset of a source line (ln is the line number)
+	Text   string        `json:"t"`
+	Data   []byte        `json:"-"`
+	Notes  []contextNote `json:"-"` // v7: window-attached match spans, moved onto Findings
+	Offset int64         `json:"ln"`
 }
 
 func (w *contextWindow) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Line    *int64 `json:"line"`
-		Col     *int64 `json:"col"`
-		Addr    *int64 `json:"addr"`
-		OldAddr *int64 `json:"a"`
-		Text    string `json:"t"`
-		Bytes   string `json:"b"`
-		ByteStr string `json:"s"`
-		Offset  int64  `json:"ln"`
-		OldOff  int64  `json:"l"`
+		Line    *int64        `json:"line"`
+		Col     *int64        `json:"col"`
+		Addr    *int64        `json:"addr"`
+		OldAddr *int64        `json:"a"`
+		Text    string        `json:"t"`
+		Bytes   string        `json:"b"`
+		ByteStr string        `json:"s"`
+		Notes   []contextNote `json:"n"`
+		Offset  int64         `json:"ln"`
+		OldOff  int64         `json:"l"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -2005,6 +2055,7 @@ func (w *contextWindow) UnmarshalJSON(data []byte) error {
 		w.Addr = raw.OldAddr
 	}
 	w.Text = raw.Text
+	w.Notes = raw.Notes
 	switch {
 	case raw.ByteStr != "":
 		decoded, err := byteTextDecode(raw.ByteStr)
@@ -2053,6 +2104,9 @@ type finding struct {
 	// against the slice before use: a stale or truncated report must draw
 	// nothing rather than panic.
 	Uses []int `json:"uses,omitempty"`
+	// Evidence holds inline matched snippets from pre-ctx reports (`e` / `ev`),
+	// parallel to Locations when present.
+	Evidence []string `json:"ev,omitempty"`
 	// Locations is archive attribution: "archive:<member-path>" or
 	// "<file-id>[:<offset>]" strings used by aggregateArchiveCategories to
 	// route findings to the right extracted sub-file.
@@ -2102,20 +2156,22 @@ func (s *compactSource) UnmarshalJSON(data []byte) error {
 func (f *finding) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Src       *int            `json:"src,omitempty"`
+		Conf      *float64        `json:"conf,omitempty"`
+		OldConf   *float64        `json:"c,omitempty"`
 		OldDesc   string          `json:"d,omitempty"`
 		Desc      string          `json:"desc,omitempty"`
 		ID        string          `json:"id"`
 		OldID     string          `json:"i"`
 		Spans     [][2]int64      `json:"spans,omitempty"`
 		Uses      []int           `json:"uses,omitempty"`
+		Evidence  []string        `json:"ev,omitempty"`
+		OldEv     []string        `json:"e,omitempty"`
 		Locations []string        `json:"loc,omitempty"`
 		OldLocs   []string        `json:"el,omitempty"`
 		From      []compactSource `json:"from,omitempty"`
 		Srcs      []compactSource `json:"srcs,omitempty"`
 		Crit      int             `json:"crit"`
 		OldCrit   int             `json:"l"`
-		Conf      float64         `json:"conf,omitempty"`
-		OldConf   float64         `json:"c,omitempty"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -2137,6 +2193,10 @@ func (f *finding) UnmarshalJSON(data []byte) error {
 		f.Desc = raw.OldDesc
 	}
 	f.Spans = raw.Spans
+	f.Evidence = raw.Evidence
+	if len(f.Evidence) == 0 {
+		f.Evidence = raw.OldEv
+	}
 	f.Locations = raw.Locations
 	if len(f.Locations) == 0 {
 		f.Locations = raw.OldLocs
@@ -2145,9 +2205,14 @@ func (f *finding) UnmarshalJSON(data []byte) error {
 	if f.Crit == 0 {
 		f.Crit = raw.OldCrit
 	}
-	f.Conf = raw.Conf
-	if f.Conf == 0 {
-		f.Conf = raw.OldConf
+	switch {
+	case raw.Conf != nil:
+		f.Conf = *raw.Conf
+	case raw.OldConf != nil:
+		f.Conf = *raw.OldConf
+	case raw.OldID != "":
+		// Legacy `ts` omitted `"c"` when confidence equaled the 0.5 default.
+		f.Conf = 0.5
 	}
 	return nil
 }
@@ -7084,37 +7149,13 @@ func compositeLinkedSHAs(cleaveResult []byte, parentSHA string) []string {
 		}
 	}
 
-	type leg struct {
-		File    int `json:"file"`
-		OldFile int `json:"f"`
-	}
 	maxCrit := make(map[string]int)
 	for _, raw := range containerFindings {
-		var fd struct {
-			From    []leg `json:"from"`
-			Srcs    []leg `json:"srcs"`
-			Crit    int   `json:"crit"`
-			OldCrit int   `json:"l"`
-		}
-		if json.Unmarshal(raw, &fd) != nil {
-			continue
-		}
-		crit := fd.Crit
-		if crit == 0 {
-			crit = fd.OldCrit
-		}
+		crit, ids := containerFindingMemberIDs(raw)
 		if crit < minFileCrit {
 			continue // notable+ only
 		}
-		legs := fd.From
-		if len(legs) == 0 {
-			legs = fd.Srcs
-		}
-		for _, lg := range legs {
-			id := lg.File
-			if id == 0 {
-				id = lg.OldFile
-			}
+		for _, id := range ids {
 			memberSHA, ok := idToSHA[id]
 			if !ok || memberSHA == parentSHA {
 				continue
@@ -7138,6 +7179,50 @@ func compositeLinkedSHAs(cleaveResult []byte, parentSHA string) []string {
 		return out[i] < out[j]
 	})
 	return out
+}
+
+// containerFindingMemberIDs extracts the criticality and referenced member file
+// IDs from a raw container finding across v6–v8 wire shapes.
+func containerFindingMemberIDs(raw json.RawMessage) (crit int, ids []int) {
+	type leg struct {
+		File    int `json:"file"`
+		OldFile int `json:"f"`
+	}
+	var fd struct {
+		Src     *int     `json:"src"`
+		From    []leg    `json:"from"`
+		Srcs    []leg    `json:"srcs"`
+		Locs    []string `json:"loc"`
+		OldLocs []string `json:"el"`
+		Crit    int      `json:"crit"`
+		OldCrit int      `json:"l"`
+	}
+	if json.Unmarshal(raw, &fd) != nil {
+		return 0, nil
+	}
+	crit = cmp.Or(fd.Crit, fd.OldCrit)
+	legs := fd.From
+	if len(legs) == 0 {
+		legs = fd.Srcs
+	}
+	for _, lg := range legs {
+		ids = append(ids, cmp.Or(lg.File, lg.OldFile))
+	}
+	if len(ids) == 0 && fd.Src != nil {
+		ids = append(ids, *fd.Src)
+	}
+	if len(ids) == 0 {
+		locs := fd.Locs
+		if len(locs) == 0 {
+			locs = fd.OldLocs
+		}
+		for _, loc := range locs {
+			if id, ok := parseLocationID(loc); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return crit, ids
 }
 
 // envelopeChildSHAs returns the member SHAs of a compacted archive envelope: the
@@ -9165,10 +9250,16 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	data.ArchiveCategories, data.ArchiveTraitTotal, data.ArchiveTraitShown = aggregateArchiveCategories(report.Files)
 
 	// The File tab renders cleave's per-file context view and, when present,
-	// becomes the default tab. It is populated only for reports carrying
-	// current-format context, so legacy samples keep Traits as the default.
+	// becomes the default tab. While an archive's member stubs are still
+	// deferred to /file/{sha}/members, wait to synthesize legacy inline
+	// fallback regions so the hydrated /members append does not duplicate them.
 	var omitted contentOmitted
-	data.FileViews, data.TopTraits, omitted = buildFileViews(report.Files)
+	if hasAnyRichContext(report.Files) {
+		data.FileViews, data.TopTraits, omitted = buildFileViews(report.Files)
+	}
+	if len(data.FileViews) == 0 && !report.Truncated {
+		data.FileViews, data.TopTraits, omitted = buildInlineFileViews(report.Files)
+	}
 	if omitted.Files > 0 {
 		data.FilesOmitted = omitted.Files
 		data.ResultsOmitted = omitted.Results
@@ -9694,6 +9785,16 @@ func hexDump(b []byte) string {
 // but no decoded ctx windows.
 func evidenceRows(f finding, idx map[string][]evidenceRow) []evidenceRow {
 	if rows := idx[f.ID]; len(rows) > 0 {
+		return rows
+	}
+	if len(f.Spans) == 0 && len(f.Evidence) > 0 {
+		rows := make([]evidenceRow, len(f.Evidence))
+		for i, ev := range f.Evidence {
+			rows[i] = evidenceRow{text: ev}
+			if i < len(f.Locations) {
+				rows[i].locRef = f.Locations[i]
+			}
+		}
 		return rows
 	}
 	rows := make([]evidenceRow, len(f.Spans))

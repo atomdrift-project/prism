@@ -231,20 +231,24 @@ func capEvidenceBlocks(datas []fileData, wanted map[string]bool, priority map[st
 	return total - taken
 }
 
-// buildFileViews assembles the Content tab from cleave's per-file context and
-// findings. The second return reports what the maxFilesShown cap dropped, for
-// the "results limited" note. Returns nil when no file carries current-format
-// context.
-func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted) {
-	rich := false
+// hasAnyRichContext reports whether any file in the report carries decoded
+// per-line or hex context windows.
+func hasAnyRichContext(files []cleaveFile) bool {
 	for i := range files {
 		if hasRichContext(&files[i]) {
-			rich = true
-			break
+			return true
 		}
 	}
-	if !rich {
-		return nil, nil, contentOmitted{}
+	return false
+}
+
+// buildFileViews assembles the Content tab from cleave's per-file context and
+// findings. The second return reports what the maxFilesShown cap dropped, for
+// the "results limited" note. When no file carries current-format context
+// windows, it falls back to inline evidence snippets carried by pre-ctx reports.
+func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted) {
+	if !hasAnyRichContext(files) {
+		return buildInlineFileViews(files)
 	}
 
 	idToFile := make(map[int]*cleaveFile, len(files))
