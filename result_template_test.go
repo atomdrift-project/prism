@@ -24,7 +24,6 @@ func resultTemplateForTest(t *testing.T) *template.Template {
 			}
 			return *p
 		},
-		"ecoColor":     func(string) string { return "slate" },
 		"chromaCSS":    func() template.CSS { return "" },
 		"formulaTiers": formulaTiers,
 		"tierName":     tierName,

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -18,6 +17,16 @@ func addSightings(t *testing.T, w *store.Store, rows []hopper.Sighting) {
 	}
 }
 
+// claimsOf reads the ledger back as the detail page does.
+func claimsOf(t *testing.T, sha, purl string) []hopper.Sighting {
+	t.Helper()
+	claims, err := claimsAbout(t.Context(), sha, purl)
+	if err != nil {
+		t.Fatalf("read claims: %v", err)
+	}
+	return claims
+}
+
 // A package-level claim naming other releases must not be shown against this
 // one.
 //
@@ -31,7 +40,6 @@ func addSightings(t *testing.T, w *store.Store, rows []hopper.Sighting) {
 // SightingsFor answering with them is correct; narrowing to the release is
 // this caller's job, and was the step that was missing.
 func TestDetectedByNarrowsToTheReleaseCited(t *testing.T) {
-	ctx := context.Background()
 	w := newTestStore(t)
 
 	const purl = "pkg:npm/is"
@@ -47,10 +55,10 @@ func TestDetectedByNarrowsToTheReleaseCited(t *testing.T) {
 	})
 
 	sha := "9f07e3bb52685587a6a94e721c5f44830a4fa5ccd1b064f796e13f33a18e00fe"
-	if named, more := detectedBy(ctx, sha, purl, "0.1.2"); len(named) != 0 || more != "" {
+	if named, more := detectedBy(claimsOf(t, sha, purl), "0.1.2"); len(named) != 0 || more != "" {
 		t.Errorf("0.1.2 is not named by the advisory, got named=%v more=%q", named, more)
 	}
-	named, _ := detectedBy(ctx, sha, purl, "3.3.1")
+	named, _ := detectedBy(claimsOf(t, sha, purl), "3.3.1")
 	if !slices.ContainsFunc(named, func(c Citation) bool { return c.Source == "osv" }) {
 		t.Errorf("3.3.1 IS named by the advisory; the citation was lost: %v", named)
 	}
@@ -60,7 +68,6 @@ func TestDetectedByNarrowsToTheReleaseCited(t *testing.T) {
 // "also flagged by" states the opposite of what the advisory says, and an
 // unscoped one would do it for every release.
 func TestDetectedBySkipsVulnerabilities(t *testing.T) {
-	ctx := context.Background()
 	w := newTestStore(t)
 
 	const purl = "pkg:npm/legit"
@@ -73,7 +80,7 @@ func TestDetectedBySkipsVulnerabilities(t *testing.T) {
 			Note:     "CVE-2024-0001",
 		},
 	})
-	if named, more := detectedBy(ctx, "", purl, "1.0.0"); len(named) != 0 || more != "" {
+	if named, more := detectedBy(claimsOf(t, "", purl), "1.0.0"); len(named) != 0 || more != "" {
 		t.Errorf("a CVE is not a malware citation, got named=%v more=%q", named, more)
 	}
 }
@@ -81,7 +88,6 @@ func TestDetectedBySkipsVulnerabilities(t *testing.T) {
 // An unnarrowable scope still speaks for the package. Hiding those would lose
 // real citations, which is the opposite failure to the one above.
 func TestDetectedByKeepsUnnarrowableClaims(t *testing.T) {
-	ctx := context.Background()
 	w := newTestStore(t)
 
 	const purl = "pkg:npm/allbad"
@@ -89,7 +95,7 @@ func TestDetectedByKeepsUnnarrowableClaims(t *testing.T) {
 		addSightings(t, w, []hopper.Sighting{
 			{Source: "osv", Subject: purl, Affected: affected, Claim: hopper.ClaimMalicious},
 		})
-		named, _ := detectedBy(ctx, "", purl, "9.9.9")
+		named, _ := detectedBy(claimsOf(t, "", purl), "9.9.9")
 		if !slices.ContainsFunc(named, func(c Citation) bool { return c.Source == "osv" }) {
 			t.Errorf("affected %q speaks for the whole package; citation lost", affected)
 		}

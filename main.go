@@ -775,6 +775,10 @@ type resultData struct {
 	// through VerdictTip rather than a separate badge.
 	LLMInterpretation string
 	LLMConfidence     int
+	// LLMGrade is the interpreter's own verdict, before the blend.
+	LLMGrade string
+	// OSSF is the report button; nil when there is nothing to report.
+	OSSF *ossfAction
 	// ReviewDescription is what the person who ruled on the file said it is
 	// (hopper mv -identity -description, rulingSays), while their ruling
 	// stands: for a file ruled good, its identity. It is shown in the
@@ -1013,9 +1017,11 @@ type feedRow struct {
 	SightedAt time.Time
 	// FirstAt is the earliest AnalyzedAt among artifacts folded into this
 	// release row; zero for single-file rows, which use AnalyzedAt directly.
-	FirstAt        time.Time
-	Source         string
-	EcosystemURL   string
+	FirstAt time.Time
+	Source  string
+	// BadgeURL is the list the row sits in, narrowed to what its badge names
+	// (badgeFilter); empty when the badge names no filter.
+	BadgeURL       string
 	Classification string
 	TimeAgo        string
 	AnalyzedDate   string
@@ -1116,7 +1122,7 @@ type feedRow struct {
 	ReviewedGood bool
 	// LabelBad marks a file hopper labels bad, by a review or a pool.
 	LabelBad bool
-	// Fresh marks a catch analyzed within the last six hours on Fallout.
+	// Fresh marks a row analyzed within freshAge: its time reads in ink.
 	Fresh bool
 	// Accusers counts the distinct sources whose malicious or suspicious claim
 	// names the file or its release (see accuses). Only a view that asks for
@@ -1335,8 +1341,10 @@ type nameParts struct{ Head, Tail string }
 // cutting is all head.
 //
 //nolint:gocritic // value receiver required by html/template, as above
-func (r feedRow) NameParts() nameParts {
-	name := r.Name()
+func (r feedRow) NameParts() nameParts { return splitName(r.Name()) }
+
+// splitName is NameParts for any name.
+func splitName(name string) nameParts {
 	runes := []rune(name)
 	if len(runes) <= 2*nameTailMax {
 		return nameParts{Head: name}
@@ -1351,16 +1359,85 @@ func (r feedRow) NameParts() nameParts {
 	return nameParts{Head: string(runes[:cut]), Tail: string(runes[cut:])}
 }
 
-// Badge is the row's second column: the page's Tag, else the ecosystem,
-// else the file type, so a page fetched off the web still says it is html.
+// Lead is the row's name without its version, which Ver sets beside it in
+// grey: "lodash" of "lodash 4.17.21". A page's Label, and a file that goes by
+// its filename, are whole names.
+//
+//nolint:gocritic // value receiver required by html/template, as above
+func (r feedRow) Lead() nameParts {
+	name := r.Name()
+	if v := r.Ver(); v != "" {
+		name = strings.TrimSuffix(name, " "+v)
+	}
+	return splitName(name)
+}
+
+// Ver is the version Name ends in, "" when it ends in none.
+//
+//nolint:gocritic // value receiver required by html/template, as above
+func (r feedRow) Ver() string {
+	if r.Label != "" || r.Version == "" || !strings.HasSuffix(r.Name(), " "+r.Version) {
+		return ""
+	}
+	return r.Version
+}
+
+// Reason is the row's one line of why: the LLM's rationale, else its blurb,
+// begun with a capital unless its first word is spelled its own way ("iOS",
+// "npm.pkg", a URL).
+//
+//nolint:gocritic // value receiver required by html/template, as above
+func (r feedRow) Reason() string {
+	s := cmp.Or(r.Why, r.Blurb)
+	word, _, _ := strings.Cut(s, " ")
+	if strings.ContainsAny(word, "./:") || strings.ToLower(word) != word {
+		return s
+	}
+	first, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(first)) + s[size:]
+}
+
+// Badge is the row's tag: the page's Tag, else the marketplace its package
+// URL names ("npm"), else what it runs on, else the file type, so a page
+// fetched off the web still says it is html. An ecosystem holds many
+// marketplaces, so the tag names the one and BadgeColor paints the other.
 //
 //nolint:gocritic // value receiver required by html/template, as above
 func (r feedRow) Badge() string {
 	if r.FileType == "unknown" {
-		return cmp.Or(r.Tag, r.Ecosystem)
+		return cmp.Or(r.Tag, pkgparse.Source(r.PURLBase), r.Ecosystem)
 	}
-	return cmp.Or(r.Tag, r.Ecosystem, r.FileType)
+	return cmp.Or(r.Tag, pkgparse.Source(r.PURLBase), r.Ecosystem, r.FileType)
 }
+
+// BadgeColor is the hue of the row's tag: its ecosystem's, so the
+// marketplaces of one ecosystem read as one colour down a list.
+//
+//nolint:gocritic // value receiver required by html/template, as above
+func (r feedRow) BadgeColor() string {
+	if r.Tag != "" {
+		return "slate"
+	}
+	return ecosystemColor(cmp.Or(r.Ecosystem, r.FileType))
+}
+
+// badgeURL is where a row's badge leads: a list narrowed to what the badge
+// names, its marketplace, else its ecosystem. f is the list's own filter,
+// whose other choices ride along, and link its address for one. A badge that
+// names neither leads nowhere.
+func badgeURL(r *feedRow, f listFilter, link func(listFilter) string) string {
+	f.eco, f.source = strings.ToLower(r.Ecosystem), pkgparse.Source(r.PURLBase)
+	switch {
+	case f.source != "":
+		f.eco = ""
+	case f.eco == "":
+		return ""
+	}
+	return link(f)
+}
+
+// firehoseURL is the firehose's address for a filter.
+func firehoseURL(f listFilter) string { return listURL("/firehose", f, false, "", sensDefault) }
 
 // Crit is the verdict a mixed list marks before the name: the classification,
 // or "dual-use" when a review ruled it so, which no scanner says.
@@ -2399,7 +2476,6 @@ func main() {
 			}
 			return *p
 		},
-		"ecoColor":     ecosystemColor,
 		"chromaCSS":    func() template.CSS { return chromaStylesheet },
 		"roundedCount": roundedCount,
 		"formulaTiers": formulaTiers,
@@ -2457,6 +2533,11 @@ func main() {
 		os.Exit(1)
 	}
 	noticeTemplate, tmplErr = template.New("notice.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/notice.html")
+	if tmplErr != nil {
+		logger.Error("template loading failed", "error", tmplErr)
+		os.Exit(1)
+	}
+	ossfTemplate, tmplErr = template.New("ossf.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/ossf.html")
 	if tmplErr != nil {
 		logger.Error("template loading failed", "error", tmplErr)
 		os.Exit(1)
@@ -2719,6 +2800,9 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /file/{sha256}/appeal", handleAppeal)
 	mux.HandleFunc("POST /file/{sha256}/rum", handleFileRUM)
 	mux.HandleFunc("GET /file/{sha256}/members", handleFileMembers)
+	if publicMode {
+		mux.HandleFunc("GET /file/{sha256}/ossf", handleOSSFReport)
+	}
 	mux.HandleFunc("GET /formats", handleFormats)
 	mux.HandleFunc("GET /powered-by", handlePoweredBy)
 	mux.HandleFunc("GET /help/query", handleHelpQuery)
@@ -3859,7 +3943,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 	now := time.Now()
 	for i := range snapshot.Rows {
 		sample := &snapshot.Rows[i]
-		rows = append(rows, feedRow{
+		row := feedRow{
 			SHA256:         sample.SHA256,
 			SHA256Short:    shortSHA(sample.SHA256),
 			Filename:       sample.Filename,
@@ -3873,7 +3957,6 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Source:         sample.Source,
 			Feed:           sample.Feed,
 			Ecosystem:      sample.Ecosystem,
-			EcosystemURL:   ecosystemURL(sample.Ecosystem),
 			Sources:        sample.Sources,
 			Feeds:          sample.Feeds,
 			Package:        sample.Package,
@@ -3901,7 +3984,10 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			AnalyzedAt:     sample.CreatedAt,
 			AnalyzedDate:   feedDate(sample.CreatedAt, now),
 			TimeAgo:        timeAgo(now.Sub(sample.CreatedAt)),
-		})
+			Fresh:          now.Sub(sample.CreatedAt) < freshAge,
+		}
+		row.BadgeURL = badgeURL(&row, listFilter{}, firehoseURL)
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -4334,17 +4420,21 @@ func formatCount(n int64) string {
 	return b.String()
 }
 
-// feedDate formats t for a list's narrow Seen column: a delta under a day
-// ("7m ago", "3h ago"), a short date in the server's local timezone after.
+// freshAge is how long a row's time reads in ink: the hour a reader has not
+// yet seen.
+const freshAge = time.Hour
+
+// feedDate formats t for a list's time gutter: an age under a day ("7m",
+// "3h"), a short date in the server's local timezone after.
 func feedDate(t, now time.Time) string {
 	d := now.Sub(t)
 	switch {
 	case d < time.Minute:
-		return "just now"
+		return "now"
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+		return fmt.Sprintf("%dm", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
+		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
 	return t.Local().Format("Jan 2") //nolint:gosmopolitan // server-local rendering is intentional for the public feed
 }
@@ -5073,14 +5163,35 @@ func citationDisplayName(source string) string {
 	return ""
 }
 
-// detectedBy reads hopper's sightings ledger for this sample and returns one
-// chip per distinct nameable source that cited THIS RELEASE, plus a count chip
-// covering the sources we leave unnamed.
-// Best-effort: a nil DB or a query error yields no chips (the row hides) rather
-// than failing the page. One small indexed read per detail render, so a citation
-// that arrived since the last analysis shows without waiting for a rescan.
+// claimsAbout reads what hopper's sightings ledger holds about a file: the
+// claims naming its bytes, then those naming its package, whichever release
+// they are about. One small indexed read per detail render, so a claim that
+// arrived since the last analysis shows without waiting for a rescan. Without
+// a database there are none.
+func claimsAbout(ctx context.Context, sha, purlBase string) ([]hopper.Sighting, error) {
+	st := hopperStore.Load()
+	if st == nil {
+		return nil, nil
+	}
+	subjects := []string{sha}
+	if purlBase != "" {
+		subjects = append(subjects, purlBase)
+	}
+	m, err := hopper.SightingsFromStore(ctx, st, subjects)
+	if err != nil {
+		return nil, fmt.Errorf("read sightings: %w", err)
+	}
+	var claims []hopper.Sighting
+	for _, subject := range subjects {
+		claims = append(claims, m[subject]...)
+	}
+	return claims, nil
+}
+
+// detectedBy returns one chip per distinct nameable source among claims that
+// cited THIS RELEASE, plus a count chip covering the sources we leave unnamed.
 //
-// version is why this takes three arguments. The ledger keys package claims on
+// version is why this takes a second argument. The ledger keys package claims on
 // the version-less purl_base, so SightingsFor answers about the PACKAGE: ask it
 // about is 0.1.2 and it returns MAL-2025-6020, which names is 3.3.1 and 5.0.0
 // and says nothing about 0.1.2. Rendering that told a reader an ordinary
@@ -5095,40 +5206,24 @@ func citationDisplayName(source string) string {
 //
 // Claim is filtered here too: a CVE is a defect in legitimate software, and
 // listing one under "also flagged by" states the opposite of what it says.
-func detectedBy(ctx context.Context, sha, purlBase, version string) (named []Citation, more string) {
-	st := hopperStore.Load()
-	if st == nil {
-		return nil, ""
-	}
-	subjects := []string{sha}
-	if purlBase != "" {
-		subjects = append(subjects, purlBase)
-	}
-	m, err := hopper.SightingsFromStore(ctx, st, subjects)
-	if err != nil {
-		logger.Warn("sightings lookup failed", "sha256", sha, "error", err)
-		return nil, ""
-	}
+func detectedBy(claims []hopper.Sighting, version string) (named []Citation, more string) {
 	seen := make(map[string]bool)
 	unnamed := 0
-	for _, subj := range subjects {
-		sightings := m[subj]
-		for i := range sightings {
-			s := &sightings[i]
-			if s.Claim == hopper.ClaimVulnerable || !s.Covers(version) {
-				continue
-			}
-			if seen[s.Source] {
-				continue
-			}
-			seen[s.Source] = true
-			name := citationDisplayName(s.Source)
-			if name == "" {
-				unnamed++
-				continue
-			}
-			named = append(named, Citation{Source: name, URL: s.URL, Note: s.Note})
+	for i := range claims {
+		s := &claims[i]
+		if s.Claim == hopper.ClaimVulnerable || !s.Covers(version) {
+			continue
 		}
+		if seen[s.Source] {
+			continue
+		}
+		seen[s.Source] = true
+		name := citationDisplayName(s.Source)
+		if name == "" {
+			unnamed++
+			continue
+		}
+		named = append(named, Citation{Source: name, URL: s.URL, Note: s.Note})
 	}
 	sort.Slice(named, func(i, j int) bool { return named[i].Source < named[j].Source })
 	switch {
@@ -5291,7 +5386,7 @@ func ecosystemColor(eco string) string {
 	case "java":
 		return "orange"
 	case "php":
-		return "purple"
+		return "indigo"
 	case "dart":
 		return "cyan"
 	case "wordpress":
@@ -5304,7 +5399,7 @@ func ecosystemColor(eco string) string {
 	case "erlang", "perl":
 		return "rose"
 	case "haskell":
-		return "purple"
+		return "indigo"
 	case "r", "lua":
 		return "green"
 	// OS targets.
@@ -5318,9 +5413,9 @@ func ecosystemColor(eco string) string {
 		return "blue"
 	case "android":
 		return "green"
-	// Application hosts.
+	// Application hosts. vscode has purple to itself.
 	case "vscode":
-		return "blue"
+		return "purple"
 	case "chrome":
 		return "green"
 	case "edge":
@@ -5329,7 +5424,7 @@ func ecosystemColor(eco string) string {
 		return "orange"
 	// Agent skills, containers, source hosts.
 	case "agent", "openclaw":
-		return "purple"
+		return "rose"
 	case "container":
 		return "cyan"
 	case "github":
@@ -5629,6 +5724,9 @@ type listFilter struct {
 	// shape is ?mol=: a malecule shape (mol.Shape), or a value no shape
 	// spells, kept so it matches nothing (shapeFromQuery).
 	shape string
+	// first is ?first=1: only what was seen here first (FirstSeenHere). The
+	// logs read it; the firehose, which pages through the database, does not.
+	first bool
 }
 
 // listFilters reads the filters every list page takes, canonical: an alias
@@ -5644,6 +5742,7 @@ func listFilters(w http.ResponseWriter, r *http.Request, path string) (f listFil
 		source: pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain"))),
 		feed:   pkgparse.SightingFeed(q.Get("feed")),
 		shape:  shapeFromQuery(q),
+		first:  q.Get("first") == "1",
 	}
 	if !q.Has("ecosystem") && !q.Has("domain") && !q.Has("m") && !q.Has("formula") &&
 		q.Get("eco") == f.eco && q.Get("source") == f.source && q.Get("feed") == f.feed && q.Get("mol") == f.shape {
@@ -5884,8 +5983,8 @@ func paginateFeed(data *feedPageData, r *http.Request) {
 
 // feedScope is what a route pins before the query string has its say.
 type feedScope struct {
-	filter listFilter // ?eco=, ?source=, ?feed=, canonical (listFilters)
 	purl   string     // /npm/lodash
+	filter listFilter // ?eco=, ?source=, ?feed=, canonical (listFilters)
 }
 
 // renderFeed renders every page that is a list of samples: the index and its
@@ -6256,7 +6355,14 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	)
 	prepStart := time.Now()
 	data := prepareResultData(res.Filename, sha, &res)
-	data.DetectedBy, data.MoreSources = detectedBy(ctx, sha, res.PURLBase, res.Version)
+	if claims, err := claimsAbout(ctx, sha, res.PURLBase); err != nil {
+		reqLogger.Warn("sightings lookup failed", "error", err)
+	} else {
+		data.DetectedBy, data.MoreSources = detectedBy(claims, res.Version)
+		if publicMode {
+			data.OSSF = ossfActionFor(ctx, sha, &res, &data, claims)
+		}
+	}
 	prepDur := time.Since(prepStart)
 	data.Nonce = nonceFor(r)
 	data.StyleNonce = styleNonceFor(r)
@@ -8951,7 +9057,11 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		data.RefreshAllowed = time.Since(analyzedAt) >= refreshCooldown
 	}
 	data.SourceURL, data.SourceLabel = sourceDisplay(res.SourceURL, res.SourceDomain)
-	if res.Ecosystem != "" {
+	// The header names the marketplace a package came from, as the lists do;
+	// a file with no package names what it runs on.
+	if src := pkgparse.Source(res.PURLBase); src != "" {
+		data.Ecosystem, data.EcosystemURL = src, firehoseURL(listFilter{source: src})
+	} else if res.Ecosystem != "" {
 		data.Ecosystem = res.Ecosystem
 		data.EcosystemURL = ecosystemURL(res.Ecosystem)
 	}
@@ -8996,6 +9106,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		} else if llm.Interpretation != "" {
 			data.LLMInterpretation = llm.Interpretation
 			data.LLMConfidence = int(llm.Conf*100 + 0.5)
+			data.LLMGrade = llm.Grade
 			data.MetaDesc = llm.Interpretation
 		}
 	}

@@ -14,9 +14,9 @@
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
-        /* A package's provenance: a strip of labelled facts. */
-        .facts { display: flex; flex-wrap: wrap; margin: 0; }
-        .facts div { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 14px 20px; }
+        /* A package's provenance: a line of labelled facts. */
+        .facts { display: flex; flex-wrap: wrap; gap: 10px 40px; margin: 0; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+        .facts div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .facts dd { margin: 0; overflow-wrap: anywhere; }
         .facts .mono { font-family: var(--mono); font-size: 13px; }
     </style>
@@ -39,16 +39,14 @@
             {{end}}
         </div>
         {{with .Package}}
-        <section class="card" aria-label="Provenance">
-            <dl class="facts">
-                <div><dt class="label">PURL</dt><dd class="mono">{{.PURL}}</dd></div>
-                {{if .Registry}}<div><dt class="label">Registry</dt><dd><a class="link" href="{{.Registry}}" rel="noopener">{{.RegistryLabel}}</a></dd></div>{{end}}
-                {{with .Downloads}}<div><dt class="label">Downloads</dt><dd>{{.}}</dd></div>{{end}}
-                {{with .Files}}<div><dt class="label">Files</dt><dd>{{.}}</dd></div>{{end}}
-            </dl>
-        </section>
+        <dl class="facts" aria-label="Provenance">
+            <div><dt class="label">PURL</dt><dd class="mono">{{.PURL}}</dd></div>
+            {{if .Registry}}<div><dt class="label">Registry</dt><dd><a class="link" href="{{.Registry}}" rel="noopener">{{.RegistryLabel}}</a></dd></div>{{end}}
+            {{with .Downloads}}<div><dt class="label">Downloads</dt><dd>{{.}}</dd></div>{{end}}
+            {{with .Files}}<div><dt class="label">Files</dt><dd>{{.}}</dd></div>{{end}}
+        </dl>
         {{end}}
-        <section class="card" aria-label="{{.Heading}}">
+        <section aria-label="{{.Heading}}">
             {{if or .Pills (not .Package)}}
             <div class="bar">
                 {{if .Pills}}
@@ -58,8 +56,7 @@
                 </nav>
                 {{else if not .List}}
                 <form method="GET" action="/firehose" class="filter-form" id="filter-form">
-                    <div class="field">
-                        <label class="label" for="criticality">Crit</label>
+                    <label class="field">Verdict
                         <select name="criticality" id="criticality">
                             <option value="any" {{if not .SelectedCrit}}selected{{end}}>Any</option>
                             <option value="hostile" {{if eq .SelectedCrit "hostile"}}selected{{end}}>Hostile</option>
@@ -67,55 +64,46 @@
                             <option value="suspicious" {{if eq .SelectedCrit "suspicious"}}selected{{end}}>Suspicious</option>
                             <option value="benign" {{if eq .SelectedCrit "benign"}}selected{{end}}>Benign</option>
                         </select>
-                    </div>
-                    <div class="field">
-                        <label class="label" for="ecosystem-filter">Ecosystem</label>
+                    </label>
+                    <label class="field">Ecosystem
                         <select name="eco" id="ecosystem-filter">
                             <option value="" {{if not .SelectedEco}}selected{{end}}>Any</option>
                             {{range .Ecosystems}}
                             <option value="{{.}}" {{if eq $.SelectedEco .}}selected{{end}}>{{.}}</option>
                             {{end}}
                         </select>
-                    </div>
-                    <div class="field">
-                        <label class="label" for="source-filter">Source</label>
+                    </label>
+                    <label class="field">Source
                         <select name="source" id="source-filter">
                             <option value="" {{if not .SelectedSource}}selected{{end}}>Any</option>
                             {{range .Sources}}
                             <option value="{{.}}" {{if eq $.SelectedSource .}}selected{{end}}>{{.}}</option>
                             {{end}}
                         </select>
-                    </div>
-                    <div class="field">
-                        <label class="label" for="feed-filter">Feed</label>
+                    </label>
+                    <label class="field">Feed
                         <select name="feed" id="feed-filter">
                             <option value="" {{if not .SelectedFeed}}selected{{end}}>Any</option>
                             {{range .Feeds}}
                             <option value="{{.}}" {{if eq $.SelectedFeed .}}selected{{end}}>{{.}}</option>
                             {{end}}
                         </select>
-                    </div>
+                    </label>
                 </form>
                 {{end}}
                 {{if not .Package}}
                 <div class="bar-side">
                     <label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>
-                    {{if not .List}}<a class="link" href="/help/query">Syntax</a>{{end}}
+                    {{if not .List}}<a class="link" href="/help/query">Search syntax</a>{{end}}
                 </div>
                 {{end}}
             </div>
             {{end}}
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Rows}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Rows}}
-            {{template "marklegend"}}
-            <div class="scroll">
-                <div class="list">
-                    <div class="cols label" aria-hidden="true"><span>{{if .Package}}File{{else}}Sample{{end}}</span><span>{{if .Package}}Version{{else if .List}}Platform{{else}}Ecosystem{{end}}</span><span>Description</span><span>Seen</span></div>
-                    <ol>
-                        {{range .Rows}}{{template "listrow" .}}{{end}}
-                    </ol>
-                </div>
-            </div>
+            <ol class="list">
+                {{range .Rows}}{{template "listrow" .}}{{end}}
+            </ol>
             {{else if not .HasHopper}}
             <div class="empty">No database.</div>
             {{else if not .FeedDegraded}}

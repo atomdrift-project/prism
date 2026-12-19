@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    {{template "favicon"}}
+    <title>Report {{.Headline}} to OSSF - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
+    <style nonce="{{.StyleNonce}}">
+        {{template "fonts" .}}
+        {{template "sitestyle" .}}
+        .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); }
+        .card-head h2 { padding: 0; border: 0; }
+        .card p, .steps { margin: 0; padding: 10px 0 6px; color: var(--ink-mid); }
+        .steps { padding-left: 20px; line-height: 1.7; }
+        .doc { margin: 0; padding: 12px 0 16px; font-family: var(--mono); font-size: 13px; line-height: 1.6; color: var(--ink-mid); white-space: pre-wrap; overflow-wrap: anywhere; }
+        .page-head p a, .card p a, .steps a { text-decoration: underline; text-underline-offset: 2px; }
+        .copy, .go { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 8px; font-family: inherit; font-size: 14px; cursor: pointer; }
+        .copy { background: var(--paper); color: var(--ink-mid); border: 1px solid var(--field); }
+        .copy:hover { border-color: var(--blue); }
+        .copy.is-done { color: var(--benign); border-color: var(--benign); }
+        .go { background: var(--toxic); color: var(--ink); border: 1px solid var(--toxic); font-weight: 600; text-decoration: none; }
+        .go:hover { background: var(--toxic-muted); border-color: var(--toxic-muted); }
+    </style>
+</head>
+<body>
+    {{template "banner" .}}
+    {{template "topbar" .Chrome}}
+    <main class="page" id="main">
+        <div class="page-head">
+            <div>
+                <h1>Report to OSSF</h1>
+                <p><a href="/{{.SHA256}}">{{.Headline}}</a></p>
+            </div>
+            {{if not .Filed}}<a class="go" href="{{.Handoff}}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>{{end}}
+        </div>
+        {{with .Filed}}
+        <section class="card">
+            <h2>Already reported</h2>
+            <p>OSSF lists this release: <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>.</p>
+        </section>
+        {{else}}
+        {{if or .Unchecked .Upstream.Records .Upstream.Pulls}}
+        <section class="card">
+            <h2>Check first</h2>
+            {{if .Unchecked}}<p>Could not ask GitHub whether this is reported. <a href="{{.Search}}" target="_blank" rel="noopener noreferrer">Search the pull requests</a>.</p>{{end}}
+            <ul class="kv">
+                {{range .Upstream.Records}}<li><span><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a></span><span>Covers other versions. OSSF will merge yours into it.</span></li>
+                {{end}}
+                {{range .Upstream.Pulls}}<li><span><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">Open pull request</a></span><span>{{.Title}}</span></li>
+                {{end}}
+            </ul>
+        </section>
+        {{end}}
+        <section class="card">
+            <h2>Steps</h2>
+            <ol class="steps">
+                <li>Read the <a href="/{{.SHA256}}">evidence</a>. The report goes out under your name.</li>
+                <li>{{if .Prefilled}}Open on GitHub. The file is filled in.{{else}}Copy the report, open on GitHub, and paste it. It is too long to send along.{{end}}</li>
+                <li>Expand <code>details</code>: what it does, what triggers it, which campaign. Drop any indicator that is not the attacker's.</li>
+                <li>Propose the file, paste the title and description, and choose “Create draft pull request”.</li>
+            </ol>
+        </section>
+        <section class="card">
+            <div class="card-head"><h2>Report</h2><button type="button" class="copy" data-copy="report-json">Copy report</button></div>
+            <p><code>{{.Report.Path}}</code></p>
+            <pre class="doc" id="report-json">{{.Report.JSON}}</pre>
+        </section>
+        <section class="card">
+            <div class="card-head"><h2>Title</h2><button type="button" class="copy" data-copy="report-title">Copy title</button></div>
+            <pre class="doc" id="report-title">{{.Report.Title}}</pre>
+        </section>
+        <section class="card">
+            <div class="card-head"><h2>Description</h2><button type="button" class="copy" data-copy="report-body">Copy description</button></div>
+            <pre class="doc" id="report-body">{{.Report.Body}}</pre>
+        </section>
+        {{end}}
+    </main>
+    {{template "footer" .}}
+    <script nonce="{{.Nonce}}" src="/static/js/copy.js?v={{.BuildCommit}}"></script>
+</body>
+</html>

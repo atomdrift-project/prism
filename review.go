@@ -69,13 +69,20 @@ func handleReview(w http.ResponseWriter, r *http.Request) {
 					counts[eco]++
 				}
 			}
+			link := func(g listFilter) string {
+				return listURL("/"+reviewList, g, data.FeedsOnly, week.param(), sensDefault)
+			}
 			data.Pills = rankPills(counts, f.eco, func(eco string) string {
 				g := f
 				g.eco = eco
-				return listURL("/"+reviewList, g, data.FeedsOnly, week.param(), sensDefault)
+				return link(g)
 			})
 			if f.eco != "" {
 				rows = slices.DeleteFunc(rows, func(r feedRow) bool { return r.Ecosystem != f.eco })
+			}
+			// A row's tag narrows this queue, not the firehose.
+			for i := range rows {
+				rows[i].BadgeURL = badgeURL(&rows[i], f, link)
 			}
 			data.Rows = rows
 		}

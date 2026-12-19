@@ -68,6 +68,7 @@ data is [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The
 unversioned paths keep serving the original entry format to existing
 subscribers.
 
+`make run` reads from the hopper master (`hopper-db`, password in `~/.pgpass`).
 `make dev` uses the production hopper endpoints defined by the Makefile. Read
 those settings before running it: browsing is read-only, but rescan and upload
 actions can change production state.

@@ -147,16 +147,16 @@ func TestFeedRowName(t *testing.T) {
 	}
 }
 
-// A delta under a day, a date after: nobody subtracts timestamps in their head.
+// An age under a day, a date after: nobody subtracts timestamps in their head.
 func TestFeedDate(t *testing.T) {
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct {
 		age  time.Duration
 		want string
 	}{
-		{48 * time.Minute, "48m ago"},
-		{2 * time.Hour, "2h ago"},
-		{23*time.Hour + 59*time.Minute, "23h ago"},
+		{48 * time.Minute, "48m"},
+		{2 * time.Hour, "2h"},
+		{23*time.Hour + 59*time.Minute, "23h"},
 		{72 * time.Hour, now.Add(-72 * time.Hour).Local().Format("Jan 2")}, //nolint:gosmopolitan // mirrors feedDate
 	} {
 		if got := feedDate(now.Add(-tt.age), now); got != tt.want {
@@ -182,14 +182,15 @@ func TestListRow(t *testing.T) {
 		SHA256: testSHARow, Package: "evil", Version: "1.0.0", Classification: "hostile",
 		Why: "steals tokens", Corroborated: true, AnalyzedDate: "2h ago",
 	})
-	// The sighting mark follows the name, not the hash.
-	name := strings.Index(named, `title="evil 1.0.0"><span class="nm">evil 1.0.0</span></a>`)
+	// The version sits beside the name, and the sighting mark follows them,
+	// not the hash.
+	name := strings.Index(named, `title="evil 1.0.0"><span class="nm">evil</span></a><span class="row-ver">1.0.0</span>`)
 	mark := strings.Index(named, `aria-label="Sighted elsewhere"`)
 	hash := strings.Index(named, `<button type="button" class="file-sha"`)
 	if name < 0 || mark < name || hash < mark {
 		t.Errorf("want name, then sighting mark, then hash:\n%s", named)
 	}
-	for _, want := range []string{`<span class="why">steals tokens</span>`, `>2h ago</span>`} {
+	for _, want := range []string{`<span class="why">Steals tokens</span>`, `>2h ago</span>`} {
 		if !strings.Contains(named, want) {
 			t.Errorf("row missing %q:\n%s", want, named)
 		}
@@ -355,12 +356,13 @@ func TestHomePreviews(t *testing.T) {
 			Why: "patches another extension's webview", AnalyzedAt: seen, AnalyzedDate: "7h ago",
 		},
 		Chip: "6 versions", ChipTitle: "Versions of vscode/aibcmedia/aibc", Since: "since Thu",
+		ChipURL: "/fallout#t-" + strings.Repeat("a", 64),
 	}
 	var sb strings.Builder
 	err := parseForTest(t, "home.html").Execute(&sb, homePageData{
 		HasHopper: true,
 		Previews: []preview{
-			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Rows: []falloutRow{thread}, Count: 456},
+			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Rows: []falloutRow{thread}, Period: "this week", Count: 456, First: 101},
 			{Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet."},
 		},
 	})
@@ -371,13 +373,16 @@ func TestHomePreviews(t *testing.T) {
 	for _, want := range []string{
 		`<h2 id="fallout-h">Fallout</h2>`,
 		`<p>Supply-chain attacks.</p>`,
-		`<a class="link" href="/fallout">All 456 →</a>`,
+		`<a class="link" href="/fallout">456 this week</a>`,
+		`<a class="firsts" href="/fallout?first=1" title="Only what OpenHash saw before any other feed">101 first discoveries</a>`,
 		`<h2 id="malware-h">Zero-Day Malware</h2>`,
 		`<p>Recently discovered malware across the Internet.</p>`,
-		`<a class="link" href="/malware">All →</a>`,
-		`<a class="hrow" href="/` + strings.Repeat("a", 64) + `">`,
-		`<span class="thread-chip" title="Versions of vscode/aibcmedia/aibc">6 versions</span>`,
+		`<a class="link" href="/malware">All</a>`,
+		`<a class="file-link" href="/` + strings.Repeat("a", 64) + `"`,
+		// The chip leads to the thread on its log; the row shows its whole hash.
+		`<a class="thread-chip" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
 		`<span class="thread-since">since Thu</span>`,
+		`aria-label="Copy ` + strings.Repeat("a", 64) + `">`,
 		`title="2026-12-19 04:42 UTC"`,
 		`<div class="empty">Nothing yet.</div>`,
 	} {
@@ -412,7 +417,7 @@ func TestStaticPages(t *testing.T) {
 
 	home := get("/")
 	for _, want := range []string{
-		`Look up a file by hash or a package by <a href="/purl">PURL</a>`,
+		`Look up a hash or a <a href="/purl">PURL</a>`,
 		`<form method="GET" action="/firehose" class="search-form" id="search-form"`,
 	} {
 		if !strings.Contains(home, want) {
@@ -639,7 +644,9 @@ func TestLatestMalwareStableOrder(t *testing.T) {
 		if err := feedCache.Set(t.Context(), key, snap); err != nil {
 			t.Fatal(err)
 		}
-		gotRows := latestMalware(t.Context(), now)
+		p := preview{Slug: malwareList}
+		previewMalware(t.Context(), &p, now)
+		gotRows := p.Rows
 		if len(gotRows) != homeRows {
 			t.Fatalf("trial %d: got %d rows, want %d", trial, len(gotRows), homeRows)
 		}

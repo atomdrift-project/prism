@@ -235,13 +235,13 @@ if (searchForm) {
 // <select> fires change on every step in some browsers, which would leave
 // the page on the first keypress; a keyboard choice commits on Enter or on
 // leaving the control instead.
-function onChoose(select, key) {
+function onChoose(select, go) {
   if (!select) return;
   const initial = select.value;
   let keyed = false;
   const commit = () => {
     keyed = false;
-    if (select.value !== initial) updateFilter(key, select.value);
+    if (select.value !== initial) go(select.value);
   };
   select.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {
@@ -259,10 +259,18 @@ function onChoose(select, key) {
   });
 }
 
-onChoose(criticalityFilter, "crit");
-onChoose(ecosystemFilter, "eco");
-onChoose(sourceFilter, "source");
-onChoose(feedFilter, "feed");
+onChoose(criticalityFilter, (v) => updateFilter("crit", v));
+onChoose(ecosystemFilter, (v) => updateFilter("eco", v));
+onChoose(sourceFilter, (v) => updateFilter("source", v));
+onChoose(feedFilter, (v) => updateFilter("feed", v));
+
+// A log's menus hold the address of each choice, written by the server: a
+// path on this site, and nothing else is followed.
+for (const select of document.querySelectorAll("select[data-nav]")) {
+  onChoose(select, (path) => {
+    if (/^\/(?!\/)/.test(path)) window.location.assign(path);
+  });
+}
 
 // The feeds checkbox rides the URL directly rather than the search-box
 // language: it is a boolean view toggle (?feeds=1), not a query term.
@@ -305,19 +313,6 @@ for (const button of document.querySelectorAll("button.copy-hashes")) {
       });
   });
   button.hidden = false;
-}
-
-// The sensitivity menu is a <details>: a click elsewhere or Escape closes it.
-const sensMenu = document.querySelector("details.sens");
-if (sensMenu) {
-  document.addEventListener("click", (ev) => {
-    if (sensMenu.open && !sensMenu.contains(ev.target)) sensMenu.open = false;
-  });
-  sensMenu.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape" || !sensMenu.open) return;
-    sensMenu.open = false;
-    sensMenu.querySelector("summary").focus();
-  });
 }
 
 // Full SHA-256s click-copy — the fastest path from feed row to ticket or

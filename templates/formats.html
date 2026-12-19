@@ -40,32 +40,22 @@
             -webkit-font-smoothing: antialiased;
         }
         .container {
-            max-width: 800px;
+            max-width: var(--width);
             margin: 0 auto;
-            padding: 60px 24px;
-        }
-        .beta-tag {
-            font-size: 11px;
-            font-weight: 600;
-            color: var(--toxic-dark);
-            background: var(--toxic-dim);
-            border: 1px solid rgba(208, 255, 0, 0.2);
-            padding: 1px 5px;
-            border-radius: 3px;
-            margin-left: 6px;
-            vertical-align: super;
-            letter-spacing: 0.5px;
+            padding: 28px 24px 64px;
         }
         .page-title {
             font-family: 'Oxanium', sans-serif;
-            font-size: 22px;
+            font-size: 30px;
             font-weight: 700;
-            margin-bottom: 8px;
+            letter-spacing: -0.6px;
+            line-height: 1.15;
+            margin-bottom: 6px;
         }
         .page-desc {
-            font-size: 16px;
-            color: var(--slate);
-            margin-bottom: 36px;
+            font-size: 15px;
+            color: var(--graphite);
+            margin-bottom: 28px;
         }
         .page-desc a {
             color: var(--isotope);
@@ -76,14 +66,17 @@
         }
         .format-section h2 {
             font-family: 'Oxanium', sans-serif;
-            font-size: 17px;
+            font-size: 20px;
             font-weight: 700;
-            margin-bottom: 4px;
+            letter-spacing: -0.2px;
+            line-height: 1.2;
+            padding-bottom: 9px;
+            border-bottom: 1px solid var(--carbon);
         }
         .format-section .section-desc {
             font-size: 14px;
             color: var(--slate);
-            margin-bottom: 12px;
+            margin: 10px 0 4px;
         }
         .format-table {
             width: 100%;
@@ -93,15 +86,15 @@
         }
         .format-table th {
             text-align: left;
-            padding: 8px 12px;
-            border-bottom: 2px solid var(--mist);
+            padding: 8px 12px 8px 0;
+            border-bottom: 1px solid var(--border);
             color: var(--slate);
             font-weight: 500;
             font-size: 13px;
         }
         .format-table td {
-            padding: 8px 12px;
-            border-bottom: 1px solid var(--mist);
+            padding: 9px 12px 9px 0;
+            border-bottom: 1px solid var(--border);
         }
         .format-table tr:last-child td {
             border-bottom: none;

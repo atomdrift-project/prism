@@ -16,7 +16,7 @@
         {{template "fonts" .}}
         {{template "sitestyle" .}}
         .page { max-width: 1080px; }
-        .syntax { padding: 20px; }
+        .syntax { padding: 4px 0 8px; }
         .syntax code { display: block; font-family: var(--mono); font-size: 17px; color: var(--ink); overflow-wrap: anywhere; }
         .syntax code span { color: var(--ink-light); }
         .syntax p { margin: 10px 0 0; max-width: 68ch; color: var(--ink-mid); }
@@ -24,23 +24,21 @@
         .jump a { display: inline-flex; align-items: center; min-height: 32px; color: var(--blue); font-weight: 500; }
         .jump a:hover { text-decoration: underline; text-underline-offset: 2px; }
         .card { scroll-margin-top: 16px; }
-        .card h2 { background: var(--cream); }
         /* An ecosystem, its stores, and a PURL from each. The stores share the
            ecosystem's columns, so names and examples line up down the card. */
-        .eco { display: grid; grid-template-columns: 160px minmax(0, 1fr); border-top: 1px solid var(--rule); }
-        .eco h3 { margin: 0; padding: 13px 0 12px 20px; font-size: 14.5px; font-weight: 600; line-height: 1.5; }
+        .eco { display: grid; grid-template-columns: 180px minmax(0, 1fr); border-bottom: 1px solid var(--rule); }
+        .eco h3 { margin: 0; padding: 11px 0 10px; font-size: 14.5px; font-weight: 600; line-height: 1.5; }
         .stores { margin: 0; padding: 0; list-style: none; }
-        .stores li { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 20px; padding: 13px 20px 12px; transition: background 0.15s; }
+        .stores li { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 20px; padding: 11px 0 10px; }
         .stores li + li { border-top: 1px solid var(--rule); }
-        .stores li:hover { background: var(--cream); }
         .store { color: var(--ink-mid); }
         .purls { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
         .purls a { width: fit-content; max-width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--blue); overflow-wrap: anywhere; }
         .purls a:hover { text-decoration: underline; text-underline-offset: 2px; }
         @media (max-width: 760px) {
-            .eco { grid-template-columns: minmax(0, 1fr); padding: 14px 0 6px; }
-            .eco h3 { padding: 0 20px; }
-            .stores li { grid-template-columns: minmax(0, 1fr); row-gap: 2px; padding: 8px 20px; }
+            .eco { grid-template-columns: minmax(0, 1fr); padding: 12px 0 6px; }
+            .eco h3 { padding: 0; }
+            .stores li { grid-template-columns: minmax(0, 1fr); row-gap: 2px; padding: 8px 0; }
             .stores li + li { border-top: 0; }
             .purls a { display: flex; align-items: center; min-height: 32px; }
         }

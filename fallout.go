@@ -203,6 +203,9 @@ func falloutURL(week string, f listFilter, verified string, sens sensitivity) st
 			q.Set(k, v)
 		}
 	}
+	if f.first {
+		q.Set("first", "1")
+	}
 	if verified != "" {
 		q.Set("verified", verified)
 	}
@@ -269,6 +272,9 @@ type falloutRow struct {
 	// "+4 lookalikes"), and ChipTitle spells that out (threadChip).
 	Chip      string
 	ChipTitle string
+	// ChipURL is the thread on its own log, for a page that shows the row
+	// without its catches: the home page.
+	ChipURL string
 	// Since names the day a thread began when it is not the day it sits
 	// under: "since Fri".
 	Since string
@@ -299,6 +305,40 @@ func (r falloutRow) Hashes() int {
 	return n
 }
 
+// threadGroup is one name's catches in a thread, newest first. Name is empty
+// in a thread of one name, which the thread's own row already states.
+type threadGroup struct {
+	Name    string
+	Members []feedRow
+}
+
+// Groups lists a thread's catches as the page sets them out, one a line: a
+// thread of one name as it stands, a thread of lookalikes gathered by name,
+// each name once, at its newest catch, with its versions beside it.
+//
+//nolint:gocritic // a value receiver, as on IsThread
+func (r falloutRow) Groups() []threadGroup {
+	var groups []threadGroup
+	at := make(map[string]int, len(r.Members))
+	for i := range r.Members {
+		m := r.Members[i]
+		key := catchName(&m)
+		g, seen := at[key]
+		if !seen {
+			g = len(groups)
+			at[key] = g
+			groups = append(groups, threadGroup{Name: cmp.Or(threadMemberName(&m), m.SHA256Short)})
+		}
+		// Beside its name, a catch is told apart by its version.
+		m.Label = cmp.Or(m.Version, m.SHA256Short)
+		groups[g].Members = append(groups[g].Members, m)
+	}
+	if len(groups) == 1 {
+		return []threadGroup{{Members: r.Members}}
+	}
+	return groups
+}
+
 // shapeGroup is one group of a malecule shape as the page spells it: the
 // element that leads it and the members it holds, "O" and "(CCa)".
 type shapeGroup struct{ Lead, Rest string }
@@ -324,36 +364,77 @@ func (r falloutRow) ShapeGroups() []shapeGroup {
 	return groups
 }
 
-// falloutEcoSeg is one slice of a day card's 4px ecosystem composition bar.
-type falloutEcoSeg struct {
-	Ecosystem string
-	Color     string
-	Count     int
-	X         int
-	W         int
-}
-
 // falloutDay is one day band of the log.
 type falloutDay struct {
-	Label   string // "TODAY", "YESTERDAY", or an uppercase weekday
+	Label   string // "Today", "Yesterday", or a weekday
 	Summary string // "18 packages · 30 catches", or "9 catches" when none fold
 	// ID anchors the band so a link can cite it; Count is the catches it
-	// holds, a thread's members each counted.
-	ID          string
-	Date        string
-	EcoBarLabel string
-	EcoBar      []falloutEcoSeg
-	Rows        []falloutRow
-	Count       int
-	Today       bool
+	// holds, a thread's members each counted, and First those seen here first.
+	ID   string
+	Date string
+	// day is the band's calendar date, "2006-01-02", which the chart reads.
+	day   string
+	Rows  []falloutRow
+	Count int
+	First int
+	Today bool
 }
 
-// falloutSector is one chip in the ecosystem strip: a sector with damage in
-// the window. Sectors with nothing to report get no chip.
+// falloutBar is one day of the chart over the log: its catches as a bar that
+// links to the day's band.
+type falloutBar struct {
+	Label string // "Mon"
+	Title string // "Mon 14 Dec: 58 catches"
+	// URL is the day's band; empty for a day with none.
+	URL   string
+	Count int
+	// Y and H place the bar in the chart's falloutBarMax-tall box.
+	Y, H  int
+	Today bool
+	// Ahead marks a day that has not happened yet.
+	Ahead bool
+}
+
+// falloutBarMax is the chart's height in pixels: its busiest day's bar.
+const falloutBarMax = 44
+
+// falloutChart draws the seven days from start as bars of the catches each
+// band holds, so a bar says what the band it links to says. now carries the
+// reader's zone.
+func falloutChart(days []falloutDay, start, now time.Time) []falloutBar {
+	byDay := make(map[string]*falloutDay, len(days))
+	busiest := 1
+	for i := range days {
+		byDay[days[i].day] = &days[i]
+		busiest = max(busiest, days[i].Count)
+	}
+	today := now.Format("2006-01-02")
+	bars := make([]falloutBar, 0, 7)
+	for i := range 7 {
+		date := start.AddDate(0, 0, i)
+		key := date.Format("2006-01-02")
+		bar := falloutBar{Label: date.Format("Mon"), Today: key == today, Ahead: key > today}
+		bar.Title = date.Format("Mon 2 Jan") + ": nothing"
+		if d := byDay[key]; d != nil {
+			bar.Count, bar.URL = d.Count, "#"+d.ID
+			bar.Title = date.Format("Mon 2 Jan") + ": " + d.Summary
+			// A day with one catch still shows a bar.
+			bar.H = max(2, int(math.Round(falloutBarMax*float64(d.Count)/float64(busiest))))
+		}
+		bar.Y = falloutBarMax - bar.H
+		bars = append(bars, bar)
+	}
+	return bars
+}
+
+// falloutSector is one choice in the ecosystem menu: a sector with damage in
+// the window. Sectors with nothing to report get none. An ecosystem holds
+// many marketplaces (javascript: npm, jsr); a row's tag names its own, and
+// ?source= narrows the page to one.
 type falloutSector struct {
 	Ecosystem string
 	Color     string
-	// URL is where the chip goes: into the sector, or back out of it when it
+	// URL is where the choice goes: into the sector, or back out of it when it
 	// is the active one. Built in Go rather than in the template because it
 	// has to carry the week and the verification filter with it.
 	URL    string
@@ -388,16 +469,27 @@ type falloutPageData struct {
 	NewerURL      string
 	StyleNonce    string
 	BuildCommit   string
-	Days          []falloutDay
-	Sectors       []falloutSector
-	SensMeter     []sensStep
-	MeterSegs     []bool
-	Chrome        chrome
-	WeeklyCount   int
-	HasHopper     bool
-	CurrentWeek   bool
-	FeedDegraded  bool
-	Filtered      bool
+	// FirstURL turns the first-seen filter on, or off when FirstOnly says it
+	// is on.
+	FirstURL string
+	Days     []falloutDay
+	Sectors  []falloutSector
+	// Chart is the seven days the page covers, as bars.
+	Chart     []falloutBar
+	SensMeter []sensStep
+	MeterSegs []bool
+	Chrome    chrome
+	// WeeklyCount is every catch the page admits, ShownCount those its
+	// ecosystem, marketplace and first-seen choices leave in view, and
+	// FirstCount those of WeeklyCount seen here first.
+	WeeklyCount  int
+	ShownCount   int
+	FirstCount   int
+	FirstOnly    bool
+	HasHopper    bool
+	CurrentWeek  bool
+	FeedDegraded bool
+	Filtered     bool
 	// Malware marks the Malware page: no weeks to page through, and the
 	// sightings toggle, which FeedsOnly holds.
 	Malware   bool
@@ -451,6 +543,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		SelectedShape:  f.shape,
 		Verified:       verifiedRaw,
 		Filtered:       f != listFilter{} || verified != falloutAny || sens != sensDefault,
+		FirstOnly:      f.first,
 		HasHopper:      hopperStore.Load() != nil,
 		Chrome:         newChrome(r, "fallout"),
 		CurrentWeek:    week.Current,
@@ -458,17 +551,15 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// query: a degraded or hopper-less page still says which week the
 		// reader is looking at. A snapshot that fell short of the window
 		// narrows this in buildFalloutView.
-		WindowLabel:   week.label(),
-		AllSectorsURL: falloutURL(week.param(), listFilter{source: f.source, feed: f.feed, shape: f.shape}, verifiedRaw, sens),
-		AllSourcesURL: falloutURL(week.param(), listFilter{eco: f.eco, feed: f.feed, shape: f.shape}, verifiedRaw, sens),
-		AllFeedsURL:   falloutURL(week.param(), listFilter{eco: f.eco, source: f.source, shape: f.shape}, verifiedRaw, sens),
-		AllShapesURL:  falloutURL(week.param(), listFilter{eco: f.eco, source: f.source, feed: f.feed}, verifiedRaw, sens),
-		CurrentURL:    falloutURL("", f, verifiedRaw, sens),
-		CanonicalURL:  falloutURL("", f, "", sensDefault),
+		WindowLabel:  week.label(),
+		CurrentURL:   falloutURL("", f, verifiedRaw, sens),
+		CanonicalURL: falloutURL("", f, "", sensDefault),
 		SensMeter: sensMeter(sens, func(s sensitivity) string {
 			return falloutURL(week.param(), f, verifiedRaw, s)
 		}),
 	}
+	link := func(g listFilter) string { return falloutURL(week.param(), g, verifiedRaw, sens) }
+	data.linkFilters(f, link)
 	if week.Prev != "" {
 		data.OlderURL = falloutURL(week.Prev, f, verifiedRaw, sens)
 	}
@@ -502,14 +593,10 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 				rows, snapshot.Truncated, now, week, f, verified, sens,
 			)
 			viewMS = time.Since(viewStart).Milliseconds()
-			data.Days = view.Days
-			data.Sectors = view.Sectors
-			data.WeeklyCount = view.WeeklyCount
+			data.show(&view, f, link)
+			data.Chart = falloutChart(view.Days, week.Start, now)
 			data.MeterSegs = view.MeterSegs
 			data.WindowLabel = view.WindowLabel
-			linkSectors(data.Sectors, f, func(g listFilter) string {
-				return falloutURL(week.param(), g, verifiedRaw, sens)
-			})
 		}
 	}
 	w.Header().Set("Link", fontPreloadLink)
@@ -812,7 +899,45 @@ type falloutView struct {
 	Days        []falloutDay
 	Sectors     []falloutSector
 	MeterSegs   []bool
+	// WeeklyCount is every catch the page admits, ShownCount those the
+	// ecosystem and first-seen choices leave in its day bands, and FirstCount
+	// those of WeeklyCount seen here first.
 	WeeklyCount int
+	ShownCount  int
+	FirstCount  int
+}
+
+// linkFilters gives the page the addresses that drop one of its filters, and
+// the one that turns the first-seen filter on or off. link is the page's
+// address for a filter.
+func (d *falloutPageData) linkFilters(f listFilter, link func(listFilter) string) {
+	for _, drop := range []struct {
+		url  *string
+		keep listFilter
+	}{
+		{&d.AllSectorsURL, listFilter{source: f.source, feed: f.feed, shape: f.shape, first: f.first}},
+		{&d.AllSourcesURL, listFilter{eco: f.eco, feed: f.feed, shape: f.shape, first: f.first}},
+		{&d.AllFeedsURL, listFilter{eco: f.eco, source: f.source, shape: f.shape, first: f.first}},
+		{&d.AllShapesURL, listFilter{eco: f.eco, source: f.source, feed: f.feed, first: f.first}},
+	} {
+		*drop.url = link(drop.keep)
+	}
+	f.first = !f.first
+	d.FirstURL = link(f)
+}
+
+// show puts a built view on the page, each sector and each row's tag linked
+// to the page narrowed to it.
+func (d *falloutPageData) show(view *falloutView, f listFilter, link func(listFilter) string) {
+	d.Days, d.Sectors = view.Days, view.Sectors
+	d.WeeklyCount, d.ShownCount, d.FirstCount = view.WeeklyCount, view.ShownCount, view.FirstCount
+	linkSectors(d.Sectors, f, link)
+	for i := range d.Days {
+		for j := range d.Days[i].Rows {
+			row := &d.Days[i].Rows[j]
+			row.BadgeURL = badgeURL(&row.feedRow, f, link)
+		}
+	}
 }
 
 // buildFalloutView assembles the log from the week's snapshot rows: the
@@ -877,6 +1002,11 @@ func buildLogView(shown []feedRow, f listFilter, now time.Time) falloutView {
 		WeeklyCount: len(pool),
 		Sectors:     falloutSectors(pool, f.eco),
 	}
+	for i := range pool {
+		if pool[i].FirstSeenHere() {
+			view.FirstCount++
+		}
+	}
 
 	// Heat needs distribution counts over the whole pool — not the filtered
 	// one — so a run of common typosquats dilutes its own formula even when
@@ -900,11 +1030,12 @@ func buildLogView(shown []feedRow, f listFilter, now time.Time) falloutView {
 	view.MeterSegs = falloutMeter(perDay[newest], perDay)
 
 	banded := pool
-	if f.eco != "" {
+	if f.eco != "" || f.first {
 		banded = slices.DeleteFunc(slices.Clone(pool), func(r feedRow) bool {
-			return r.Ecosystem != f.eco
+			return f.eco != "" && r.Ecosystem != f.eco || f.first && !r.FirstSeenHere()
 		})
 	}
+	view.ShownCount = len(banded)
 	view.Days = falloutDays(threadRows(banded, ecoCount, formulaCount, len(shown)), now)
 	return view
 }
@@ -1069,27 +1200,28 @@ func falloutDays(rows []falloutRow, now time.Time) []falloutDay {
 			}
 		}
 		names := make(map[string]struct{}, len(catches))
+		first := 0
 		for i := range catches {
 			names[catchName(&catches[i])] = struct{}{}
+			if catches[i].FirstSeenHere() {
+				first++
+			}
 		}
 		date := band[0].AnalyzedAt.In(loc)
-		ecoBar, ecoBarLabel := falloutEcoBar(catches)
 		days = append(days, falloutDay{
-			Label:       falloutDayLabel(date, now),
-			Summary:     falloutDaySummary(len(names), len(catches)),
-			ID:          "day-" + day,
-			Date:        date.Format("Mon 2 Jan"),
-			EcoBarLabel: ecoBarLabel,
-			EcoBar:      ecoBar,
-			Count:       len(catches),
-			Today:       day == now.Format("2006-01-02"),
-			Rows:        band,
+			Label:   falloutDayLabel(date, now),
+			Summary: falloutDaySummary(len(names), len(catches)),
+			ID:      "day-" + day,
+			Date:    date.Format("Mon 2 Jan"),
+			Count:   len(catches),
+			First:   first,
+			Today:   day == now.Format("2006-01-02"),
+			Rows:    band,
+			day:     day,
 		})
 	}
 	return days
 }
-
-const falloutEcoBarWidth = 1000
 
 // falloutDaySummary is the count in a day card's header: its catches, led by
 // the packages they are when threads fold several catches of one.
@@ -1098,52 +1230,6 @@ func falloutDaySummary(packages, catches int) string {
 		return plural(catches, "catch", "catches")
 	}
 	return plural(packages, "package", "packages") + " · " + plural(catches, "catch", "catches")
-}
-
-// falloutEcoBar computes proportional SVG segments (summing to
-// falloutEcoBarWidth) for one day's ecosystem mix, sorted count-descending.
-func falloutEcoBar(rows []feedRow) (segs []falloutEcoSeg, label string) {
-	if len(rows) == 0 {
-		return nil, ""
-	}
-	counts := make(map[string]int, 8)
-	for i := range rows {
-		eco := rows[i].Ecosystem
-		if eco == "" {
-			eco = "other"
-		}
-		counts[eco]++
-	}
-	segs = make([]falloutEcoSeg, 0, len(counts))
-	for eco, n := range counts {
-		segs = append(segs, falloutEcoSeg{
-			Ecosystem: eco,
-			Color:     ecosystemColor(eco),
-			Count:     n,
-		})
-	}
-	slices.SortFunc(segs, func(a, b falloutEcoSeg) int {
-		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Ecosystem, b.Ecosystem))
-	})
-	total := len(rows)
-	minW := min(8, falloutEcoBarWidth/len(segs))
-	x := 0
-	parts := make([]string, len(segs))
-	for i := range segs {
-		parts[i] = fmt.Sprintf("%s %d", segs[i].Ecosystem, segs[i].Count)
-		var w int
-		if i == len(segs)-1 {
-			w = max(1, falloutEcoBarWidth-x)
-		} else {
-			w = int(math.Round(float64(falloutEcoBarWidth) * float64(segs[i].Count) / float64(total)))
-			rem := len(segs) - 1 - i
-			w = max(minW, min(w, falloutEcoBarWidth-x-rem*minW))
-		}
-		segs[i].X = x
-		segs[i].W = w
-		x += w
-	}
-	return segs, "Ecosystem mix: " + strings.Join(parts, ", ")
 }
 
 // threadRows turns the log's folded release rows into its lines, newest first:
@@ -1495,7 +1581,7 @@ func decorateFalloutRows(rows []falloutRow, now time.Time) {
 		row := &rows[i]
 		normalizeFalloutIdentity(&row.feedRow)
 		row.HeatClass = decayClass(now.Sub(row.AnalyzedAt))
-		row.Fresh = row.HeatClass == "heat-2"
+		row.Fresh = now.Sub(row.AnalyzedAt) < freshAge
 		for j := range row.Members {
 			normalizeFalloutIdentity(&row.Members[j])
 		}
@@ -1559,11 +1645,11 @@ func decayClass(age time.Duration) string {
 func falloutDayLabel(day, now time.Time) string {
 	switch day.Format("2006-01-02") {
 	case now.Format("2006-01-02"):
-		return "TODAY"
+		return "Today"
 	case now.AddDate(0, 0, -1).Format("2006-01-02"):
-		return "YESTERDAY"
+		return "Yesterday"
 	default:
-		return strings.ToUpper(day.Format("Monday"))
+		return day.Format("Monday")
 	}
 }
 

@@ -29,7 +29,6 @@ func TestGenerateContentPreview(t *testing.T) {
 			}
 			return *p
 		},
-		"ecoColor":  func(string) string { return "slate" },
 		"chromaCSS": func() template.CSS { return chromaStylesheet },
 	}
 	tmpl, err := template.New("result.html").Funcs(funcs).ParseFS(templatesFS,

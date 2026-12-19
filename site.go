@@ -52,10 +52,8 @@ type chrome struct {
 	// or "" when the page is none of them.
 	Nav string
 	// Query fills the search box.
-	Query     string
-	CSRFToken string
-	// FalloutCount is the badge on the Fallout link. Zero hides it.
-	FalloutCount  int
+	Query         string
+	CSRFToken     string
 	UploadEnabled bool
 	// Home drops the header's search box: that page has its own.
 	Home bool
@@ -67,7 +65,6 @@ func newChrome(r *http.Request, nav string) chrome {
 	return chrome{
 		Nav:           nav,
 		CSRFToken:     csrfToken(r, "upload"),
-		FalloutCount:  weeklyHostileCount(r.Context(), viewerLocation(r)),
 		UploadEnabled: uploadEnabled && uploadBackendsAvailable(),
 	}
 }
@@ -87,11 +84,33 @@ type preview struct {
 	Slug    string
 	Heading string
 	Lede    string
-	// Empty is what the card says when it has no rows.
+	// Empty is what the list says when it has no rows.
 	Empty string
-	Rows  []falloutRow
-	// Count rides on the link to the whole log; zero shows nothing.
-	Count int
+	// Count is the link to the whole log, "650 this week": the catches of
+	// Period, and First those of them seen here first. Period is empty when
+	// the log could not be read, and the link then says only where it goes.
+	Period string
+	Rows   []falloutRow
+	Count  int
+	First  int
+}
+
+// fill puts the head of view on the preview: its first rows, each tag and
+// thread chip linked into the log itself, and the counts of the days given.
+func (p *preview) fill(view *falloutView, period string, days []falloutDay) {
+	p.Rows, p.Period = view.head(homeRows), period
+	link := func(f listFilter) string { return listURL("/"+p.Slug, f, false, "", sensDefault) }
+	for i := range p.Rows {
+		row := &p.Rows[i]
+		row.BadgeURL = badgeURL(&row.feedRow, listFilter{}, link)
+		if row.IsThread() {
+			row.ChipURL = "/" + p.Slug + "#t-" + row.SHA256
+		}
+	}
+	for i := range days {
+		p.Count += days[i].Count
+		p.First += days[i].First
+	}
 }
 
 type homePageData struct {
@@ -136,46 +155,47 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 	if data.HasHopper {
 		now := time.Now().In(viewerLocation(r))
 		data.Previews = []preview{
-			{
-				Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Empty: "Nothing this week.",
-				Rows: latestFallout(r.Context(), now), Count: data.Chrome.FalloutCount,
-			},
-			{
-				Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet.",
-				Rows: latestMalware(r.Context(), now),
-			},
+			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Empty: "Nothing this week."},
+			{Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet."},
 		}
+		previewFallout(r.Context(), &data.Previews[0], now)
+		previewMalware(r.Context(), &data.Previews[1], now)
 	}
 	if err := homeTemplate.Execute(w, data); err != nil {
 		logger.Error("template execution failed", "template", "home", "error", err)
 	}
 }
 
-// latestFallout returns the first homeRows rows of this week's Fallout page,
-// in the order that page shows them.
-func latestFallout(ctx context.Context, now time.Time) []falloutRow {
+// previewFallout fills p with the head of this week's Fallout page, in the
+// order that page shows it, under the week's counts.
+func previewFallout(ctx context.Context, p *preview, now time.Time) {
 	week := falloutWeekOf(now, now)
 	args := week.snapshotArgs()
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
 		logger.Warn("home: fallout unavailable", "error", err)
-		return nil
+		return
 	}
 	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny, sensDefault)
-	return view.head(homeRows)
+	p.fill(&view, "this week", view.Days)
 }
 
-// latestMalware returns the first homeRows rows of the Malware page, in the
-// order that page shows them.
-func latestMalware(ctx context.Context, now time.Time) []falloutRow {
+// previewMalware fills p with the head of the Malware page, in the order that
+// page shows it. Malware is zero-day, so its counts are today's, though the
+// page it links to runs further back.
+func previewMalware(ctx context.Context, p *preview, now time.Time) {
 	args := malwareArgs(false)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
 		logger.Warn("home: malware unavailable", "error", err)
-		return nil
+		return
 	}
 	view := buildMalwareView(feedRowsFromSnapshot(snapshot), listFilter{}, sensDefault, now)
-	return view.head(homeRows)
+	var today []falloutDay
+	if len(view.Days) > 0 && view.Days[0].Today {
+		today = view.Days[:1]
+	}
+	p.fill(&view, "today", today)
 }
 
 // head returns the log's first n rows, across its day bands.
@@ -231,6 +251,7 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 	}
 	feedsOnly := parseBoolQuery(query.Get("feeds"))
 	link := func(g listFilter) string { return listURL("/"+malwareList, g, feedsOnly, "", sens) }
+	now := time.Now().In(viewerLocation(r))
 	data := falloutPageData{
 		Heading:        malwareHeading,
 		Lede:           malwareLede,
@@ -244,19 +265,17 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 		SelectedSource: f.source,
 		SelectedFeed:   f.feed,
 		SelectedShape:  f.shape,
+		FirstOnly:      f.first,
 		HasHopper:      hopperStore.Load() != nil,
 		Chrome:         newChrome(r, malwareList),
 		// One page, always the newest: there is no other week to name.
-		CurrentWeek:   true,
-		AllSectorsURL: link(listFilter{source: f.source, feed: f.feed, shape: f.shape}),
-		AllSourcesURL: link(listFilter{eco: f.eco, feed: f.feed, shape: f.shape}),
-		AllFeedsURL:   link(listFilter{eco: f.eco, source: f.source, shape: f.shape}),
-		AllShapesURL:  link(listFilter{eco: f.eco, source: f.source, feed: f.feed}),
-		CanonicalURL:  listURL("/"+malwareList, f, false, "", sensDefault),
+		CurrentWeek:  true,
+		CanonicalURL: listURL("/"+malwareList, f, false, "", sensDefault),
 		SensMeter: sensMeter(sens, func(s sensitivity) string {
 			return listURL("/"+malwareList, f, feedsOnly, "", s)
 		}),
 	}
+	data.linkFilters(f, link)
 	data.Chrome.Refresh = query.Get("refresh") == "1"
 	var diags []queryDiag
 	var rowCount int
@@ -273,9 +292,11 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 			data.FeedDegraded = diag.Source == "stale"
 			rows := feedRowsFromSnapshot(snapshot)
 			rowCount = len(rows)
-			view := buildMalwareView(rows, f, sens, time.Now().In(viewerLocation(r)))
-			data.Days, data.Sectors, data.WeeklyCount = view.Days, view.Sectors, view.WeeklyCount
-			linkSectors(data.Sectors, f, link)
+			view := buildMalwareView(rows, f, sens, now)
+			data.show(&view, f, link)
+			// Malware has no week of its own: the chart is the seven days to now.
+			y, m, d := now.Date()
+			data.Chart = falloutChart(view.Days, time.Date(y, m, d-6, 0, 0, 0, 0, now.Location()), now)
 		}
 	}
 	if err := falloutTemplate.Execute(w, data); err != nil {
@@ -362,6 +383,8 @@ func (d *feedPageData) loadPackage(ctx context.Context, args *feedQueryArgs, byp
 	// is the file and the release.
 	for i := range d.Rows {
 		d.Rows[i].Label, d.Rows[i].Tag = d.Rows[i].Filename, d.Rows[i].Version
+		// The tag is the version here, which the filter above already offers.
+		d.Rows[i].BadgeURL = ""
 		d.Rows[i].ShowVerdict = true
 	}
 	d.Package = newPackageView(base, version, all, d.Rows)
@@ -403,6 +426,9 @@ func listURL(path string, f listFilter, feedsOnly bool, week string, sens sensit
 		if v != "" {
 			q.Set(k, v)
 		}
+	}
+	if f.first {
+		q.Set("first", "1")
 	}
 	if feedsOnly {
 		q.Set("feeds", "1")

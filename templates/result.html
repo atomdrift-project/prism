@@ -93,12 +93,12 @@
         }
         a { color: inherit; text-decoration: none; }
         {{template "chromestyle" .}}
-        .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 48px; padding: 32px 48px 40px; max-width: 1440px; margin: 0 auto; }
-        .rail { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; gap: 20px; }
-        .rail-block { display: flex; flex-direction: column; gap: 10px; }
-        /* Rail headings are the sidebar headings of atomdrift.org. */
-        .rail-title { margin: 0; padding-bottom: 5px; border-bottom: 2px solid var(--blue); font-family: var(--display); font-size: 13px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ink-soft); }
-        .compound { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--cream); }
+        .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; padding: 28px 24px 48px; max-width: var(--width); margin: 0 auto; }
+        .rail { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; gap: 28px; }
+        .rail-block { display: flex; flex-direction: column; }
+        /* Rail headings are the section headings of every other page, a size down. */
+        .rail-title { margin: 0; padding-bottom: 7px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 16px; font-weight: 700; letter-spacing: -0.1px; color: var(--ink); }
+        .compound { display: flex; flex-direction: column; gap: 8px; }
         .compound .malecule { width: 100%; height: auto; display: block; }
         .compound-formula { display: flex; flex-direction: column; gap: 3px; }
         .compound > a { font-size: 12.5px; font-weight: 500; color: var(--blue); }
@@ -106,28 +106,29 @@
         .compound-formula .k { font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink-light); }
         .formula { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--ink); word-break: break-all; }
         .prov a.v:hover, .parents a:hover, .id-line a.v:hover, .cites a:hover, .note a:hover { text-decoration: underline; text-underline-offset: 2px; }
-        .prov { display: flex; flex-direction: column; gap: 8px; }
-        .prov div { display: flex; flex-direction: column; gap: 1px; }
-        .prov .k { font-size: 11px; color: var(--ink-light); }
-        .prov .v { font-size: 12.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .prov { display: flex; flex-direction: column; }
+        .prov div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+        .prov .k { flex: none; font-size: 13px; color: var(--ink-soft); }
+        .prov .v { min-width: 0; font-size: 13px; color: var(--ink); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .prov .v.mono { font-family: var(--mono); font-size: 11.5px; }
         .prov a.v { color: var(--blue); }
         .registry-desc { margin: 0; font-size: 14px; color: var(--ink-light); font-style: italic; max-width: 60ch; }
-        .parents { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+        .parents { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; font-size: 13px; }
         .parents a { min-height: 24px; line-height: 24px; color: var(--blue); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
         .head { display: flex; flex-direction: column; gap: 12px; }
         .meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-        .verdict { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--display); font-size: 14px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 3px 10px; border-radius: 4px; color: #fff; background: var(--ink-light); cursor: default; }
-        .verdict sup { font-size: 11px; opacity: 0.9; }
+        .verdict { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--display); font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; color: #fff; background: var(--ink-light); cursor: default; }
+        .verdict sup { font-size: 10px; opacity: 0.9; }
         .verdict.hostile { background: var(--hostile); }
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
         .verdict.dual-use { background: var(--dual-use); color: var(--dual-use-ink); }
-        .eco-badge { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 10.5px; border-radius: 4px; padding: 1px 6px; letter-spacing: 0.3px; color: var(--ink-mid); background: var(--mist); }
+        .eco-badge { font-size: 13px; color: var(--ink-soft); }
+        .eco-badge:hover { color: var(--blue); }
         .meta .faint { font-size: 12.5px; color: var(--ink-light); }
-        .actions { margin-left: auto; display: flex; gap: 8px; }
-        .download-btn, .refresh-btn, .dialog-btn {
+        .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+        .download-btn, .refresh-btn, .report-btn, .dialog-btn {
             display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 16px; border-radius: 8px; min-height: 40px;
             font-family: "Inter", system-ui, sans-serif; font-size: 14px; cursor: pointer; white-space: nowrap; transition: all 0.2s;
         }
@@ -136,8 +137,9 @@
         .download-btn.is-disabled { background: var(--mist); color: var(--ink-light); border-color: var(--rule); cursor: not-allowed; }
         /* Brief confirmation that the filename went to the clipboard alongside the download. */
         .download-btn.is-done { background: var(--benign); border-color: var(--benign); color: #fff; }
-        .refresh-btn { background: var(--paper); color: var(--ink-mid); border: 1px solid var(--field); }
-        .refresh-btn:hover { border-color: var(--blue); }
+        .refresh-btn, .report-btn { background: var(--paper); color: var(--ink-mid); border: 1px solid var(--field); }
+        .refresh-btn:hover, .report-btn:hover { border-color: var(--blue); }
+        .report-btn.is-pending { background: var(--mist); color: var(--ink-light); border-color: var(--rule); }
         .refresh-btn:disabled { color: var(--ink-light); cursor: default; }
         .refresh-btn.is-done { color: var(--benign); border-color: var(--benign); }
         .refresh-btn.is-error { color: var(--hostile); border-color: var(--hostile); }
@@ -156,9 +158,10 @@
         .dialog-btn.is-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
         h1 { margin: 0; font-family: var(--display); font-size: 34px; font-weight: 700; letter-spacing: -0.7px; line-height: 1.1; color: var(--ink); word-break: break-word; }
         .summary { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ink-mid); max-width: 72ch; }
-        .badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
-        .badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--ink); border: 1px solid var(--rule); background: var(--paper); }
-        a.badge:hover { color: var(--ink); border-color: var(--blue); }
+        /* Findings are a ruled list, one to a line: nothing to hunt across. */
+        .badges { display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
+        .badge { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 500; color: var(--ink); }
+        a.badge:hover { color: var(--blue); }
         .crit-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); flex: none; }
         .crit-dot.hostile { background: var(--hostile); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
         .crit-dot.suspicious { background: var(--suspicious); }
@@ -182,7 +185,7 @@
         .crit.hostile { background: var(--hostile); }
         .cites { font-size: 12.5px; color: var(--ink-mid); }
         .cites a, .note a { color: var(--blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-        h2 { margin: 12px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--rule); font-family: var(--display); font-size: 19px; font-weight: 700; letter-spacing: -0.3px; color: var(--ink); }
+        h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); }
         .evidence { display: flex; flex-direction: column; gap: 20px; }
         .region { position: relative; display: flex; flex-direction: column; gap: 8px; padding-left: 18px; }
         .region::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--rule); transition: background 0.15s; }
@@ -291,8 +294,6 @@
             .id-line.formula { display: flex; }
             h1 { font-size: 22px; }
             .summary { font-size: 15px; }
-            .badges { flex-direction: column; align-items: stretch; gap: 6px; }
-            .badge { border: 0; padding: 4px 0; font-size: 14px; border-radius: 0; }
             .ids { gap: 8px; padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
             .id-line { flex-direction: column; gap: 2px; }
             .id-line .k { width: auto; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
@@ -364,6 +365,7 @@
                     {{with .Users}}<span class="faint">{{.}} installs</span>{{end}}
                     <span class="actions">
                         {{with .TakedownURL}}<a class="download-btn" href="{{.}}" aria-label="Takedown notice">Notice</a>{{else}}{{if and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{if .DownloadEnabled}}<a class="download-btn" href="/{{.SHA256}}.dl?t={{.DownloadToken}}" data-basename="{{.Filename}}" aria-label="Download original bytes ({{.Size}}; 400 MB max, 25 per hour per IP). Copies the filename. Shortcut: d" aria-keyshortcuts="d">Download</a>{{else}}<span class="download-btn is-disabled" title="Unavailable until hopper-api reconnects">Download unavailable</span>{{end}}{{end}}{{end}}
+                        {{with .OSSF}}{{if .Pending}}<a class="report-btn is-pending" href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="A pull request is open at OSSF">{{.Label}}</a>{{else}}<a class="report-btn" href="{{.URL}}" rel="nofollow" title="Open a report PR against ossf/malicious-packages">{{.Label}}</a>{{end}}{{end}}
                         {{if .RefreshAllowed}}{{if and .AppealToken (eq .RiskLevel "hostile")}}<span class="appeal-note" id="appeal-note"></span>{{end}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}"{{if and .AppealToken (eq .RiskLevel "hostile")}} aria-haspopup="dialog"{{end}} aria-label="Rescan analysis. Shortcut: r" aria-keyshortcuts="r">Rescan</button>{{end}}
                     </span>
                 </div>

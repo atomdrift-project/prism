@@ -18,8 +18,7 @@ font-style: normal; font-weight: 700; font-display: swap; src:
 url(/static/fonts/oxanium-latin.woff2) format('woff2'); unicode-range:
 U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
 U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
-U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="logo-accent">hash</span>{{else}}lit<span class="logo-accent">mus</span>{{end}}{{end}} {{define
-"tagline"}}{{if isPublic}}An atomdrift project{{else}}Open-source atomic malware analysis{{end}}{{end}} {{define "favicon"}}<link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="logo-accent">hash</span>{{else}}lit<span class="logo-accent">mus</span>{{end}}{{end}} {{define "favicon"}}<link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
     <link rel="alternate icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/static/favicon.svg" />{{end}} {{define "feedicon"}}<svg class="feed-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false"><circle cx="3" cy="13" r="2" fill="currentColor"/><path d="M2 8.2a5.8 5.8 0 0 1 5.8 5.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path d="M2 3.1A10.9 10.9 0 0 1 12.9 14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></svg>{{end}}
 {{- /* The atomdrift mark, as drawn in the atomdrift.org header. */ -}}
@@ -58,9 +57,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{end}}
 {{define "chromestyle"}}
         /* Header and footer, shared by every page so the chrome never drifts
-           between them: one row of brand, search and nav over the atomdrift
-           lime stripe, and atomdrift's carbon footer. The focus ring, skip
-           link and reduced-motion rule match atomdrift.org and the console. */
+           between them: one slim row of brand, search and nav over the
+           atomdrift lime stripe, and atomdrift's carbon footer. The focus
+           ring, skip link and reduced-motion rule match atomdrift.org and the
+           console. */
         :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         .skip { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-weight: 600; text-decoration: none; transform: translateY(-150%); }
@@ -68,31 +68,28 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
         }
-        .topbar { display: flex; align-items: center; gap: 12px 28px; flex-wrap: wrap; padding: 14px max(24px, calc((100% - var(--width)) / 2 + 24px)); background: #ffffff; }
+        .topbar { display: flex; align-items: center; gap: 6px 24px; flex-wrap: wrap; padding: 6px max(24px, calc((100% - var(--width)) / 2 + 24px)); background: #ffffff; }
         .topbar a, .site-footer a { text-decoration: none; }
-        .brand { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--ink); }
+        .brand { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--ink); }
         .brand:hover { color: var(--ink); }
-        .atom-logo { width: 38px; height: 38px; flex: none; }
-        .brand-text { display: flex; flex-direction: column; }
-        .logo { font-family: var(--display); font-weight: 700; font-size: 24px; letter-spacing: -0.5px; line-height: 1; color: var(--ink); white-space: nowrap; }
+        .atom-logo { width: 26px; height: 26px; flex: none; }
+        .logo { font-family: var(--display); font-weight: 700; font-size: 21px; letter-spacing: -0.5px; line-height: 1; color: var(--ink); white-space: nowrap; }
         {{template "wordmarkstyle"}}
-        .logo-tagline { margin-top: 3px; font-size: 13px; letter-spacing: 0.2px; color: var(--ink-soft); white-space: nowrap; }
-        .search-form { flex: 1 1 260px; max-width: 460px; display: flex; align-items: center; gap: 9px; height: 42px; margin: 0; padding: 0 14px; background: #ffffff; border: 1px solid #d4d4d8; border-radius: 8px; color: var(--ink-light); transition: border-color 0.2s, box-shadow 0.2s; }
+        .search-form { flex: 1 1 220px; max-width: 380px; display: flex; align-items: center; gap: 8px; height: 32px; margin: 0; padding: 0 10px; background: #ffffff; border: 1px solid #c4c4cc; border-radius: 8px; color: var(--ink-light); transition: border-color 0.2s, box-shadow 0.2s; }
         .search-form svg { flex: none; }
-        .search-form input { flex: 1; min-width: 0; height: 32px; padding: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-family: var(--mono); font-size: 13px; }
+        .search-form input { flex: 1; min-width: 0; height: 26px; padding: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-family: var(--mono); font-size: 12.5px; }
         .search-form input::-webkit-search-cancel-button { display: none; }
         .search-form input::placeholder { color: var(--ink-light); opacity: 1; }
         .search-form:hover { border-color: #a1a1aa; }
         .search-form:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14); outline: 2px solid transparent; }
-        .site-nav { margin-left: auto; display: flex; align-items: center; gap: 8px 26px; flex-wrap: wrap; font-size: 14px; }
+        .site-nav { margin-left: auto; display: flex; align-items: center; gap: 4px 22px; flex-wrap: wrap; font-size: 14px; }
         /* Every destination reads the same; only the current page is marked. */
-        .site-nav a { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--ink-mid); }
+        .site-nav a { display: inline-flex; align-items: center; min-height: 36px; color: var(--ink-mid); }
         .site-nav a:hover { color: var(--blue); }
         .site-nav a[aria-current] { color: var(--ink); font-weight: 500; box-shadow: inset 0 -2px 0 var(--blue); }
-        .nav-count { font-family: var(--mono); font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 6px; border: 1px solid var(--toxic-border); border-radius: 4px; background: var(--toxic-dim); color: var(--toxic-dark); font-variant-numeric: tabular-nums; }
         /* Upload is the one thing you do here rather than read: it takes the
            lime that atomdrift.org gives Install. */
-        .upload-btn { display: inline-flex; align-items: center; min-height: 38px; padding: 0 16px; border: 1px solid var(--toxic); border-radius: 8px; background: var(--toxic); color: var(--ink); font-weight: 600; font-size: 14px; transition: all 0.2s; }
+        .upload-btn { display: inline-flex; align-items: center; min-height: 30px; padding: 0 14px; border: 1px solid var(--toxic); border-radius: 8px; background: var(--toxic); color: var(--ink); font-weight: 600; font-size: 14px; transition: all 0.2s; }
         label.upload-btn { cursor: pointer; }
         label.upload-btn:hover { background: var(--toxic-muted); border-color: var(--toxic-muted); }
         .upload-btn.is-disabled { background: #ffffff; border-color: var(--rule); color: var(--ink-light); font-weight: 400; cursor: not-allowed; }
@@ -117,18 +114,19 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .site-footer a:hover { color: #ffffff; text-decoration: underline; text-underline-offset: 2px; }
         .footer-build { font-family: var(--mono); font-size: 12px; }
         @media (max-width: 960px) {
-            .topbar { padding: 12px 16px; }
-            .site-nav { gap: 4px 18px; }
+            .topbar { padding: 6px 16px; }
+            .site-nav { gap: 2px 18px; }
             .top-upload-status { max-width: 80vw; white-space: normal; }
             .site-footer { padding: 18px 16px; }
         }
         @media (max-width: 760px) {
-            .search-form { order: 3; flex-basis: 100%; max-width: none; }
-            .logo-tagline { display: none; }
+            .search-form { order: 3; flex-basis: 100%; max-width: none; margin-bottom: 4px; }
         }
 {{end}}
 {{- /* sitestyle is the whole look of a page built from the shared parts:
-       tokens, chrome, cards and the list every index page is made of. */ -}}
+       tokens, chrome, ruled sections and the list every index page is made
+       of. Nothing is framed: a section is a heading over an ink rule, and a
+       row is a line over a hairline. */ -}}
 {{define "sitestyle"}}
         :root {
             {{template "tokens"}}
@@ -139,169 +137,135 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         a { color: inherit; text-decoration: none; }
         a:hover { color: var(--blue); }
         {{template "chromestyle" .}}
-        .page { flex: 1; width: 100%; max-width: var(--width); margin: 0 auto; padding: 40px 24px 56px; display: flex; flex-direction: column; gap: 24px; }
-        .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
-        .page-head > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-        h1 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 36px; letter-spacing: -0.7px; line-height: 1.1; overflow-wrap: anywhere; }
-        .lede { margin: 0; font-size: 16px; color: var(--ink-mid); }
-        .card { background: #ffffff; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
-        .card h2 { margin: 0; padding: 16px 20px 14px; font-family: var(--display); font-weight: 700; font-size: 22px; letter-spacing: -0.3px; }
-        .label { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-soft); }
+        .page { flex: 1; width: 100%; max-width: var(--width); margin: 0 auto; padding: 28px 24px 64px; display: flex; flex-direction: column; gap: 16px; }
+        .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 24px; flex-wrap: wrap; }
+        .page-head > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+        h1 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 30px; letter-spacing: -0.5px; line-height: 1.1; overflow-wrap: anywhere; }
+        .lede { margin: 0; color: var(--ink-soft); }
+        /* A section: its heading sits on an ink rule, its lines on hairlines. */
+        .card { min-width: 0; }
+        .card + .card { margin-top: 14px; }
+        .card h2 { margin: 0; padding-bottom: 9px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: -0.2px; line-height: 1.2; }
+        .label { font-size: 13px; color: var(--ink-soft); }
         .link { color: var(--blue); font-weight: 500; }
         .link:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
-        .counter { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+        .counter { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
         .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--toxic-muted); box-shadow: 0 0 0 4px var(--toxic-dim); }
-        .notice { padding: 12px 20px; border-bottom: 1px solid var(--rule); background: var(--ground); font-size: 13px; color: var(--ink-mid); }
-        .empty { padding: 28px 20px; border-top: 1px solid var(--rule); color: var(--ink-mid); }
+        .notice { padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-mid); }
+        .empty { padding: 28px 0; border-bottom: 1px solid var(--rule); color: var(--ink-mid); }
         /* Two-column fact rows: the API reference, Contributing. */
         .kv { margin: 0; padding: 0; list-style: none; }
-        .kv li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 24px; align-items: baseline; padding: 12px 20px; border-top: 1px solid var(--rule); }
+        .kv li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 24px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--rule); }
         .kv li > :first-child { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
         .kv li > :last-child { color: var(--ink-mid); }
         .kv li a { text-decoration: underline; text-underline-offset: 2px; }
-        .kv.first li:first-child { border-top: 0; }
-        /* The list: one card, a filter bar, a column head, rows, a pager. */
-        .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; min-height: 60px; padding: 8px 20px; border-bottom: 1px solid var(--rule); background: var(--cream); }
-        .legend { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; padding: 7px 20px; border-bottom: 1px solid var(--rule); background: var(--cream); font-size: 12px; color: var(--ink-soft); }
-        .bar + .legend { border-top: 1px solid #efeeec; margin-top: -1px; }
-        .legend-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-        .legend-item svg { flex: none; }
-        .bar-side { margin-left: auto; display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; font-size: 13px; color: var(--ink-mid); }
-        .bar-side a, .bar-side label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
-        .bar-side input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
-        .pills { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-        .pills .label { margin-right: 6px; }
-        .pill { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 999px; background: #ffffff; color: var(--ink-mid); font-family: var(--mono); font-size: 11.5px; transition: border-color 0.2s; }
-        .pill:hover { border-color: var(--blue); color: var(--ink); }
-        .pill[aria-current] { border-color: var(--ink); background: var(--ink); color: var(--toxic); font-weight: 600; }
-        .filter-form { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; margin: 0; }
-        .filter-form .field { display: inline-flex; align-items: center; gap: 8px; }
-        .filter-form select { height: 32px; max-width: 180px; padding: 0 8px; border: 1px solid var(--field); border-radius: 6px; background: #ffffff; color: var(--ink); font-family: var(--mono); font-size: 11.5px; }
-        .scroll { overflow-x: auto; }
-        .list { min-width: 900px; }
-        .list ol { margin: 0; padding: 0; list-style: none; }
-        /* The name takes the room; the reason wraps in what is left. */
-        .cols, .row { display: grid; grid-template-columns: minmax(0, 1.3fr) 96px minmax(0, 1fr) 64px; column-gap: 20px; padding: 10px 20px; }
-        /* Column heads read like the tables on atomdrift.org. */
-        .cols { padding-block: 10px 8px; font-family: var(--display); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--ink-soft); }
-        .cols > :last-child { text-align: right; }
-        .row { align-items: start; border-top: 1px solid var(--rule); transition: background 0.15s, box-shadow 0.15s; }
-        .row:hover { background: var(--cream); box-shadow: inset 3px 0 0 var(--toxic-muted); }
-        .day { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 20px; border-top: 1px solid var(--rule); background: var(--mist); }
-        .day h2 { margin: 0; padding: 0; font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ink-soft); }
-        .day span { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
-        .row-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-        .row-name, .row-hash { min-width: 0; display: flex; align-items: center; gap: 7px; }
-        .row-name svg, .row-hash svg { flex: none; }
-        .first-badge { flex: none; padding: 0 5px; border: 1px solid var(--toxic-border); border-radius: 4px; background: var(--toxic-dim); color: var(--toxic-dark); font-family: var(--mono); font-size: 10.5px; font-weight: 600; line-height: 1.5; letter-spacing: 0.02em; white-space: nowrap; }
-        .file-link { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); overflow-wrap: anywhere; }
-        .file-link:hover, .file-link:hover .nm { text-decoration: underline; text-underline-offset: 2px; }
-        /* One line: a long name gives up its middle, keeping version and extension. */
-        .row-name .file-link { display: flex; overflow-wrap: normal; white-space: nowrap; }
+        /* A list's controls: one unboxed line of menus, with its facts at the right. */
+        .bar { display: flex; align-items: center; gap: 10px 20px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 13px; }
+        .bar-side { margin-left: auto; display: inline-flex; align-items: center; gap: 6px 20px; flex-wrap: wrap; color: var(--ink-soft); }
+        .bar-side label { display: inline-flex; align-items: center; gap: 7px; }
+        .bar-side input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
+        .bar-side b { color: var(--ink); font-weight: 500; }
+        .filter-form { display: contents; }
+        .field { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); }
+        .field select { height: 30px; max-width: 220px; padding: 0 6px; border: 1px solid var(--field); border-radius: 6px; background: #ffffff; color: var(--ink); font: inherit; font-size: 13px; }
+        .pills { min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .pills .label { margin-right: 2px; }
+        .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-soft); font-size: 12px; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
+        .pill:hover { border-color: var(--blue); color: var(--blue); }
+        .pill[aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 500; }
+        /* What was seen here first: a quieter link than the count beside it. */
+        .firsts { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 12.5px; white-space: nowrap; }
+        .firsts::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--toxic); box-shadow: inset 0 0 0 1px var(--toxic-muted); }
+        .firsts:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+        .firsts[aria-current] { color: var(--ink); font-weight: 500; }
+        /* The list. A row is a line: when, what, why, where from, and the
+           file's whole hash under its name. Nothing wraps; what does not fit
+           gives way to an ellipsis, and the hash never leaves its column. */
+        .list { margin: 0; padding: 0; list-style: none; }
+        .row { display: grid; grid-template-columns: 44px minmax(0, max(34%, 372px)) minmax(0, 1fr) auto; grid-template-areas: "t n d e" ". h . ."; align-items: center; column-gap: 16px; row-gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+        .row-when { grid-area: t; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+        .row.is-fresh > .row-when { color: var(--ink); font-weight: 600; }
+        .row-name { grid-area: n; min-width: 0; display: flex; align-items: center; gap: 8px; }
+        .row-name svg { flex: none; }
+        .file-link { min-width: 0; display: flex; color: var(--blue); font-weight: 600; white-space: nowrap; }
+        .file-link:hover, .row:hover > .row-name .file-link { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+        /* A long name gives up its middle, keeping version and extension. */
         .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .nm-tail { flex: none; white-space: pre; }
+        .row-ver { flex: 0 999 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); white-space: nowrap; }
         .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
-        .row-hashes { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-        a.file-sha:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
-        .file-chip-more { font-family: var(--mono); font-size: 11px; color: var(--blue); }
-        a.file-chip-more:hover { text-decoration: underline; text-underline-offset: 2px; }
-        .file-sha { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-light); }
-        button.file-sha { max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: copy; }
+        .first-badge { flex: none; display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; white-space: nowrap; }
+        .row-hashes { grid-area: h; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+        .row-hash { min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+        .file-sha { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-light); font-family: var(--mono); font-size: 9px; font-weight: 400; line-height: 13px; text-align: left; overflow-wrap: anywhere; }
+        button.file-sha { cursor: copy; }
+        .file-sha:hover { color: var(--ink); }
+        a.file-sha:hover { text-decoration: underline; text-underline-offset: 2px; }
         .file-sha.copied { color: var(--toxic-dark); }
-        .installs { flex: none; font-family: var(--mono); font-size: 11px; color: var(--ink); white-space: nowrap; }
-        .row-eco { min-width: 0; padding-top: 2px; }
-        .row-eco .eco-badge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
-        .eco-badge { font-family: var(--mono); font-size: 11px; letter-spacing: 0.3px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; color: #52525b; background: #f5f5f5; }
-        .eco-red { color: #991b1b; background: #fdecec; }
-        .eco-rose { color: #9f1239; background: #feecf0; }
-        .eco-orange { color: #9a3412; background: #feeee5; }
-        .eco-yellow { color: #854d0e; background: #fcf4de; }
-        .eco-brown { color: #78350f; background: #f6ede1; }
-        .eco-green { color: #166534; background: #e9f9ef; }
-        .eco-cyan { color: #155e75; background: #e6f8fb; }
-        .eco-blue { color: #1e40af; background: #ebf2fe; }
-        .eco-indigo { color: #3730a3; background: #efeffe; }
-        .eco-purple { color: #6b21a8; background: #f6eefe; }
-        .row-desc { min-width: 0; padding-top: 1px; color: var(--ink-mid); overflow-wrap: anywhere; }
-        .row-desc .why { display: block; }
-        .row-desc .why::first-letter { text-transform: uppercase; }
-        .crit { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ink-light); }
-        .crit.benign { background: var(--benign); }
-        .crit.dual-use { background: var(--dual-use); }
-        .crit.suspicious { background: #ea580c; }
-        .crit.hostile { background: var(--hostile); }
+        .file-chip-more, .installs { flex: none; font-family: var(--mono); font-size: 9px; line-height: 13px; color: var(--ink-soft); white-space: nowrap; }
+        a.file-chip-more { color: var(--blue); }
+        a.file-chip-more:hover { text-decoration: underline; text-underline-offset: 2px; }
+        .row-desc { grid-area: d; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; font-size: 13px; color: var(--ink-mid); white-space: nowrap; }
+        .row:hover > .row-desc { color: var(--ink); }
+        .row-desc .why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         /* Traits read as a sentence, not as chips. A linked one is a dependency. */
+        .why-chip { flex: none; }
         .why-chip + .why-chip::before { content: ", "; }
         a.why-chip { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
         /* Review: the Fallout bars a row fails. */
-        .misses { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
-        .miss { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 4px; color: #9a3412; background: #feeee5; white-space: nowrap; }
-        .row-when { padding-top: 2px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+        .misses { flex: none; display: flex; gap: 4px; }
+        .miss { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; font-size: 11.5px; color: #9a3412; background: #feeee5; white-space: nowrap; }
+        /* Where a file came from: its marketplace, in its ecosystem's colour,
+           so one ecosystem's marketplaces read as one hue down a list. A
+           linked tag narrows the list to what it names. */
+        .row-eco { grid-area: e; min-width: 0; text-align: right; white-space: nowrap; }
+        .eco-badge { display: inline-block; max-width: 100%; height: 17px; padding: 0 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; font-size: 11.5px; font-weight: 500; line-height: 17px; white-space: nowrap; color: var(--eco, #52525b); background: var(--eco-bg, #f5f5f5); }
+        a.eco-badge:hover { color: var(--eco, #52525b); box-shadow: inset 0 0 0 1px currentColor; }
+        .eco-red { --eco: #991b1b; --eco-bg: #fdecec; }
+        .eco-rose { --eco: #9f1239; --eco-bg: #feecf0; }
+        .eco-orange { --eco: #9a3412; --eco-bg: #feeee5; }
+        .eco-yellow { --eco: #854d0e; --eco-bg: #fcf4de; }
+        .eco-brown { --eco: #78350f; --eco-bg: #f6ede1; }
+        .eco-green { --eco: #166534; --eco-bg: #e9f9ef; }
+        .eco-cyan { --eco: #155e75; --eco-bg: #e6f8fb; }
+        .eco-blue { --eco: #1e40af; --eco-bg: #ebf2fe; }
+        .eco-indigo { --eco: #3730a3; --eco-bg: #efeffe; }
+        .eco-purple { --eco: #6b21a8; --eco-bg: #f6eefe; }
+        /* A verdict, on a list that mixes them: benign is a ring, the rest fill. */
+        .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
+        .crit.benign { background: none; box-shadow: inset 0 0 0 1.5px var(--benign); }
+        .crit.dual-use { background: var(--dual-use); }
+        .crit.suspicious { background: #ea580c; }
+        .crit.hostile { background: var(--hostile); }
         /* A thread is one row for a run of catches. Its chip counts them: the
            versions of one package, or the names that behave like it. */
-        .thread-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-mid); font-family: var(--mono); font-size: 11px; font-weight: 400; line-height: 1.7; white-space: nowrap; }
-        .thread-since { display: block; font-size: 11px; font-weight: 400; color: var(--ink-light); }
-        .pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; min-height: 52px; padding: 4px 20px; border-top: 1px solid var(--rule); font-size: 13px; }
-        .pager a { display: inline-flex; align-items: center; min-height: 44px; color: var(--blue); font-weight: 500; }
+        .thread-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-soft); font-size: 12px; font-weight: 400; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
+        .thread-since { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+        .pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 8px; font-size: 13px; }
+        .pager a { display: inline-flex; align-items: center; min-height: 36px; color: var(--blue); font-weight: 500; }
         .pager a:hover { text-decoration: underline; text-underline-offset: 2px; }
         .pager .off { color: var(--ink-light); }
         .pager .mid { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
-        /* Sensitivity: a 0–9 meter that fills to the chosen level. */
-        .sens { position: relative; }
-        .sens summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--field); border-radius: 8px; background: #ffffff; color: var(--ink-mid); font-size: 13px; cursor: pointer; list-style: none; user-select: none; transition: border-color 0.2s; }
-        .sens summary::-webkit-details-marker { display: none; }
-        .sens summary::after { content: ""; width: 6px; height: 6px; margin: -3px 0 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform 0.2s, margin 0.2s; }
-        .sens[open] summary::after { margin-top: 3px; transform: rotate(-135deg); }
-        .sens summary:hover, .sens[open] summary { border-color: var(--ink-light); color: var(--ink); }
-        .sens summary b { font-family: var(--mono); font-weight: 600; color: var(--ink); }
-        .sens-pop { position: absolute; z-index: 10; right: 0; top: calc(100% + 6px); padding: 14px; border: 1px solid var(--rule); border-radius: 8px; background: #ffffff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); }
-        .sens-meter { display: flex; gap: 3px; }
-        .sens-meter a { display: grid; place-items: center; width: 28px; height: 32px; border: 1px solid var(--rule); border-radius: 4px; background: #ffffff; color: var(--ink-soft); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; transition: border-color 0.2s; }
-        .sens-meter a.lit { border-color: var(--toxic-border); background: var(--toxic-dim); color: var(--toxic-dark); }
-        .sens-meter a:hover { border-color: var(--blue); color: var(--ink); }
-        .sens-meter a[aria-current] { border-color: var(--ink); background: var(--ink); color: var(--toxic); font-weight: 600; }
-        .sens-ends { display: flex; justify-content: space-between; margin-top: 8px; }
         @media (max-width: 960px) {
-            .page { padding: 24px 16px 40px; }
-            h1 { font-size: 30px; }
+            .page { padding: 20px 16px 40px; }
+            h1 { font-size: 26px; }
             .kv li { grid-template-columns: 1fr; row-gap: 4px; }
         }
-        /* A phone, or a desktop at 200% zoom: rows stack instead of scrolling sideways. */
+        /* A phone, or a desktop at 200% zoom: the reason and the hash drop
+           under the name, and the hash wraps before it is cut. */
         @media (max-width: 760px) {
-            .list { min-width: 0; }
-            .cols { display: none; }
-            .row { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
-            .row-when { text-align: left; }
-            /* The menu spans the page head, wherever its button wraps to. */
-            .page-head { position: relative; }
-            .sens { position: static; }
-            .sens-pop { left: 0; }
-            .sens-meter a { flex: 1; width: auto; }
+            .row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "t n e" ". d d" ". h h"; }
+            .bar-side { margin-left: 0; }
         }
 {{end}}
 {{- /* The header: brand, search, nav. Dot is a chrome. */ -}}
-{{- /* The sensitivity menu over a []sensStep: a disclosure, so it works without script. */ -}}
-{{define "sensmenu"}}
-            <details class="sens">
-                <summary>{{range .}}{{if .Active}}Sensitivity <b>{{.Level}}</b>{{end}}{{end}}</summary>
-                <div class="sens-pop">
-                    <nav class="sens-meter" aria-label="Sensitivity">
-                        {{range .}}<a href="{{.URL}}"{{if .Lit}} class="lit"{{end}}{{if .Active}} aria-current="true"{{end}}>{{.Level}}</a>{{end}}
-                    </nav>
-                    <div class="sens-ends label" aria-hidden="true"><span>Fewer</span><span>More</span></div>
-                </div>
-            </details>
-{{end}}
 {{define "skip"}}<a class="skip" href="#main">Skip to content</a>{{end}}
 {{define "topbar"}}
     {{template "skip"}}
     <header class="topbar">
         <a href="/" class="brand" aria-label="{{if isPublic}}OpenHash{{else}}litmus{{end}} home">
             {{template "atom"}}
-            <span class="brand-text">
-                <span class="logo">{{template "wordmark"}}</span>
-                <span class="logo-tagline">{{template "tagline"}}</span>
-            </span>
+            <span class="logo">{{template "wordmark"}}</span>
         </a>
         {{if not .Home}}{{template "searchform" .}}{{end}}
         {{template "sitenav" .}}
@@ -310,7 +274,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{end}}
 {{define "sitenav"}}
         <nav class="site-nav" aria-label="Site">
-            <a href="/fallout"{{if eq .Nav "fallout"}} aria-current="page"{{end}}>Fallout{{if .FalloutCount}} <span class="nav-count" title="Supply-chain attacks this week"><span class="sr-only">this week: </span>{{.FalloutCount}}</span>{{end}}</a>
+            <a href="/fallout"{{if eq .Nav "fallout"}} aria-current="page"{{end}}>Fallout</a>
             <a href="/malware"{{if eq .Nav "malware"}} aria-current="page"{{end}}>Malware</a>
             <a href="/firehose"{{if eq .Nav "firehose"}} aria-current="page"{{end}}>Firehose</a>
             <a href="/api"{{if eq .Nav "api"}} aria-current="page"{{end}}>API</a>
@@ -329,27 +293,19 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{end}}
 {{define "searchform"}}
             <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
                 <input type="search" name="q" id="search-input" value="{{.Query}}" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" aria-label="Search: sha256 or purl, filename or filter" />
             </form>
 {{end}}
 {{define "sighted"}}<svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><title>Sighted by an external threat feed</title><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg>{{end}}
-{{- /* First-seen-here badge for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
+{{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}<span class="first-badge" title="{{.FirstSeenTip}}">1st<span class="sr-only"> seen here</span></span>{{end}}
 {{- /* A review's ruling beside a row's name: a green check for confirmed verdicts. Dot is a feedRow. */ -}}
 {{define "reviewed"}}{{if .ReviewedBad}}<svg role="img" aria-label="Confirmed: malicious" viewBox="0 0 16 16" width="14" height="14"><title>Confirmed malicious</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if .ReviewedGood}}<svg role="img" aria-label="Confirmed: benign" viewBox="0 0 16 16" width="14" height="14"><title>Confirmed benign</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}{{end}}
 {{- /* One status mark beside a row's name, in priority order: first seen here,
-       confirmed verdict (green check), else sighted by an external feed. */ -}}
+       confirmed verdict (green check), else sighted by an external feed. Each
+       says what it is in its title. */ -}}
 {{define "rowmark"}}{{if .FirstSeenHere}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
-{{- /* Key for the single status mark beside a row's name. */ -}}
-{{define "marklegend"}}
-            <div class="legend" aria-label="Row status key">
-                <span class="label">Key</span>
-                <span class="legend-item"><span class="first-badge" aria-hidden="true">1st</span> First seen here</span>
-                <span class="legend-item"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Confirmed</span>
-                <span class="legend-item"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg> Sighted elsewhere</span>
-            </div>
-{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}
@@ -360,36 +316,36 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{- end -}}
 {{- /* A verdict as a coloured dot before a row's name. Dot is the verdict, or "". */ -}}
 {{define "crit"}}{{with .}}<span class="crit {{.}}" title="{{.}}"><span class="sr-only">{{.}}: </span></span>{{end}}{{end}}
-{{- /* The parts of a row, shared by a list's rows and a thread's. Dot is a
-       feedRow, or something that embeds one. rowname is the link to the file's
-       page and its one status mark; a file with no name goes by its short
-       hash, so every row reads alike. */ -}}
-{{define "rowname"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{end}}
+{{- /* The parts of a row, shared by a list's rows, a thread's and the home
+       page's. Dot is a feedRow, or something that embeds one. rowname is the
+       link to the file's page, its version in grey beside it, and its one
+       status mark; a file with no name goes by its short hash, so every row
+       reads alike. */ -}}
+{{define "rowname"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .Lead}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{with .Ver}}<span class="row-ver">{{.}}</span>{{end}}{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{end}}
+{{- /* Every hash of the row, whole: one file's copies on a click, a
+       release's several each lead to their own page. */ -}}
 {{define "rowhashes"}}
-                            {{- if .Artifacts}}
-                            <span class="row-hashes">{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}</span>
-                            {{- else}}
-                            <span class="row-hash">
-                                <button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>
-                                {{with .Users}}<span class="installs">{{.}} installs</span>{{end}}
-                            </span>
-                            {{- end}}
+                        <span class="row-hashes">
+                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
+                            {{- else}}<span class="row-hash"><button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{with .Users}}<span class="installs">{{.}} installs</span>{{end}}</span>
+                            {{- end -}}
+                        </span>
 {{end}}
 {{define "rowdesc"}}
                             {{- with .Misses}}<span class="misses"><span class="sr-only">Missed Fallout: </span>{{range .}}<span class="miss">{{.}}</span>{{end}}</span>{{end -}}
-                            {{- with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end -}}
+                            {{- with .Reason}}<span class="why">{{.}}</span>{{end -}}
                             {{- range .FallbackTraits}}{{template "why-chip" .}}{{end -}}
 {{end}}
+{{- /* The row's tag: where it came from. Linked, it narrows the list to that. */ -}}
+{{define "rowbadge"}}{{with .Badge}}{{if $.BadgeURL}}<a class="eco-badge eco-{{$.BadgeColor}}" href="{{$.BadgeURL}}" title="Show only {{.}}">{{.}}</a>{{else}}<span class="eco-badge eco-{{$.BadgeColor}}">{{.}}</span>{{end}}{{end}}{{end}}
 {{- /* One row of a list. Dot is a feedRow, or something that embeds one. */ -}}
 {{define "listrow"}}
                     <li class="row{{if .Fresh}} is-fresh{{end}}">
-                        <span class="row-id">
-                            <span class="row-name">{{template "rowname" .}}</span>
-                            {{- template "rowhashes" .}}
-                        </span>
-                        <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
-                        <span class="row-desc">{{template "rowdesc" .}}</span>
                         <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
+                        <span class="row-name">{{template "rowname" .}}</span>
+                        <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span>
+                        <span class="row-eco">{{template "rowbadge" .}}</span>
+                        {{- template "rowhashes" .}}
                     </li>
 {{end}}
 {{define "banner"}}{{end}} {{define "footer"}}

@@ -5,7 +5,7 @@ help:
 	@echo "  make build                  Build the prism binary"
 	@echo "  make lint                   Run golangci-lint"
 	@echo "  make test                   Run tests"
-	@echo "  make run                    Run locally (requires cleave in PATH)"
+	@echo "  make run                    Run locally against the hopper master (requires cleave in PATH, ~/.pgpass)"
 	@echo "  make dev                    Run locally against PRODUCTION hopper-db + hopper-api"
 	@echo "  make dev-watch              Like 'dev' but auto-rebuilds/restarts on changes (needs air)"
 	@echo "  make clean                  Clean build artifacts"
@@ -37,8 +37,13 @@ test:
 integration:
 	go test -tags integration -timeout 10m -v -run TestIntegration .
 
+# The hopper master. Its password comes from ~/.pgpass (chmod 600), never from here.
+MASTER_DSN := postgres://hopper@hopper-db:5432/hopper?sslmode=disable&application_name=prism
+
+# Reads come from the hopper master, not the replica prism defaults to.
+# Requires "hopper-db" resolvable and its line in ~/.pgpass. LIVE prod data.
 run: build
-	PORT=8080 CLEAVE_PATH=cleave ./prism
+	PORT=8080 HOPPER_DSN='$(MASTER_DSN)' PGPASSFILE=$(HOME)/.pgpass CLEAVE_PATH=cleave ./prism
 
 # Local dev pointed at PRODUCTION hopper: reads come from hopper-db, analysis
 # publishes go to hopper-api. Requires:
@@ -49,7 +54,7 @@ run: build
 DEV_PORT ?= 8080
 DEV_ENV := \
 	PORT=$(DEV_PORT) \
-	HOPPER_DSN='postgres://hopper@hopper-db:5432/hopper?sslmode=disable' \
+	HOPPER_DSN='$(MASTER_DSN)' \
 	HOPPER_API_ADDR=hopper-api:8081 \
 	PGPASSFILE=$(HOME)/.pgpass \
 	PRISM_CSRF_KEY=local-dev-csrf-key-not-a-secret-0123456789 \

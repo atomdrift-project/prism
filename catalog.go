@@ -781,7 +781,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 			feeds = append(feeds, feed)
 		}
 	}
-	return feedRow{
+	row := feedRow{
 		SHA256:         sha,
 		SHA256Short:    shortSHA(sha),
 		Filename:       filename,
@@ -795,7 +795,6 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		Source:         r.Source,
 		Feed:           r.Feed,
 		Ecosystem:      eco,
-		EcosystemURL:   ecosystemURL(eco),
 		Sources:        sources,
 		Feeds:          feeds,
 		Package:        purlPackageName(r.Name, nil),
@@ -821,7 +820,10 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		AnalyzedAt:     r.CreatedAt,
 		AnalyzedDate:   feedDate(r.CreatedAt, now),
 		TimeAgo:        timeAgo(now.Sub(r.CreatedAt)),
+		Fresh:          now.Sub(r.CreatedAt) < freshAge,
 	}
+	row.BadgeURL = badgeURL(&row, listFilter{}, firehoseURL)
+	return row
 }
 
 // rowBlurb is what a row says when the LLM gave no rationale: what the

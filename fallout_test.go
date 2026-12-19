@@ -47,7 +47,6 @@ func templateFuncsForTest() template.FuncMap {
 			}
 			return *p
 		},
-		"ecoColor":     func(string) string { return "slate" },
 		"chromaCSS":    func() template.CSS { return "" },
 		"roundedCount": roundedCount,
 		"formulaTiers": formulaTiers,
@@ -125,8 +124,8 @@ func TestBuildFalloutViewThreads(t *testing.T) {
 		t.Fatalf("days = %d, want 2", len(view.Days))
 	}
 	today := view.Days[0]
-	if today.Label != "TODAY" {
-		t.Errorf("first band label = %q, want TODAY", today.Label)
+	if today.Label != "Today" {
+		t.Errorf("first band label = %q, want Today", today.Label)
 	}
 	if len(today.Rows) != 2 {
 		t.Fatalf("today rows = %d, want 2 (thread + aur single)", len(today.Rows))
@@ -151,7 +150,7 @@ func TestBuildFalloutViewThreads(t *testing.T) {
 	if single := today.Rows[1]; single.Ecosystem != "aur" || single.IsThread() {
 		t.Errorf("second row must be the aur single, got %q (thread=%v)", single.Ecosystem, single.IsThread())
 	}
-	if view.Days[1].Label != "YESTERDAY" {
+	if view.Days[1].Label != "Yesterday" {
 		t.Errorf("second band label = %q, want YESTERDAY", view.Days[1].Label)
 	}
 
@@ -481,8 +480,8 @@ func TestBuildFalloutViewViewerZone(t *testing.T) {
 		t.Fatalf("bands = %d, want 1: both catches happened on the reader's Friday", len(view.Days))
 	}
 	band := view.Days[0]
-	if band.Label != "TODAY" {
-		t.Errorf("band label = %q, want TODAY: it is still Friday in New York", band.Label)
+	if band.Label != "Today" {
+		t.Errorf("band label = %q, want Today: it is still Friday in New York", band.Label)
 	}
 	if band.Date != "Fri 14 Aug" {
 		t.Errorf("band date = %q, want Fri 14 Aug", band.Date)
@@ -492,7 +491,7 @@ func TestBuildFalloutViewViewerZone(t *testing.T) {
 	}
 
 	// The same instant read in UTC is what the reader was complaining about.
-	if utc := falloutTestView(rows, utcNow, ""); len(utc.Days) != 2 || utc.Days[1].Label != "YESTERDAY" {
+	if utc := falloutTestView(rows, utcNow, ""); len(utc.Days) != 2 || utc.Days[1].Label != "Yesterday" {
 		t.Errorf("UTC view = %d bands (second %q), want 2 with YESTERDAY — the behavior this fix replaces",
 			len(utc.Days), utc.Days[len(utc.Days)-1].Label)
 	}
@@ -740,18 +739,14 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		feedRow: single,
 	}}
 	day := falloutDay{
-		Label:       "TODAY",
-		Summary:     "24 packages · 24 catches",
-		ID:          "day-2026-08-04",
-		Date:        "Tue 4 Aug",
-		EcoBarLabel: "Ecosystem mix: javascript 23, shell 1",
-		EcoBar: []falloutEcoSeg{
-			{Ecosystem: "javascript", Color: "yellow", Count: 23, X: 0, W: 958},
-			{Ecosystem: "shell", Color: "slate", Count: 1, X: 958, W: 42},
-		},
-		Count: 24,
-		Today: true,
-		Rows:  rows,
+		Label:   "Today",
+		Summary: "24 packages · 24 catches",
+		ID:      "day-2026-08-04",
+		Date:    "Tue 4 Aug",
+		Count:   24,
+		First:   3,
+		Today:   true,
+		Rows:    rows,
 	}
 	data := falloutPageData{
 		Heading:       "Fallout",
@@ -761,6 +756,10 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		HasHopper:     true,
 		CurrentWeek:   true,
 		WeeklyCount:   47,
+		ShownCount:    47,
+		FirstCount:    3,
+		FirstURL:      "/fallout?first=1",
+		Chart:         falloutChart([]falloutDay{{ID: "day-2026-08-04", Summary: "24 packages · 24 catches", Count: 24, day: "2026-08-04"}}, falloutWeekStart(falloutTestNow), falloutTestNow),
 		WindowLabel:   "this week",
 		MeterSegs:     []bool{true, true, false, false, false, false},
 		AllSectorsURL: "/fallout",
@@ -785,13 +784,16 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`<h1>Fallout</h1>`,
 		`<p class="lede">Supply-chain attacks.</p>`,
 		// A thread is one row over its catches, in a single row's grammar: a
-		// linked name, then the chip that counts what it folds. It starts shut.
-		`<details class="thread">`,
+		// linked name, then the chip that counts what it folds. It starts open:
+		// what a reader needs is not kept behind another click.
+		`<details class="thread" open>`,
 		`<span class="thread-chip" title="23 catches under 23 names that behave alike">&#43;22 lookalikes</span>`,
 		`<span class="thread-since">since Mon</span>`,
-		// Opened, it lists every catch with its whole hash, offers the search
-		// for its shape, and copies the lot.
+		// It lists every catch with its whole hash, lookalikes gathered under
+		// their package's name, offers the search for its shape, and copies
+		// the lot.
 		`<li class="row member">`,
+		`<span class="member-pkg" title="solana-web3-utilz">solana-web3-utilz</span>`,
 		`aria-label="Copy ` + testSHARow + `">` + testSHARow + `</button>`,
 		`<a class="hunt" href="/firehose?mol=O%28CCa%29"`,
 		`<span class="hunt-ask">Find every file that behaves like this</span>`,
@@ -800,15 +802,18 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`href="/` + testSHAHero + `"`,
 		`href="/` + testSHARow + `"`,
 		`href="/` + testSHABare + `"`,
-		`<span>Package</span><span>Ecosystem</span>`,
-		"/fallout?ecosystem=npm",
-		// The day head links to itself, so a day can be cited, and renders as its own card.
-		`class="card day-card is-today" id="day-2026-08-04"`,
-		`href="#day-2026-08-04">TODAY</a>`,
+		// The ecosystem menu: every sector, each choice its own address.
+		`<option value="/fallout" selected>All ecosystems (47)</option>`,
+		`<option value="/fallout?ecosystem=npm">npm (24)</option>`,
+		`<b>47 this week</b>`,
+		`<a class="firsts" href="/fallout?first=1" title="Only what OpenHash saw before any other feed">3 first discoveries</a>`,
+		// The week as bars, today's linked to its band.
+		`<a class="chart-day is-today" href="#day-2026-08-04" title="Tue 4 Aug: 24 packages · 24 catches">`,
+		// The day head links to itself, so a day can be cited.
+		`class="day-band" id="day-2026-08-04"`,
+		`href="#day-2026-08-04">Today</a>`,
 		`class="day-date">Tue 4 Aug</span>`,
 		`class="day-stats">24 packages · 24 catches</span>`,
-		`class="eco-bar"`,
-		`class="eco-fill-yellow"`,
 		`class="row is-fresh"`,
 		// The week nav: a link back through the archive, and no forward link
 		// on the week in progress.
@@ -831,7 +836,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		}
 	}
 	// Fallout has no sightings toggle, and nothing of the waves it once drew.
-	for _, unwanted := range []string{`id="feeds-filter"`, "wave", `<details class="thread" open`} {
+	for _, unwanted := range []string{`id="feeds-filter"`, "wave"} {
 		if strings.Contains(html, unwanted) {
 			t.Errorf("rendered fallout page has %q", unwanted)
 		}
@@ -847,25 +852,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	}
 }
 
-func TestFalloutEcoBarAndSummary(t *testing.T) {
-	rows := make([]feedRow, 0, 143)
-	for range 142 {
-		rows = append(rows, feedRow{Ecosystem: "javascript"})
-	}
-	rows = append(rows, feedRow{Ecosystem: "github"})
-	segs, label := falloutEcoBar(rows)
-	if len(segs) != 2 {
-		t.Fatalf("segs len = %d, want 2", len(segs))
-	}
-	if segs[0].Ecosystem != "javascript" || segs[0].Color != "yellow" || segs[1].Ecosystem != "github" || segs[1].Color != "slate" {
-		t.Errorf("unexpected eco order/colors: %+v", segs)
-	}
-	if segs[0].X != 0 || segs[1].X != segs[0].W || segs[0].W+segs[1].W != falloutEcoBarWidth || segs[1].W < 8 {
-		t.Errorf("eco bar geometry wrong: %+v", segs)
-	}
-	if label != "Ecosystem mix: javascript 142, github 1" {
-		t.Errorf("label = %q", label)
-	}
+func TestFalloutDaySummary(t *testing.T) {
 	// Packages lead only when threads fold several catches of one.
 	if got := falloutDaySummary(9, 9); got != "9 catches" {
 		t.Errorf("summary(9,9) = %q", got)
@@ -1052,7 +1039,7 @@ func TestBuildFalloutViewArchiveWeek(t *testing.T) {
 	if len(view.Days) != 1 {
 		t.Fatalf("bands = %d, want 1", len(view.Days))
 	}
-	if got := view.Days[0].Label; got != "MONDAY" {
+	if got := view.Days[0].Label; got != "Monday" {
 		t.Errorf("archive band label = %q, want the weekday — TODAY belongs to the live week", got)
 	}
 	if len(view.Sectors) != 1 || view.Sectors[0].Ecosystem != "pypi" {
