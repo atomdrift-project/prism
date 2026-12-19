@@ -336,8 +336,8 @@ func (rl *rateLimiter) limit(next http.Handler) http.Handler {
 //   - / (homepage): pre-cached and commonly probed by uptime monitors, which
 //     would treat a 2s tarpit as downtime.
 //   - *.atom: Atom feeds fetched by RSS/Atom readers with tight timeouts.
-//   - *.json, /api/*, and content-negotiated /{sha256} without Accept: text/html:
-//     machine-readable JSON API endpoints meant for scripts and CLI tools.
+//   - *.json and content-negotiated /{sha256} without Accept: text/html:
+//     the machine-readable JSON lookup, meant for scripts and CLI tools.
 //   - /_/signin, /_/auth, and non-GET/HEAD requests: interactive flows and
 //     JS POST actions that legitimately send non-navigate Fetch Metadata.
 func botControlExempt(r *http.Request) bool {
@@ -348,7 +348,7 @@ func botControlExempt(r *http.Request) bool {
 	if p == "/" || p == "/_/signin" || p == "/_/auth" {
 		return true
 	}
-	if strings.HasSuffix(p, ".atom") || strings.HasSuffix(p, ".json") || strings.HasPrefix(p, "/api/") {
+	if strings.HasSuffix(p, ".atom") || strings.HasSuffix(p, ".json") {
 		return true
 	}
 	// Content-negotiated GET /{sha256}: non-HTML callers receive the JSON

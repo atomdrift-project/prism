@@ -2701,10 +2701,10 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /review", handleReview)
 	mux.HandleFunc("GET /api", handleAPI)
 	mux.HandleFunc("GET /contributing", handleContributing)
-	mux.HandleFunc("GET /fallout.json", handleFalloutJSON)
-	mux.HandleFunc("GET /api/fallout", handleFalloutJSON)
-	mux.HandleFunc("GET /malware.atom", handleMalwareAtom)
-	mux.HandleFunc("GET /fallout.atom", handleFalloutAtom)
+	mux.HandleFunc("GET "+malwareFeed.Path, handleMalwareAtom(malwareFeed))
+	mux.HandleFunc("GET "+falloutFeed.Path, handleFalloutAtom(falloutFeed, 2))
+	mux.HandleFunc("GET "+malwareFeedV1.Path, handleMalwareAtom(malwareFeedV1))
+	mux.HandleFunc("GET "+falloutFeedV1.Path, handleFalloutAtom(falloutFeedV1, 1))
 	mux.HandleFunc("GET /feed.atom", handleLegacyAtom)
 	mux.HandleFunc("POST /upload", handleUpload)
 	mux.HandleFunc("GET /file/{sha256}", handleLegacyFile)
@@ -5009,15 +5009,15 @@ func purlDisplayString(purl string) string {
 }
 
 // purlDisplay renders the full versioned Package URL for the result page:
-// hopper's version-less PURLBase with "@"+Version appended when a version is
+// hopper's version-less PURLBase pinned to Version when a version is
 // known, converted to the UI spelling by purlDisplayString. Empty when the
 // sample has no PURLBase (uploads, ecosystems without a defined PURL type), so
 // callers can hide the row.
 func purlDisplay(res *storedResult) string {
-	if res.PURLBase == "" || res.Version == "" {
-		return purlDisplayString(res.PURLBase)
+	if res.PURLBase == "" {
+		return ""
 	}
-	return purlDisplayString(res.PURLBase) + "@" + res.Version
+	return purlDisplayString(purlWithVersion(res.PURLBase, res.Version))
 }
 
 // purlIndexURL is the version-index link behind the hero's Package row: the
@@ -6509,9 +6509,7 @@ const robotsTxt = `User-agent: *
 Allow: /fallout?week=
 Disallow: /*?
 Disallow: /_/
-Disallow: /api/
 Disallow: /file/
-Disallow: /fallout.json
 `
 
 func handleRobots(w http.ResponseWriter, _ *http.Request) {

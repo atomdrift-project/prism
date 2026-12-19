@@ -32,7 +32,7 @@
     <meta property="og:description" content="Supply-chain attacks." />
     <meta name="description" content="Supply-chain attacks." />
     <meta name="twitter:card" content="summary" />
-    <link rel="alternate" type="application/atom+xml" title="OpenHash: Fallout" href="/fallout.atom" />
+    <link rel="alternate" type="application/atom+xml" title="OpenHash: Fallout" href="/v2/fallout.atom" />
     <script nonce="{{.Nonce}}">
     // The day bands are the reader's calendar days, and only the browser knows
     // which zone that is. Hand the server the IANA name once and reload, so the
@@ -143,7 +143,7 @@
                 </nav>
                 <div class="bar-side">
                     {{range .Sectors}}{{if .Active}}<span>{{.Count}} of {{$.WeeklyCount}}</span>{{end}}{{end}}
-                    <a class="link" href="/fallout.atom">Atom feed</a>
+                    <a class="link" href="/v2/fallout.atom">Atom feed</a>
                 </div>
             </div>
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Days}}. Showing the last copy{{end}}.</div>{{end}}

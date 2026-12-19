@@ -320,25 +320,6 @@ func TestFalloutKeepsOnlySourceURLs(t *testing.T) {
 	}
 }
 
-func TestFalloutJSONRowsKeepFullPURL(t *testing.T) {
-	row := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "@scope/pkg", time.Hour)
-	row.PURLBase = "pkg:npm/%40scope/pkg"
-	row.Version = "1.2.3"
-	got := falloutJSONRows([]feedRow{row})
-	if len(got) != 1 {
-		t.Fatalf("got %d JSON rows, want 1", len(got))
-	}
-	if got[0].SHA256 != testSHAHero {
-		t.Errorf("sha256 = %q, want %q", got[0].SHA256, testSHAHero)
-	}
-	if got[0].PURL != "pkg:npm/@scope/pkg@1.2.3" {
-		t.Errorf("purl = %q, want full display PURL", got[0].PURL)
-	}
-	if got[0].Corroborated {
-		t.Error("uncorroborated row marked corroborated")
-	}
-}
-
 // TestBuildFalloutViewQualifies pins the gate: a hostile catch reaches the log
 // only when the LLM ran, left a summary, and graded the sample hostile itself
 // — a blended-hostile verdict the LLM downgraded (or never scored) stays off —
@@ -800,8 +781,8 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		"resolvedOptions().timeZone",
 		"'" + tzCookieName + "=' + zone",
 		// The page advertises its own feed, not Malware's.
-		`title="OpenHash: Fallout" href="/fallout.atom"`,
-		`href="/fallout.atom">Atom feed</a>`,
+		`title="OpenHash: Fallout" href="/v2/fallout.atom"`,
+		`href="/v2/fallout.atom">Atom feed</a>`,
 		// Every page can be skipped past its header to the content.
 		`<a class="skip" href="#main">`,
 		`<main class="page" id="main">`,

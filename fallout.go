@@ -369,7 +369,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 	verified, verifiedErr := parseFalloutVerification(verifiedRaw)
 	if verifiedErr != nil {
 		// The HTML page has historically ignored unknown filter values. Keep
-		// that forgiving behavior; the JSON endpoint reports a bad parameter.
+		// that forgiving behavior.
 		verified, verifiedRaw = falloutAny, ""
 	}
 	sens, sensErr := parseSensitivity(r.URL.Query().Get("sensitivity"))
@@ -862,8 +862,8 @@ func buildFalloutView(
 // falloutZonePad), so this is where a shared set of rows becomes one zone's
 // week — half-open, [Start, End), so a catch at midnight belongs to the day
 // that is starting and to exactly one week. The HTML view groups the result
-// into waves and caps singles; JSON keeps every row so a triage client
-// receives every exact SHA-256/PURL pair. Both views use the same gates.
+// into waves and caps singles; the Atom feeds keep every row, one per file.
+// Both use the same gates.
 func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerificationFilter, sens sensitivity) []feedRow {
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {

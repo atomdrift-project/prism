@@ -286,8 +286,8 @@ func TestMalwarePage(t *testing.T) {
 		`<p class="lede">Recently discovered malware across the Internet.</p>`,
 		`<a href="/malware" aria-current="page">Malware</a>`,
 		`id="search-input" value=""`, // one fixed question: the box stays empty
-		`title="OpenHash: Malware" href="/malware.atom"`,
-		`href="/malware.atom">Atom feed</a>`,
+		`title="OpenHash: Malware" href="/v2/malware.atom"`,
+		`href="/v2/malware.atom">Atom feed</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("malware page missing %q", want)
@@ -315,7 +315,7 @@ func TestReviewPage(t *testing.T) {
 			t.Errorf("review page missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{`id="criticality"`, `href="/malware.atom">Atom feed`, `aria-current="page"`} {
+	for _, unwanted := range []string{`id="criticality"`, `href="/v2/malware.atom">Atom feed`, `aria-current="page"`} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("review page has %q", unwanted)
 		}
@@ -388,6 +388,9 @@ func TestStaticPages(t *testing.T) {
 		`href="https://api.atomdrift.org/#content-upload"`,
 		"Upload a file (up to 100MB).",
 		"Full API documentation",
+		`href="/v2/fallout.atom"`,
+		`href="/v2/malware.atom"`,
+		`href="https://creativecommons.org/publicdomain/zero/1.0/"`,
 		`<tr class="cta"><td>Need more?</td>`,
 		`href="https://api.atomdrift.org/"`,
 	} {

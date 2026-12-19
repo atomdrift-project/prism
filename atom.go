@@ -1,12 +1,18 @@
 package main
 
-// The Atom feeds: the Malware list (/malware.atom) and the week's Fallout
-// (/fallout.atom) as subscription surfaces. Each is served from the same cached
-// snapshot its page renders from, so a feed reader polling every few minutes
-// costs one warm cache read and zero extra hopper work.
+// The Atom feeds: the Malware list (/v2/malware.atom) and the newest Fallout
+// (/v2/fallout.atom) as subscription surfaces. The unversioned paths serve the
+// same lists in the format they began with (atom_v1.go). Each is served from
+// the same cached snapshot its page renders from, so a feed reader polling
+// every few minutes costs one warm cache read and zero extra hopper work.
 
 import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -16,16 +22,42 @@ import (
 // so the subscription only needs the recent tail, not the whole snapshot.
 const atomFeedLimit = 50
 
-// atomFeed names one feed: its title, its own path, and the page it mirrors.
+// atomReasonRunes caps the reason in an entry's title; the summary has it all.
+const atomReasonRunes = 100
+
+// atomScheme prefixes the category schemes. It is an identifier, the same
+// whichever host serves the feed.
+const atomScheme = "https://sha256.is/ns/"
+
+// atomRights puts the feeds' data in the public domain.
+const atomRights = "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/"
+
+// atomFeed names one feed: its title, its own path, the page it mirrors, the
+// path that is its permanent id, and how it renders an entry.
 type atomFeed struct {
-	Title string
-	Path  string
-	Page  string
+	Entry  func(row *feedRow, base string) atomEntry
+	Title  string
+	Path   string
+	Page   string
+	ID     string
+	Rights string
 }
 
 var (
-	malwareFeed = atomFeed{Title: "OpenHash: Malware", Path: "/malware.atom", Page: "/malware"}
-	falloutFeed = atomFeed{Title: "OpenHash: Fallout", Path: "/fallout.atom", Page: "/fallout"}
+	malwareFeed = atomFeed{
+		Title: "OpenHash: Malware", Path: "/v2/malware.atom", Page: "/malware", ID: "/v2/malware.atom",
+		Rights: atomRights, Entry: atomEntryV2,
+	}
+	falloutFeed = atomFeed{
+		Title: "OpenHash: Fallout", Path: "/v2/fallout.atom", Page: "/fallout", ID: "/v2/fallout.atom",
+		Rights: atomRights, Entry: atomEntryV2,
+	}
+	malwareFeedV1 = atomFeed{
+		Title: "OpenHash: Malware", Path: "/malware.atom", Page: "/malware", ID: "/malware", Entry: atomEntryV1,
+	}
+	falloutFeedV1 = atomFeed{
+		Title: "OpenHash: Fallout", Path: "/fallout.atom", Page: "/fallout", ID: "/fallout", Entry: atomEntryV1,
+	}
 )
 
 type atomLink struct {
@@ -39,8 +71,9 @@ type atomAuthor struct {
 }
 
 type atomCategory struct {
-	Term  string `xml:"term,attr"`
-	Label string `xml:"label,attr,omitempty"`
+	Scheme string `xml:"scheme,attr,omitempty"`
+	Term   string `xml:"term,attr"`
+	Label  string `xml:"label,attr,omitempty"`
 }
 
 type atomEntry struct {
@@ -52,18 +85,86 @@ type atomEntry struct {
 	Categories []atomCategory `xml:"category"`
 }
 
-// atomReview is how an entry carries a review's ruling, as list rows do with
-// a red flag or a green check: a mark closing the title, which every reader
-// shows, and a category a reader can filter on. ok is false for a row no
-// review settled.
-func atomReview(row *feedRow) (mark string, category atomCategory, ok bool) {
-	switch {
-	case row.ReviewedBad:
-		return " 🚩", atomCategory{Term: "reviewed-bad", Label: "Reviewed: bad"}, true
-	case row.ReviewedGood:
-		return " ✅", atomCategory{Term: "reviewed-good", Label: "Reviewed: good"}, true
+// atomReason is why the row is listed: the rationale, else its strongest
+// traits, else "".
+func atomReason(row *feedRow) string {
+	if row.Why != "" || len(row.TopTraits) == 0 {
+		return strings.Join(strings.Fields(row.Why), " ")
 	}
-	return "", atomCategory{}, false
+	ids := make([]string, len(row.TopTraits))
+	for i, trait := range row.TopTraits {
+		ids[i] = trait.ID
+	}
+	return strings.Join(ids, ", ")
+}
+
+// atomTitle says where, what and why, since an alert often shows nothing else:
+// "[npm] left-pad 1.0.0: preinstall hook steals tokens". Where is the
+// registry, or the platform of a file no registry published. The verdict
+// appears only when it is not the hostile these feeds are made of.
+func atomTitle(row *feedRow, reason string) string {
+	name := row.Headline()
+	// A file named for its own digest has no name; the summary has it in full.
+	if stem, _, _ := strings.Cut(name, "."); isHashName(stem) {
+		name = shortSHA(row.SHA256)
+	}
+	where := row.Ecosystem
+	if purl, ok := strings.CutPrefix(row.PURLBase, "pkg:"); ok {
+		where, _, _ = strings.Cut(purl, "/")
+		where = strings.TrimSuffix(where, "-extension")
+	}
+	title := name
+	if where != "" {
+		title = "[" + where + "] " + name
+	}
+	if row.Classification != "hostile" {
+		title += " (" + row.Classification + ")"
+	}
+	if reason == "" {
+		return title
+	}
+	if short := truncateRunes(reason, atomReasonRunes); short != reason {
+		if i := strings.LastIndexByte(short, ' '); i > 0 {
+			short = short[:i]
+		}
+		reason = strings.TrimRight(short, " ,;:.…") + "…"
+	}
+	return title + ": " + reason
+}
+
+// atomSummary is the whole reason, then one "key: value" line for each fact a
+// responder looks up: what to search for, since when, and how far it spread.
+func atomSummary(row *feedRow, reason string) string {
+	lines := []string{cmp.Or(reason, "Classified "+row.Classification+" by litmus analysis.")}
+	if row.PURLBase != "" {
+		lines = append(lines, "purl: "+purlWithVersion(row.PURLBase, row.Version))
+	}
+	if !row.Published.IsZero() {
+		lines = append(lines, "published: "+row.Published.UTC().Format(time.RFC3339))
+	}
+	if row.Users != "" {
+		lines = append(lines, "installs: "+row.Users)
+	}
+	return strings.Join(append(lines, "sha256: "+row.SHA256), "\n")
+}
+
+// atomCategories are the fields a consumer filters on. The PURL is the
+// canonical spelling, an npm scope's @ as %40, not the one pages display.
+func atomCategories(row *feedRow) []atomCategory {
+	var out []atomCategory
+	if row.PURLBase != "" {
+		out = append(out, atomCategory{Scheme: atomScheme + "purl", Term: purlWithVersion(row.PURLBase, row.Version)})
+	}
+	out = append(out, atomCategory{Scheme: atomScheme + "verdict", Term: row.Classification})
+	if row.Ecosystem != "" {
+		out = append(out, atomCategory{Scheme: atomScheme + "ecosystem", Term: row.Ecosystem})
+	}
+	if row.ReviewedBad {
+		out = append(out, atomCategory{Term: "reviewed-bad", Label: "Reviewed: bad"})
+	} else if row.ReviewedGood {
+		out = append(out, atomCategory{Term: "reviewed-good", Label: "Reviewed: good"})
+	}
+	return out
 }
 
 type atomDoc struct {
@@ -73,6 +174,7 @@ type atomDoc struct {
 	ID      string      `xml:"id"`
 	Updated string      `xml:"updated"`
 	Author  atomAuthor  `xml:"author"`
+	Rights  string      `xml:"rights,omitempty"`
 	Links   []atomLink  `xml:"link"`
 	Entries []atomEntry `xml:"entry"`
 }
@@ -91,50 +193,33 @@ func buildAtomFeed(feed atomFeed, rows []feedRow, base string, now time.Time) ([
 	doc := atomDoc{
 		Xmlns:   "http://www.w3.org/2005/Atom", //nolint:revive // the Atom namespace is an identifier, not a URL; https is a different namespace
 		Title:   feed.Title,
-		ID:      base + feed.Page,
+		ID:      base + feed.ID,
 		Updated: updated.UTC().Format(time.RFC3339),
 		Author:  atomAuthor{Name: "OpenHash"},
+		Rights:  feed.Rights,
 		Links: []atomLink{
 			{Href: base + feed.Path, Rel: "self", Type: "application/atom+xml"},
 			{Href: base + feed.Page, Rel: "alternate", Type: "text/html"},
 		},
 	}
 	for i := range rows {
-		row := &rows[i]
-		title := row.Headline() + " (" + row.Classification
-		if row.Ecosystem != "" {
-			title += " · " + row.Ecosystem
-		}
-		title += ")"
-		summary := row.Why
-		if summary == "" && len(row.TopTraits) > 0 {
-			ids := make([]string, len(row.TopTraits))
-			for i, trait := range row.TopTraits {
-				ids[i] = trait.ID
-			}
-			summary = "Traits: " + strings.Join(ids, ", ") + "."
-		}
-		if summary == "" {
-			summary = "Classified " + row.Classification + " by litmus analysis."
-		}
-		if row.Users != "" {
-			summary += " Marketplace reach: " + row.Users + " installs."
-		}
-		summary += " sha256: " + row.SHA256
-		entry := atomEntry{
-			Title:   title,
-			ID:      "urn:sha256:" + row.SHA256,
-			Updated: row.AnalyzedAt.UTC().Format(time.RFC3339),
-			Link:    atomLink{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"},
-			Summary: summary,
-		}
-		if mark, category, ok := atomReview(row); ok {
-			entry.Title += mark
-			entry.Categories = []atomCategory{category}
-		}
-		doc.Entries = append(doc.Entries, entry)
+		doc.Entries = append(doc.Entries, feed.Entry(&rows[i], base))
 	}
 	return xml.MarshalIndent(doc, "", "  ")
+}
+
+// atomEntryV2 renders row for a security engineer: see atomTitle, atomSummary
+// and atomCategories.
+func atomEntryV2(row *feedRow, base string) atomEntry {
+	reason := atomReason(row)
+	return atomEntry{
+		Title:      atomTitle(row, reason),
+		ID:         "urn:sha256:" + row.SHA256,
+		Updated:    row.AnalyzedAt.UTC().Format(time.RFC3339),
+		Link:       atomLink{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"},
+		Summary:    atomSummary(row, reason),
+		Categories: atomCategories(row),
+	}
 }
 
 // requestBaseURL reconstructs the request origin for the feed's absolute
@@ -150,47 +235,68 @@ func requestBaseURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// handleMalwareAtom serves the Malware list: every known-bad sample, newest first.
-func handleMalwareAtom(w http.ResponseWriter, r *http.Request) {
-	if hopperStore.Load() == nil {
-		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
-		return
+// handleMalwareAtom serves the Malware list as feed: every known-bad sample,
+// newest first.
+func handleMalwareAtom(feed atomFeed) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if hopperStore.Load() == nil {
+			http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		args := malwareArgs(false)
+		snapshot, _, err := loadFeedSnapshot(r.Context(), &args, logger, false)
+		if err != nil {
+			logger.Warn("atom feed: snapshot unavailable", "feed", feed.Path, "error", err)
+			http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeAtomFeed(w, r, feed, malwareRows(feedRowsFromSnapshot(snapshot), sensDefault))
 	}
-	args := malwareArgs(false)
-	snapshot, _, err := loadFeedSnapshot(r.Context(), &args, logger, false)
-	if err != nil {
-		logger.Warn("atom feed: snapshot unavailable", "feed", malwareFeed.Path, "error", err)
-		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	writeAtomFeed(w, r, malwareFeed, malwareRows(feedRowsFromSnapshot(snapshot), sensDefault))
 }
 
-// handleFalloutAtom serves the week in progress, through the same gate as the
-// Fallout page and its JSON, one entry per catch. The week is cut in UTC: a
-// feed has no reader's zone, and entry ids carry over a week's turn anyway.
-func handleFalloutAtom(w http.ResponseWriter, r *http.Request) {
-	if hopperStore.Load() == nil {
-		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
-		return
+// handleFalloutAtom serves the newest catches of the last weeks calendar weeks
+// as feed, through the same gate as the Fallout page, one entry per catch.
+func handleFalloutAtom(feed atomFeed, weeks int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if hopperStore.Load() == nil {
+			http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		rows, err := recentFallout(r.Context(), time.Now().UTC(), weeks)
+		if err != nil {
+			logger.Warn("atom feed: snapshot unavailable", "feed", feed.Path, "error", err)
+			http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeAtomFeed(w, r, feed, rows)
 	}
-	now := time.Now().UTC()
-	week := falloutWeekOf(now, now)
-	args := week.snapshotArgs()
-	snapshot, _, err := loadFeedSnapshot(r.Context(), &args, logger, false)
-	if err != nil {
-		logger.Warn("atom feed: snapshot unavailable", "feed", falloutFeed.Path, "error", err)
-		http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
-		return
+}
+
+// recentFallout returns this week's catches, newest first, then those of the
+// weeks before it, up to weeks in all, until there are enough to fill a feed:
+// with one week, Monday empties it. Any week failing is an error: a short feed
+// would read as catches withdrawn.
+func recentFallout(ctx context.Context, now time.Time, weeks int) ([]feedRow, error) {
+	var rows []feedRow
+	for i := range weeks {
+		if len(rows) >= atomFeedLimit {
+			break
+		}
+		week := falloutWeekOf(now.AddDate(0, 0, -7*i), now)
+		args := week.snapshotArgs()
+		snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
+		if err != nil {
+			return nil, fmt.Errorf("week %s: %w", week.Date, err)
+		}
+		rows = append(rows, falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, falloutAny, sensDefault)...)
 	}
-	rows := falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, falloutAny, sensDefault)
-	writeAtomFeed(w, r, falloutFeed, rows)
+	return rows, nil
 }
 
 // handleLegacyAtom keeps subscriptions to the old single feed alive: it was
 // the Malware list, so that is where it now points.
 func handleLegacyAtom(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, malwareFeed.Path, http.StatusMovedPermanently)
+	http.Redirect(w, r, malwareFeedV1.Path, http.StatusMovedPermanently)
 }
 
 func writeAtomFeed(w http.ResponseWriter, r *http.Request, feed atomFeed, rows []feedRow) {
@@ -205,6 +311,13 @@ func writeAtomFeed(w http.ResponseWriter, r *http.Request, feed atomFeed, rows [
 	// longer than that keeps a reader's cache from doubling their age.
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	body := append([]byte(xml.Header), out...)
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", etag)
+	if strings.Contains(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	if _, err := w.Write(body); err != nil {
 		logger.Debug("atom feed: write failed", "feed", feed.Path, "error", err)
 	}
