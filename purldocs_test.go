@@ -53,7 +53,10 @@ func TestPURLExampleHref(t *testing.T) {
 		{"pkg:npm/@types/node", "/npm/@types/node"},
 		{"pkg:deb/debian/git", "/deb/debian/git"},
 		// A type that is no ecosystem's name keeps its scheme.
-		{"pkg:macports/curl", "/pkg:macports/curl"},
+		{"pkg:alpm/arch/curl", "/pkg:alpm/arch/curl"},
+		{"pkg:macports/curl", "/macports/curl"},
+		// A store's other name leads to the page of the one it is filed under.
+		{"pkg:homebrew/netlify-cli", "/brew/netlify-cli"},
 		// A qualifier cannot ride in a path.
 		{
 			"pkg:vscode-extension/redhat/java?repository_url=https://open-vsx.org",
