@@ -101,6 +101,7 @@ type osvPackage struct {
 var (
 	osvNameRE = regexp.MustCompile(`^[A-Za-z0-9@._~:/+-]+$`)
 	pep503RE  = regexp.MustCompile(`[-_.]+`)
+	malIDRE   = regexp.MustCompile(`\bMAL-\d{4}-\d+\b`)
 	slugRE    = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
@@ -156,8 +157,9 @@ func (p osvPackage) osvVersion(version string) string {
 
 // ossfStanding is what our ledger says OSSF knows of a release.
 type ossfStanding struct {
-	PRs   []int // pull requests reporting the release, when we last looked
-	Filed bool  // a published report covers the release
+	ID    string // the published report's, MAL-<year>-<n>; empty if its claim names none
+	PRs   []int  // pull requests reporting the release, when we last looked
+	Filed bool   // a published report covers the release
 }
 
 // ossfStandingOf reads OSSF's claims about a package against one release.
@@ -178,6 +180,7 @@ func ossfStandingOf(claims []hopper.Sighting, pkg osvPackage, version string) os
 			continue
 		}
 		st.Filed = true
+		st.ID = cmp.Or(st.ID, malIDRE.FindString(c.Note), malIDRE.FindString(c.URL))
 	}
 	return st
 }
@@ -195,11 +198,14 @@ func ossfAccusers(claims []hopper.Sighting, version string) int {
 	return len(by)
 }
 
-// ossfAction is the report button on a file's page.
+// ossfAction is the report item in the actions menu on a file's page: the offer to report it,
+// or the report it already has. Title is the line under Label saying what a
+// click does.
 type ossfAction struct {
-	Label   string
-	URL     string
-	Pending bool // a pull request is open; URL is it
+	Label  string
+	URL    string
+	Title  string
+	Exists bool // the report is made; URL is it, on another site
 }
 
 // ossfActionFor decides what a file's page offers, nil for nothing. Reporting
@@ -215,9 +221,17 @@ func ossfActionFor(ctx context.Context, sha string, res *storedResult, data *res
 	}
 	st := ossfStandingOf(claims, pkg, res.Version)
 	if st.Filed {
-		return nil
+		a := &ossfAction{
+			Label: "Reported", Title: "View the OSSF record", Exists: true,
+			URL: ossfRepo + "/tree/main/" + (&url.URL{Path: pkg.dir()}).EscapedPath(),
+		}
+		if st.ID != "" {
+			a.Label, a.URL = "Reported ("+st.ID+")", "https://osv.dev/vulnerability/"+st.ID
+		}
+		return a
 	}
 	for _, n := range st.PRs {
+		pull := ossfRepo + "/pull/" + strconv.Itoa(n)
 		state, known := ossfPRs.Get(n)
 		if !known {
 			go func() {
@@ -230,11 +244,12 @@ func ossfActionFor(ctx context.Context, sha string, res *storedResult, data *res
 		}
 		switch state {
 		case prMerged:
-			return nil
+			// OSV has yet to relay the number it was given.
+			return &ossfAction{Label: "Reported", URL: pull, Title: "View the merged pull request", Exists: true}
 		case prClosed:
 			continue
 		default:
-			return &ossfAction{Label: "Report pending", URL: ossfRepo + "/pull/" + strconv.Itoa(n), Pending: true}
+			return &ossfAction{Label: "Report pending", URL: pull, Title: "View the open pull request", Exists: true}
 		}
 	}
 	reviewedBad := res.Reviewed != nil && res.Reviewed.Label == hopper.ReviewBad
@@ -242,7 +257,7 @@ func ossfActionFor(ctx context.Context, sha string, res *storedResult, data *res
 		!falloutGraded(data.RiskLevel, data.Level, res.Label == hopper.ReviewBad, ossfAccusers(claims, res.Version), sensDefault) {
 		return nil
 	}
-	return &ossfAction{Label: "Report", URL: "/file/" + sha + "/ossf"}
+	return &ossfAction{Label: "Report", URL: "/file/" + sha + "/ossf", Title: "Open a pull request at OSSF"}
 }
 
 // prState is where a pull request stands; empty when unknown.
@@ -754,9 +769,9 @@ func handleOSSFReport(w http.ResponseWriter, r *http.Request) {
 	action := ossfActionFor(ctx, sha, &res, &data, claims)
 	switch {
 	case action == nil:
-		renderError(w, r, http.StatusNotFound, errorData{Title: "No report", Message: "OSSF has this release, or it is not one to report."})
+		renderError(w, r, http.StatusNotFound, errorData{Title: "No report", Message: "OSSF does not take it, or we are not sure of it."})
 		return
-	case action.Pending:
+	case action.Exists:
 		http.Redirect(w, r, action.URL, http.StatusFound)
 		return
 	default:

@@ -13,7 +13,7 @@
 // stash, or a sample that is not in it, means no j/k — the page never invents
 // a neighbour.
 //
-// d and r are the two buttons the markup already advertises with
+// d and r are the two menu items the markup already advertises with
 // aria-keyshortcuts, so this is what makes those attributes true. The
 // #kbd-toggle button turns all of them off.
 
@@ -101,7 +101,7 @@ document.addEventListener("keydown", (ev) => {
   if (shortcutsOff) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
   if (ev.defaultPrevented || isTypingTarget(ev.target)) return;
-  // An open modal (Rescan's false-positive question) owns the keyboard.
+  // An open modal (Appeal's question) owns the keyboard.
   if (document.querySelector("dialog[open]")) return;
 
   switch (ev.key) {
@@ -151,8 +151,8 @@ downloadLink?.addEventListener("click", () => {
   // download navigates regardless of how it settles.
   navigator.clipboard.writeText(name).then(
     () => {
-      downloadLink.classList.add("is-done");
-      setTimeout(() => downloadLink.classList.remove("is-done"), 1500);
+      const note = document.getElementById("action-note");
+      if (note) note.textContent = "Filename copied.";
       // Cleared first so a second download of the same name announces again.
       const live = document.getElementById("a11y-live");
       if (!live) return;

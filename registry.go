@@ -74,10 +74,10 @@ func readProvenance(raw json.RawMessage) provenanceFacts {
 }
 
 // rows are the registry's facts about a release, for the rail's Package
-// block. What the header already shows (title, description, total installs)
-// and what the PURL spells (name, version) are left out, as are the ages,
-// which the dates say, and a previous release that was the first. Empty
-// values are dropped by the caller.
+// block. Total installs are left out, as are what the header already shows
+// (title, description), what the PURL spells (name, version), the ages, which
+// the dates say, and a previous release that was the first. Empty values are
+// dropped by the caller.
 func (r *registryInfo) rows() []ProvenanceRow {
 	repo := repoURL(r.Repository)
 	home := ""

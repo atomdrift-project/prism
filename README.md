@@ -102,12 +102,12 @@ Flags override matching environment variables.
 
 ## Rescan and false-positive reports
 
-A result page whose analysis is older than 15 minutes offers a Rescan button
-(shortcut `r`). On a hostile page, when a Beamline token is configured, Rescan
-first asks whether to report the sample as a false positive. Yes files an
-appeal with Beamline (`POST /v1/appeal`) for priority review, shows the
-outcome, and then rescans; No just rescans. Both actions are CSRF-protected and
-rate-limited.
+The menu beside a result's title offers Rescan (shortcut `r`) once the analysis
+is older than 15 minutes. On a hostile page, when a Beamline token is
+configured, it also offers Appeal, which asks whether to report the sample as a
+false positive. Yes files an appeal with Beamline (`POST /v1/appeal`) for
+priority review, shows the outcome, and rescans when Rescan is offered. Both
+actions are CSRF-protected and rate-limited.
 
 ## Downloads of uploads
 

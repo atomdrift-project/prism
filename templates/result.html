@@ -124,37 +124,35 @@
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
         .verdict.dual-use { background: var(--dual-use); color: var(--dual-use-ink); }
-        .eco-badge { font-size: 13px; color: var(--ink-soft); }
-        .eco-badge:hover { color: var(--blue); }
-        .meta .faint { font-size: 12.5px; color: var(--ink-light); }
-        .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
-        .download-btn, .refresh-btn, .report-btn, .dialog-btn {
-            display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 16px; border-radius: 8px; min-height: 40px;
-            font-family: "Inter", system-ui, sans-serif; font-size: 14px; cursor: pointer; white-space: nowrap; transition: all 0.2s;
-        }
-        .download-btn { background: var(--toxic); color: var(--ink); border: 1px solid var(--toxic); font-weight: 600; }
-        .download-btn:hover { background: var(--toxic-muted); border-color: var(--toxic-muted); }
-        .download-btn.is-disabled { background: var(--mist); color: var(--ink-light); border-color: var(--rule); cursor: not-allowed; }
-        /* Brief confirmation that the filename went to the clipboard alongside the download. */
-        .download-btn.is-done { background: var(--benign); border-color: var(--benign); color: #fff; }
-        .refresh-btn, .report-btn { background: var(--paper); color: var(--ink-mid); border: 1px solid var(--field); }
-        .refresh-btn:hover, .report-btn:hover { border-color: var(--blue); }
-        .report-btn.is-pending { background: var(--mist); color: var(--ink-light); border-color: var(--rule); }
-        .refresh-btn:disabled { color: var(--ink-light); cursor: default; }
-        .refresh-btn.is-done { color: var(--benign); border-color: var(--benign); }
-        .refresh-btn.is-error { color: var(--hostile); border-color: var(--hostile); }
-        /* The false-positive question a hostile page's Rescan button asks
-           first, and the outcome line it leaves beside the button. */
-        .appeal-note { align-self: center; font-size: 13px; color: var(--ink-mid); }
-        .appeal-note:empty { display: none; }
-        .appeal-note.is-error { color: var(--hostile); }
+        /* Download is what a reader comes for, so it stays out; the menu beside
+           it holds the rest. It is a disclosure, so it opens without a script. */
+        .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+        .download-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; background: var(--toxic); color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+        a.download-btn:hover { background: var(--toxic-muted); color: var(--ink); }
+        .download-btn.is-disabled { background: var(--mist); color: var(--ink-light); font-weight: 400; cursor: not-allowed; }
+        .menu { position: relative; }
+        .menu > summary { display: flex; align-items: center; justify-content: center; width: 36px; height: 34px; border: 1px solid var(--field); border-radius: 8px; color: var(--ink); cursor: pointer; list-style: none; }
+        .menu > summary::-webkit-details-marker { display: none; }
+        .menu > summary:hover, .menu[open] > summary { border-color: var(--ink); }
+        .menu[open] > summary { background: var(--mist); }
+        .menu-items { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; width: min(300px, calc(100vw - 36px)); padding: 5px; border: 1px solid var(--field); border-radius: 10px; background: var(--paper); box-shadow: 0 14px 36px rgba(10, 10, 10, 0.12); }
+        .menu-items > * { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: var(--ink); text-align: left; cursor: pointer; }
+        .menu-items > :hover { background: var(--mist); color: var(--ink); }
+        .menu-items b { font-weight: 500; }
+        .menu-items span { font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); }
+        .menu-items > .is-reported b, .menu-items > :disabled b { color: var(--ink-soft); }
+        .menu-items > :disabled { cursor: default; }
+        /* What the menu's last action came to; the menu has closed by then. */
+        .action-note { margin: 0; font-size: 13px; color: var(--ink-mid); }
+        .action-note:empty { display: none; }
+        .action-note.is-error { color: var(--hostile); }
+        .dialog-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 8px; font-family: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
         .appeal-dialog { max-width: min(440px, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); }
         .appeal-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
-        .appeal-dialog .appeal-q { margin: 0 28px 18px 0; font-family: var(--display); font-size: 17px; font-weight: 700; }
+        .appeal-dialog .appeal-q { margin: 0 0 18px; font-family: var(--display); font-size: 17px; font-weight: 700; }
         .appeal-dialog .appeal-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-        .appeal-dialog .appeal-close { position: absolute; top: 8px; right: 8px; min-width: 32px; min-height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-mid); font-size: 16px; cursor: pointer; }
         .dialog-btn { background: var(--paper); color: var(--ink); border: 1px solid var(--field); }
-        .dialog-btn:hover, .appeal-close:hover { border-color: var(--blue); color: var(--blue); }
+        .dialog-btn:hover { border-color: var(--blue); color: var(--blue); }
         .dialog-btn.is-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
         h1 { margin: 0; font-family: var(--display); font-size: 34px; font-weight: 700; letter-spacing: -0.7px; line-height: 1.1; color: var(--ink); word-break: break-word; }
         .summary { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ink-mid); max-width: 72ch; }
@@ -290,7 +288,6 @@
             /* No drawing on a phone: the formula reads as text under the URL.
                Download and rescan stay, since a zoomed desktop lands here too. */
             .compound { display: none; }
-            .actions { margin-left: 0; flex-wrap: wrap; }
             .id-line.formula { display: flex; }
             h1 { font-size: 22px; }
             .summary { font-size: 15px; }
@@ -361,15 +358,25 @@
             <div class="head">
                 <div class="meta">
                     <span class="verdict {{.RiskLevel}}" title="{{.VerdictTip}}">{{.RiskLabel}}{{if gt .LevelConfidence 0}} <sup>{{.LevelConfidence}}%</sup>{{end}}{{with .VerdictTip}}<span class="sr-only">. {{.}}</span>{{end}}</span>
-                    {{if .Ecosystem}}<a class="eco-badge" href="{{.EcosystemURL}}">{{.Ecosystem}}</a>{{end}}
-                    {{with .Users}}<span class="faint">{{.}} installs</span>{{end}}
+                    {{$canDownload := and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{$canAppeal := and .AppealToken (eq .RiskLevel "hostile")}}
+                    {{if or .TakedownURL $canDownload .OSSF .RefreshAllowed $canAppeal}}
                     <span class="actions">
-                        {{with .TakedownURL}}<a class="download-btn" href="{{.}}" aria-label="Takedown notice">Notice</a>{{else}}{{if and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{if .DownloadEnabled}}<a class="download-btn" href="/{{.SHA256}}.dl?t={{.DownloadToken}}" data-basename="{{.Filename}}" aria-label="Download original bytes ({{.Size}}; 400 MB max, 25 per hour per IP). Copies the filename. Shortcut: d" aria-keyshortcuts="d">Download</a>{{else}}<span class="download-btn is-disabled" title="Unavailable until hopper-api reconnects">Download unavailable</span>{{end}}{{end}}{{end}}
-                        {{with .OSSF}}{{if .Pending}}<a class="report-btn is-pending" href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="A pull request is open at OSSF">{{.Label}}</a>{{else}}<a class="report-btn" href="{{.URL}}" rel="nofollow" title="Open a report PR against ossf/malicious-packages">{{.Label}}</a>{{end}}{{end}}
-                        {{if .RefreshAllowed}}{{if and .AppealToken (eq .RiskLevel "hostile")}}<span class="appeal-note" id="appeal-note"></span>{{end}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}"{{if and .AppealToken (eq .RiskLevel "hostile")}} aria-haspopup="dialog"{{end}} aria-label="Rescan analysis. Shortcut: r" aria-keyshortcuts="r">Rescan</button>{{end}}
+                        {{with .TakedownURL}}<a class="download-btn" href="{{.}}" aria-label="Takedown notice">Notice</a>{{else}}{{if $canDownload}}{{if .DownloadEnabled}}<a class="download-btn" href="/{{.SHA256}}.dl?t={{.DownloadToken}}" data-basename="{{.Filename}}" aria-label="Download original bytes ({{.Size}}; 400 MB max, 25 per hour per IP). Copies the filename. Shortcut: d" aria-keyshortcuts="d">Download</a>{{else}}<span class="download-btn is-disabled" title="Unavailable until hopper-api reconnects">Download unavailable</span>{{end}}{{end}}{{end}}
+                        {{if or .OSSF .RefreshAllowed $canAppeal}}
+                        <details class="menu">
+                            <summary aria-label="More actions" title="More actions"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg></summary>
+                            <div class="menu-items">
+                                {{if .RefreshAllowed}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}" aria-label="Rescan analysis. Shortcut: r" aria-keyshortcuts="r"><b>Rescan</b><span>Analyze again with current rules</span></button>{{end}}
+                                {{with .OSSF}}<a class="report-btn{{if .Exists}} is-reported{{end}}" href="{{.URL}}"{{if .Exists}} target="_blank" rel="noopener noreferrer"{{else}} rel="nofollow"{{end}}><b>{{.Label}}</b><span>{{.Title}}</span></a>{{end}}
+                                {{if $canAppeal}}<button type="button" id="appeal-btn" data-sha="{{.SHA256}}" data-csrf="{{.AppealToken}}" aria-haspopup="dialog"><b>Appeal</b><span>Flag as a false positive</span></button>{{end}}
+                            </div>
+                        </details>
+                        {{end}}
                     </span>
+                    {{end}}
                 </div>
                 <h1>{{.Headline}}</h1>
+                <p class="action-note" id="action-note"></p>
                 {{with .Summary}}<p class="summary">{{.}}</p>{{end}}
                 {{with .RegistryDesc}}<p class="registry-desc">“{{.}}”</p>{{end}}
                 {{template "depbadges" .}}
@@ -428,18 +435,18 @@
     </div>
     {{template "footer" .}}
     <p class="kbd-note">Shortcuts: j next sample, k previous sample, x back to the feed, d download, r rescan. <button type="button" id="kbd-toggle" aria-pressed="true">Keyboard shortcuts</button></p>
-    {{if and .RefreshAllowed .AppealToken (eq .RiskLevel "hostile")}}
-    <dialog class="appeal-dialog" id="appeal-dialog" data-csrf="{{.AppealToken}}" aria-labelledby="appeal-q">
+    {{if and .AppealToken (eq .RiskLevel "hostile")}}
+    <dialog class="appeal-dialog" id="appeal-dialog" aria-labelledby="appeal-q">
         <form method="dialog">
-            <p class="appeal-q" id="appeal-q">Report sample as a false positive?</p>
-            <button type="submit" class="appeal-close" value="cancel" aria-label="Cancel">✕</button>
+            <p class="appeal-q" id="appeal-q">Appeal as a false positive?</p>
             <div class="appeal-choices">
                 <button type="submit" class="dialog-btn is-primary" value="appeal">Yes, False Positive</button>
-                <button type="submit" class="dialog-btn" value="rescan" autofocus>No, just rescan</button>
+                <button type="submit" class="dialog-btn" value="cancel" autofocus>Cancel</button>
             </div>
         </form>
     </dialog>
     {{end}}
+    <script nonce="{{.Nonce}}" src="/static/js/menu.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/js/refresh.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/js/shortcuts.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/upload.js?v={{.BuildCommit}}"></script>

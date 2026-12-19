@@ -113,10 +113,11 @@ func TestOSSFAction(t *testing.T) {
 	}{
 		{"unreported", nil, nil, "Report"},
 		{"another version", []hopper.Sighting{ossfClaim("osv", "1.3.0", "")}, nil, "Report"},
-		{"published", []hopper.Sighting{ossfClaim("osv", "1.4.0", "")}, nil, ""},
+		{"published", []hopper.Sighting{ossfClaim("osv", "1.4.0", "https://osv.dev/vulnerability/MAL-2026-21890")}, nil, "Reported (MAL-2026-21890)"},
+		{"published, number unknown", []hopper.Sighting{ossfClaim("osv", "1.4.0", "")}, nil, "Reported"},
 		{"pull request open", pull("1"), nil, "Report pending"},
 		{"pull request turned down", pull("2"), nil, "Report"},
-		{"pull request merged", pull("3"), nil, ""},
+		{"pull request merged", pull("3"), nil, "Reported"},
 		{"no purl", nil, func(r *storedResult, _ *resultData) { r.PURLBase = "" }, ""},
 		{"no version", nil, func(r *storedResult, _ *resultData) { r.Version = "" }, ""},
 		{"not hostile", nil, func(_ *storedResult, d *resultData) { d.RiskLevel = "suspicious" }, ""},
@@ -135,8 +136,8 @@ func TestOSSFAction(t *testing.T) {
 		got := ""
 		if a := ossfActionFor(t.Context(), asynScanSHA, &res, &data, tt.claims); a != nil {
 			got = a.Label
-			if a.Pending != (got == "Report pending") {
-				t.Errorf("%s: pending = %v for %q", tt.name, a.Pending, got)
+			if a.Exists != (got != "Report") {
+				t.Errorf("%s: exists = %v for %q", tt.name, a.Exists, got)
 			}
 		}
 		if got != tt.want {
@@ -356,8 +357,11 @@ func TestOSSFButtonRenders(t *testing.T) {
 		action *ossfAction
 		want   string
 	}{
-		{&ossfAction{Label: "Report", URL: "/file/x/ossf"}, `<a class="report-btn" href="/file/x/ossf" rel="nofollow" title="Open a report PR against ossf/malicious-packages">Report</a>`},
-		{&ossfAction{Label: "Report pending", URL: ossfRepo + "/pull/1", Pending: true}, `<a class="report-btn is-pending" href="` + ossfRepo + `/pull/1" target="_blank"`},
+		{&ossfAction{Label: "Report", URL: "/file/x/ossf", Title: "Open"}, `<a class="report-btn" href="/file/x/ossf" rel="nofollow"><b>Report</b><span>Open</span></a>`},
+		{
+			&ossfAction{Label: "Report pending", URL: ossfRepo + "/pull/1", Title: "Wait", Exists: true},
+			`<a class="report-btn is-reported" href="` + ossfRepo + `/pull/1" target="_blank" rel="noopener noreferrer"><b>Report pending</b><span>Wait</span></a>`,
+		},
 		{nil, ""},
 	} {
 		var out strings.Builder

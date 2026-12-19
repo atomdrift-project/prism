@@ -1,19 +1,20 @@
-// Rescan button — POSTs to /file/<sha>/refresh with a CSRF token, shows
-// inline feedback, and (on success) waits for the worker to finish before
-// reloading the page so the user sees fresh results without manual refresh.
-// The button is rendered only when the last analysis is older than
-// refreshCooldown; abuse is bounded server-side by CSRF, a global token
-// bucket, and a per-SHA cooldown.
+// Rescan and Appeal, in the actions menu.
 //
-// On a hostile page with false-positive reports configured, the server also
-// renders #appeal-dialog, and the button asks first: "Yes, False Positive"
-// POSTs to /file/<sha>/appeal, shows the outcome beside the button, then
-// rescans; "No, just rescan" rescans; Escape or the close button does
-// nothing.
+// Rescan POSTs to /file/<sha>/refresh with a CSRF token and, on success, waits
+// for the worker to finish before reloading the page, so the reader sees fresh
+// results without a manual refresh. It is rendered only when the last analysis
+// is older than refreshCooldown; abuse is bounded server-side by CSRF, a
+// global token bucket, and a per-SHA cooldown.
+//
+// Appeal is rendered on a hostile page with false-positive reports configured.
+// It asks first (#appeal-dialog); yes POSTs to /file/<sha>/appeal, shows the
+// outcome, and rescans if the page offers Rescan.
+//
+// The menu closes on a choice, so progress shows in #action-note under the
+// title.
 
 // Mirror status updates into the page-level live region so screen readers
-// hear "Queuing…" / "Queued" / "Failed" without having to refocus the
-// button. The button's own aria-label stays stable as the action name.
+// hear "Queuing…" / "Queued" / "Failed".
 const liveEl = document.getElementById("a11y-live");
 function announce(msg) {
   if (!liveEl) return;
@@ -27,20 +28,30 @@ function announce(msg) {
 // the report's outcome stays readable.
 let reloadDelay = 300;
 
+// An appeal's outcome, kept in front of the progress of the rescan after it.
+let outcome = "";
+
+function say(msg, failed = false) {
+  const note = document.getElementById("action-note");
+  if (note) {
+    note.textContent = outcome ? `${outcome} ${msg}` : msg;
+    note.classList.toggle("is-error", failed);
+  }
+  announce(msg);
+}
+
 // Subscribe to /file/<sha>/wait — the same SSE channel the pending page
 // uses while a worker is analyzing for the first time. We pass the pre-
 // rescan analyzed_at timestamp as ?after=<unix-ms>; the server only
 // fires `ready` once AnalyzedAt is strictly newer than that snapshot,
 // so a stale "already analyzed once" state can't trigger an instant
 // reload. Falls back to polling /status if EventSource isn't usable.
-function watchForCompletion(sha, after, btn) {
+function watchForCompletion(sha, after) {
   const qs = after ? `?after=${encodeURIComponent(after)}` : "";
   const url = `/file/${encodeURIComponent(sha)}/wait${qs}`;
   const onReady = () => {
-    btn.textContent = "↻ reloading…";
-    announce("Rescan complete. Reloading.");
-    // Small delay so the SR announcement and the "reloading…" label are
-    // perceivable before the navigation throws everything away.
+    say("Rescan complete. Reloading.");
+    // Small delay so the message is perceivable before the navigation throws everything away.
     setTimeout(() => location.reload(), reloadDelay);
   };
 
@@ -57,9 +68,7 @@ function watchForCompletion(sha, after, btn) {
       if (done) return;
       done = true;
       es.close();
-      btn.textContent = "✕ sample missing";
-      btn.classList.add("is-error");
-      announce("Rescan failed: sample missing.");
+      say("Rescan failed: sample missing.", true);
     });
     // When the server hits its own waitMaxDuration it just closes the
     // connection — natural EventSource behavior is to auto-reconnect,
@@ -111,9 +120,7 @@ async function rescan(btn) {
   if (!sha || !csrf) return;
 
   btn.disabled = true;
-  btn.textContent = "↻ queuing…";
-  btn.classList.remove("is-done", "is-error");
-  announce("Rescanning…");
+  say("Rescanning…");
 
   try {
     const body = new URLSearchParams({ csrf_token: csrf });
@@ -130,35 +137,24 @@ async function rescan(btn) {
       } catch (_) {
         /* non-JSON body */
       }
-      btn.textContent = `✕ ${msg}`;
-      btn.classList.add("is-error");
-      btn.title = msg;
       btn.disabled = false; // let the reader try again
-      announce(msg);
+      say(msg, true);
       return;
     }
     const accepted = await resp.json();
     if (accepted?.status === "current") {
-      btn.textContent = "↻ reloading…";
-      btn.classList.add("is-done");
-      announce("Analysis already current. Reloading.");
+      say("Analysis already current. Reloading.");
       setTimeout(() => location.reload(), reloadDelay);
       return;
     }
-    btn.textContent = "↻ waiting…";
-    btn.classList.add("is-done");
-    btn.title = "Queued; waiting for analysis.";
-    announce("Queued. Waiting for analysis.");
+    say("Queued. Waiting for analysis.");
     // We only auto-reload when the user themselves triggered the rescan
     // on this page — visiting the same page in another tab won't poll
     // because that tab never observed a successful POST here.
-    watchForCompletion(sha, after, btn);
-  } catch (err) {
-    btn.textContent = "✕ network error";
-    btn.classList.add("is-error");
-    btn.title = String(err);
+    watchForCompletion(sha, after);
+  } catch (_) {
     btn.disabled = false;
-    announce("Rescan failed: network error.");
+    say("Rescan failed: network error.", true);
   }
 }
 
@@ -171,21 +167,18 @@ const APPEAL_OUTCOMES = {
 };
 const APPEAL_FAILED = "Could not report a false positive; try again later.";
 
-// appeal files the false-positive report and leaves its outcome in
-// #appeal-note beside the button. It never throws: the rescan that follows
-// runs whatever the outcome.
-async function appeal(btn, dialog) {
-  const note = document.getElementById("appeal-note");
+// appeal files the false-positive report and shows its outcome. It never
+// throws: the rescan that follows runs whatever the outcome.
+async function appeal(btn) {
   btn.disabled = true;
-  btn.textContent = "↻ reporting…";
-  announce("Reporting false positive…");
+  say("Reporting false positive…");
 
   let msg = APPEAL_FAILED;
   try {
     const resp = await fetch(`/file/${encodeURIComponent(btn.dataset.sha)}/appeal`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ csrf_token: dialog.dataset.csrf || "" }),
+      body: new URLSearchParams({ csrf_token: btn.dataset.csrf || "" }),
     });
     if (resp.ok) {
       const j = await resp.json();
@@ -194,37 +187,34 @@ async function appeal(btn, dialog) {
   } catch (_) {
     /* network error: report the failure below */
   }
-  if (note) {
-    note.textContent = msg;
-    note.classList.toggle("is-error", msg === APPEAL_FAILED);
-  }
-  announce(msg);
+  say(msg, msg === APPEAL_FAILED);
+  outcome = msg;
+  btn.disabled = msg !== APPEAL_FAILED; // let the reader try again
   // Give the outcome time to be read before a rescan that finds the
   // analysis already current reloads the page.
   reloadDelay = 2500;
 }
 
 const rescanBtn = document.querySelector(".refresh-btn");
+const appealBtn = document.getElementById("appeal-btn");
 const appealDialog = document.getElementById("appeal-dialog");
 
 rescanBtn?.addEventListener("click", () => {
-  if (rescanBtn.disabled) return;
-  if (!appealDialog) {
-    rescan(rescanBtn);
-    return;
-  }
-  if (appealDialog.open) return;
+  outcome = "";
+  rescan(rescanBtn);
+});
+
+appealBtn?.addEventListener("click", () => {
+  outcome = "";
   appealDialog.returnValue = "";
   appealDialog.showModal();
 });
 
-// Escape and the close button leave returnValue "" or "cancel": nothing.
+// Escape and Cancel leave returnValue "" or "cancel": nothing.
 appealDialog?.addEventListener("close", async () => {
-  if (!rescanBtn || rescanBtn.disabled) return;
-  if (appealDialog.returnValue === "appeal") {
-    await appeal(rescanBtn, appealDialog);
-    rescan(rescanBtn);
-  } else if (appealDialog.returnValue === "rescan") {
-    rescan(rescanBtn);
-  }
+  // The menu that opened this has closed, so focus goes to its handle.
+  document.querySelector(".menu > summary")?.focus();
+  if (appealDialog.returnValue !== "appeal") return;
+  await appeal(appealBtn);
+  if (rescanBtn && !rescanBtn.disabled) rescan(rescanBtn);
 });

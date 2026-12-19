@@ -3,8 +3,8 @@ package main
 // Appeals: asking for a second look at a hostile verdict.
 //
 // A reader who believes a hostile verdict is wrong can say so from the result
-// page: the Rescan button first asks whether to report the sample as a false
-// positive, and a yes files an appeal with Beamline (POST /v1/appeal), which
+// page: Appeal, in the actions menu, asks whether to report the sample as a
+// false positive, and a yes files an appeal with Beamline (POST /v1/appeal), which
 // queues the bytes for priority human/LLM review. Beamline authenticates the
 // caller, so prism presents its own bearer token, found where every client of
 // ours keeps one (~/.tok/beamline) unless configured otherwise; without one the

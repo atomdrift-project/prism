@@ -155,13 +155,12 @@ func TestTraitChipID(t *testing.T) {
 
 // TestResultTemplateIdentity covers item-4 consistency: the detail hero wears
 // the same identity grammar as the feed row that was clicked, plus the
-// marketplace listing line, install count, and social-preview tags.
+// marketplace listing line, and social-preview tags.
 func TestResultTemplateIdentity(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 	data := singleFileData()
 	data.Headline = "Volume Max 5.2.1"
 	data.RegistryDesc = "Boost your volume up to 600%."
-	data.Users = "412,033"
 	data.MetaDesc = "posts every visited URL to a hardcoded endpoint"
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
@@ -174,7 +173,6 @@ func TestResultTemplateIdentity(t *testing.T) {
 		`property="og:description" content="posts every visited URL to a hardcoded endpoint"`,
 		`>Volume Max 5.2.1</h1>`,
 		"“Boost your volume up to 600%.”",
-		">412,033 installs<",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("result page missing %q", want)

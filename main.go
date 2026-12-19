@@ -730,8 +730,8 @@ type resultData struct {
 	// pasted URLs from another browser, and stale wayback captures all fail.
 	DownloadToken string
 	// AppealToken is a CSRF token bound to the "appeal" action, set only when
-	// false-positive reports are configured. With it, a hostile page's Rescan
-	// button first asks whether to report the sample (appeal.go).
+	// false-positive reports are configured. With it, a hostile page's actions
+	// menu offers Appeal (appeal.go).
 	AppealToken string
 	FileType    string
 	// DeferredMembers marks a compacted-archive page whose member Content and
@@ -777,7 +777,7 @@ type resultData struct {
 	LLMConfidence     int
 	// LLMGrade is the interpreter's own verdict, before the blend.
 	LLMGrade string
-	// OSSF is the report button; nil when there is nothing to report.
+	// OSSF is the menu's report item; nil when there is nothing to report.
 	OSSF *ossfAction
 	// ReviewDescription is what the person who ruled on the file said it is
 	// (hopper mv -identity -description, rulingSays), while their ruling
@@ -788,13 +788,12 @@ type resultData struct {
 	// Headline is the hero's identity line, sharing the feed rows' grammar
 	// (marketplace title → package → filename, plus attributed version) so
 	// the name the user clicked in the feed is the name on the page.
-	// RegistryDesc and Users are the marketplace listing description and
-	// formatted install count; both empty when no registry record exists.
+	// RegistryDesc is the marketplace listing description, empty when no
+	// registry record exists.
 	// MetaDesc is the social-preview description (og:description): the LLM
 	// rationale, else the strongest trait's description, else empty.
 	Headline     string
 	RegistryDesc string
-	Users        string
 	MetaDesc     string
 	FirstSeenAgo string
 	FirstSeenAt  string
@@ -807,13 +806,6 @@ type resultData struct {
 	// from samples.domain as a fallback. Empty when neither is known
 	// (the template hides the row).
 	SourceLabel string
-	// Ecosystem is hopper's registry/distro label (e.g. "npm", "pypi").
-	// Empty for uploads or rows hopper could not attribute; the template
-	// hides the meta row when empty.
-	Ecosystem string
-	// EcosystemURL is the firehose filtered to this ecosystem (e.g.
-	// "/firehose?eco=javascript"). Empty when Ecosystem is empty.
-	EcosystemURL string
 	// PURL is the full versioned Package URL shown in the hero, using the
 	// human-readable UI spelling for npm scopes (e.g. "pkg:npm/@scope/pkg") —
 	// hopper's version-less PURLBase with the version appended. Empty for
@@ -9057,14 +9049,6 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		data.RefreshAllowed = time.Since(analyzedAt) >= refreshCooldown
 	}
 	data.SourceURL, data.SourceLabel = sourceDisplay(res.SourceURL, res.SourceDomain)
-	// The header names the marketplace a package came from, as the lists do;
-	// a file with no package names what it runs on.
-	if src := pkgparse.Source(res.PURLBase); src != "" {
-		data.Ecosystem, data.EcosystemURL = src, firehoseURL(listFilter{source: src})
-	} else if res.Ecosystem != "" {
-		data.Ecosystem = res.Ecosystem
-		data.EcosystemURL = ecosystemURL(res.Ecosystem)
-	}
 	data.PURL = purlDisplay(res)
 	data.PURLIndexURL = purlIndexURL(res.PURLBase)
 	// The raw filename feeds the headline (data.Filename is pre-escaped and
@@ -9073,7 +9057,6 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	data.ShowFilename = filename != "" && filename != data.Headline && !isHashName(filename)
 	data.RegistryDesc = truncDesc(res.RegistryDesc)
 	data.ReviewDescription = res.ReviewDescription
-	data.Users = formatCount(res.RegistryDownloads)
 	if !res.CreatedAt.IsZero() {
 		data.FirstSeenAt = res.CreatedAt.Format("2 Jan 2006 15:04 UTC")
 		data.FirstSeenAgo = timeAgo(time.Since(res.CreatedAt))

@@ -336,10 +336,10 @@ func archiveData() resultData {
 	}
 }
 
-// The result page's action is called Rescan, and on a hostile page with
-// false-positive reports configured it first asks whether to report the
-// sample. Anything short of both renders the plain button and no dialog.
-func TestResultRescanOffersAppealOnlyWhenHostile(t *testing.T) {
+// The actions menu always offers Rescan, which asks nothing, and on a hostile
+// page with false-positive reports configured it offers Appeal, which asks
+// first. Anything short of both renders neither Appeal nor its dialog.
+func TestResultOffersAppealOnlyWhenHostile(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 	cases := []struct {
 		name       string
@@ -363,7 +363,7 @@ func TestResultRescanOffersAppealOnlyWhenHostile(t *testing.T) {
 				t.Fatalf("execute: %v", err)
 			}
 			out := buf.String()
-			for _, want := range []string{`aria-label="Rescan analysis. Shortcut: r"`, ">Rescan</button>", "r rescan"} {
+			for _, want := range []string{`aria-label="Rescan analysis. Shortcut: r"`, "<b>Rescan</b>", "r rescan"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("missing %q", want)
 				}
@@ -372,17 +372,45 @@ func TestResultRescanOffersAppealOnlyWhenHostile(t *testing.T) {
 				t.Error("page still says Refresh")
 			}
 			for _, want := range []string{
-				`id="appeal-dialog" data-csrf="123.sig"`,
-				"Report sample as a false positive?",
+				`id="appeal-btn" data-sha="` + d.SHA256 + `" data-csrf="123.sig" aria-haspopup="dialog"`,
+				`id="appeal-dialog"`,
+				"Appeal as a false positive?",
 				`value="appeal">Yes, False Positive</button>`,
-				`value="rescan" autofocus>No, just rescan</button>`,
-				`id="appeal-note"`,
-				`aria-haspopup="dialog"`,
+				`value="cancel" autofocus>Cancel</button>`,
 			} {
 				if got := strings.Contains(out, want); got != tc.wantDialog {
 					t.Errorf("contains %q = %v, want %v", want, got, tc.wantDialog)
 				}
 			}
 		})
+	}
+}
+
+// Download sits beside the menu, not in it, and the menu is there for what it
+// holds: a page with nothing more to offer has none.
+func TestResultMenu(t *testing.T) {
+	tmpl := resultTemplateForTest(t)
+	render := func(d resultData) string {
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, d); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		return buf.String()
+	}
+	d := singleFileData()
+	if page := render(d); !strings.Contains(page, ">Download</a>") || strings.Contains(page, `<details class="menu">`) {
+		t.Error("a page with only a download shows a menu, or no Download")
+	}
+	d.RefreshAllowed = true
+	before, menu, ok := strings.Cut(render(d), `<details class="menu">`)
+	menu, _, closed := strings.Cut(menu, "</details>")
+	if !ok || !closed || !strings.Contains(menu, `aria-label="More actions"`) || !strings.Contains(menu, "<b>Rescan</b>") {
+		t.Errorf("the menu does not hold Rescan:\n%s", menu)
+	}
+	if !strings.Contains(before, ">Download</a>") || strings.Contains(menu, "Download") {
+		t.Error("Download is not beside the menu")
+	}
+	if strings.Contains(render(resultData{RiskLevel: "benign"}), `class="actions"`) {
+		t.Error("an empty action row is shown")
 	}
 }
