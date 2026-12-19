@@ -345,6 +345,52 @@ func TestMalwareArgs(t *testing.T) {
 	}
 }
 
+// The home page's cards are the heads of the two logs: each wears its log's
+// own heading and lede, and its rows speak the log's grammar.
+func TestHomePreviews(t *testing.T) {
+	seen := time.Date(2026, 12, 19, 4, 42, 0, 0, time.UTC)
+	thread := falloutRow{
+		feedRow: feedRow{
+			SHA256: strings.Repeat("a", 64), Package: "aibcmedia/aibc", Ecosystem: "vscode",
+			Why: "patches another extension's webview", AnalyzedAt: seen, AnalyzedDate: "7h ago",
+		},
+		Chip: "6 versions", ChipTitle: "Versions of vscode/aibcmedia/aibc", Since: "since Thu",
+	}
+	var sb strings.Builder
+	err := parseForTest(t, "home.html").Execute(&sb, homePageData{
+		HasHopper: true,
+		Previews: []preview{
+			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Rows: []falloutRow{thread}, Count: 456},
+			{Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet."},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := sb.String()
+	for _, want := range []string{
+		`<h2 id="fallout-h">Fallout</h2>`,
+		`<p>Supply-chain attacks.</p>`,
+		`<a class="link" href="/fallout">All 456 →</a>`,
+		`<h2 id="malware-h">Zero-Day Malware</h2>`,
+		`<p>Recently discovered malware across the Internet.</p>`,
+		`<a class="link" href="/malware">All →</a>`,
+		`<a class="hrow" href="/` + strings.Repeat("a", 64) + `">`,
+		`<span class="thread-chip" title="Versions of vscode/aibcmedia/aibc">6 versions</span>`,
+		`<span class="thread-since">since Thu</span>`,
+		`title="2026-12-19 04:42 UTC"`,
+		`<div class="empty">Nothing yet.</div>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("home missing %q", want)
+		}
+	}
+	// The card once called every row confirmed; most are not.
+	if strings.Contains(body, "Confirmed malicious") {
+		t.Error(`home still says "Confirmed malicious"`)
+	}
+}
+
 func TestStaticPages(t *testing.T) {
 	homeTemplate = parseForTest(t, "home.html")
 	apiTemplate = parseForTest(t, "api.html")
@@ -385,7 +431,7 @@ func TestStaticPages(t *testing.T) {
 		sha256API + "{sha256}",
 		"/static/js/api.js",
 		`<a href="/api" aria-current="page">API</a>`,
-		"512 requests a day (anonymous)",
+		"2,048 requests a day (anonymous)",
 		`4,096 requests a day (<a href="https://console.atomdrift.com/">with token</a>)`,
 		`href="https://console.atomdrift.com/plans"`,
 		"starting at $2/mo.",

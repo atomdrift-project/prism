@@ -1,12 +1,11 @@
 {{- /* One preview row, in the grammar of the lists it previews: name, status
        mark, a thread's chip, what it runs on, why, when. Dot is a falloutRow. */ -}}
 {{define "homerow"}}
-            <a class="hrow" href="/{{.SHA256}}">
-                <span class="hrow-main">
-                    <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{template "rowmark" .}}{{if .Chip}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span>{{else if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
-                    <span class="hrow-desc">{{with or .Why .Blurb}}<span class="why" title="{{.}}">{{.}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{end}}{{end}}</span>
-                </span>
+            <a class="hrow{{if .Fresh}} is-fresh{{end}}" href="/{{.SHA256}}">
+                <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{template "rowmark" .}}{{if .Chip}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span>{{else if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}</span>
+                <span class="hrow-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                 <span class="hrow-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}">{{.AnalyzedDate}}{{with .Since}}<span class="thread-since">{{.}}</span>{{end}}</span>
+                <span class="hrow-desc">{{with or .Why .Blurb}}<span class="why" title="{{.}}">{{.}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{end}}{{end}}</span>
             </a>
 {{end}}
 <!DOCTYPE html>
@@ -39,7 +38,7 @@
         .lockup p a:hover { color: var(--blue); }
         .lookup { width: 100%; max-width: 860px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
         .lookup > label { font-size: 15px; color: var(--ink-soft); letter-spacing: -0.01em; }
-        .lookup .search-form { flex: none; max-width: none; height: auto; min-height: 62px; gap: 12px; padding: 7px 7px 7px 20px; border: 1px solid #d4d4d8; border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03); }
+        .lookup .search-form { order: 0; flex: none; max-width: none; height: auto; min-height: 62px; gap: 12px; padding: 7px 7px 7px 20px; border: 1px solid #d4d4d8; border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03); }
         .lookup .search-form:hover { border-color: #a1a1aa; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04); }
         .lookup .search-form:focus-within { border-color: var(--ink); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06), 0 0 0 3px rgba(10, 10, 10, 0.08); }
         .lookup .search-form input { height: 46px; font-size: 16px; }
@@ -56,30 +55,50 @@
         .drop-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 56px; border: 2px dashed var(--toxic-muted); border-radius: 14px; background: #ffffff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08); font-family: var(--display); font-weight: 700; font-size: 22px; letter-spacing: -0.3px; color: var(--ink); }
         .drop-box small { font-family: var(--mono); font-weight: 400; font-size: 12px; letter-spacing: 0.02em; color: var(--ink-soft); }
         .previews { width: 100%; display: flex; flex-wrap: wrap; gap: 28px; }
-        .previews .card { flex: 1 1 420px; min-width: 0; }
+        /* The cards stand the same height; rows share out what a longer
+           neighbour adds, so neither card ends on a blank band. */
+        .previews .card { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
+        .previews .empty { flex: 1 0 auto; }
         /* A preview is the head of its list: the same cream header a day of the list wears. */
         .card-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 16px 20px 13px; background: var(--cream); }
         .card-head h2 { padding: 0; }
         .card-head p { margin: 2px 0 0; font-size: 13px; color: var(--ink-soft); }
         .card-head a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 13px; white-space: nowrap; }
-        .hrow { display: flex; align-items: flex-start; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--rule); color: var(--ink); transition: background 0.15s, box-shadow 0.15s; }
+        /* A preview row is a log row cut to two lines: name, what it runs on
+           and when, over the reason. The ecosystem keeps a column, as on the
+           log, so the badges line up down the card. */
+        .hrow { display: grid; grid-template-columns: minmax(0, 1fr) 92px 64px; grid-template-areas: "name eco when" "desc desc when"; column-gap: 14px; row-gap: 3px; align-items: start; padding: 12px 20px; border-top: 1px solid var(--rule); color: var(--ink); transition: background 0.15s, box-shadow 0.15s; flex: 1 0 auto; align-content: start; }
         .hrow:hover { background: var(--cream); box-shadow: inset 3px 0 0 var(--toxic-muted); color: var(--ink); }
         .hrow:hover b { text-decoration: underline; text-underline-offset: 2px; }
-        .hrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-        .hrow-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+        .hrow-name { grid-area: name; display: flex; align-items: center; gap: 7px; min-width: 0; }
         .hrow-name b { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hrow-name .eco-badge, .hrow-name svg, .hrow-name .first-badge { flex: none; }
-        .hrow-desc, .hrow-desc .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hrow-desc { font-size: 13px; color: var(--ink-mid); }
+        .hrow-name svg { flex: none; }
+        .hrow-eco { grid-area: eco; min-width: 0; padding-top: 2px; }
+        .hrow-eco .eco-badge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+        /* The reason is the row's point: it wraps once before it is cut. */
+        .hrow-desc { grid-area: desc; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--ink-mid); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
         .hrow-desc .why { display: block; }
         .hrow-desc .why::first-letter { text-transform: uppercase; }
         .hrow-desc .why-chip + .why-chip::before { content: ", "; }
-        .hrow-when { flex: none; margin-top: 2px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+        .hrow-when { grid-area: when; padding-top: 2px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+        /* Fresh (<6h) rows carry the log's lime edge and live dot. */
+        .hrow.is-fresh { box-shadow: inset 3px 0 0 var(--toxic); }
+        .hrow.is-fresh:hover { box-shadow: inset 3px 0 0 var(--toxic-muted); }
+        .hrow.is-fresh .hrow-when { color: var(--ink); font-weight: 500; }
+        .hrow.is-fresh .hrow-when::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--toxic-muted); vertical-align: 1px; }
         @media (max-width: 760px) {
             .page { gap: 28px; padding-top: 28px; }
             .hero { gap: 22px; }
             .lookup .search-form { min-height: 56px; padding: 6px 6px 6px 14px; }
             .lookup button { min-height: 42px; padding: 0 18px; font-size: 14px; }
+        }
+        /* A card too narrow for a column of badges gives the name the line:
+           the badge leads the reason instead. The card's width decides, not
+           the window's, since two cards share a mid-width window. */
+        @container (max-width: 500px) {
+            .hrow { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "name name when" "eco desc desc"; column-gap: 10px; }
+            .hrow-eco { padding-top: 0; }
+            .hrow-eco:empty { display: none; }
         }
     </style>
 </head>
@@ -119,26 +138,19 @@
         {{if .Chrome.UploadEnabled}}<div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true"><div class="drop-box">Drop a file to analyze<small>Up to 100 MiB · results are public</small></div></div>{{end}}
         {{if .HasHopper}}
         <div class="previews">
-            <section class="card" aria-labelledby="fallout-h">
+            {{- /* Each card is the head of a log, under that log's own heading and lede. */}}
+            {{range .Previews}}
+            <section class="card" aria-labelledby="{{.Slug}}-h">
                 <div class="card-head">
                     <div>
-                        <h2 id="fallout-h">Fallout</h2>
-                        <p>Supply-chain attacks</p>
+                        <h2 id="{{.Slug}}-h">{{.Heading}}</h2>
+                        <p>{{.Lede}}</p>
                     </div>
-                    <a class="link" href="/fallout">All{{with .Chrome.FalloutCount}} {{.}}{{end}} →</a>
+                    <a class="link" href="/{{.Slug}}">All{{with .Count}} {{.}}{{end}} →</a>
                 </div>
-                {{range .Fallout}}{{template "homerow" .}}{{else}}<div class="empty">Nothing this week.</div>{{end}}
+                {{range .Rows}}{{template "homerow" .}}{{else}}<div class="empty">{{.Empty}}</div>{{end}}
             </section>
-            <section class="card" aria-labelledby="malware-h">
-                <div class="card-head">
-                    <div>
-                        <h2 id="malware-h">Zero-Day Malware</h2>
-                        <p>Confirmed malicious</p>
-                    </div>
-                    <a class="link" href="/malware">All →</a>
-                </div>
-                {{range .Malware}}{{template "homerow" .}}{{else}}<div class="empty">Nothing yet.</div>{{end}}
-            </section>
+            {{end}}
         </div>
         {{end}}
     </main>

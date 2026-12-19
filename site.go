@@ -20,6 +20,15 @@ const sha256API = "https://sha256.is/"
 // homeRows is how many rows each list on the home page previews.
 const homeRows = 5
 
+// What the two logs are called, on their own pages and on the home page's
+// previews of them: one spelling each, so the two cannot drift apart.
+const (
+	falloutHeading = "Fallout"
+	falloutLede    = "Supply-chain attacks."
+	malwareHeading = "Zero-Day Malware"
+	malwareLede    = "Recently discovered malware across the Internet."
+)
+
 // versionPills caps a package page's version filter.
 const versionPills = 10
 
@@ -71,13 +80,26 @@ type pill struct {
 	Active bool
 }
 
+// preview is the head of one log on the home page: its newest rows under the
+// heading and lede its own page wears.
+type preview struct {
+	// Slug is the log's path, less the slash: "fallout", "malware".
+	Slug    string
+	Heading string
+	Lede    string
+	// Empty is what the card says when it has no rows.
+	Empty string
+	Rows  []falloutRow
+	// Count rides on the link to the whole log; zero shows nothing.
+	Count int
+}
+
 type homePageData struct {
 	Stats       *indexStats
 	Nonce       string // script-src nonce
 	StyleNonce  string // style-src nonce
 	BuildCommit string
-	Fallout     []falloutRow
-	Malware     []falloutRow
+	Previews    []preview
 	Chrome      chrome
 	HasHopper   bool
 }
@@ -113,8 +135,16 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	if data.HasHopper {
 		now := time.Now().In(viewerLocation(r))
-		data.Fallout = latestFallout(r.Context(), now)
-		data.Malware = latestMalware(r.Context(), now)
+		data.Previews = []preview{
+			{
+				Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Empty: "Nothing this week.",
+				Rows: latestFallout(r.Context(), now), Count: data.Chrome.FalloutCount,
+			},
+			{
+				Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet.",
+				Rows: latestMalware(r.Context(), now),
+			},
+		}
 	}
 	if err := homeTemplate.Execute(w, data); err != nil {
 		logger.Error("template execution failed", "template", "home", "error", err)
@@ -202,8 +232,8 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 	feedsOnly := parseBoolQuery(query.Get("feeds"))
 	link := func(g listFilter) string { return listURL("/"+malwareList, g, feedsOnly, "", sens) }
 	data := falloutPageData{
-		Heading:        "Zero-Day Malware",
-		Lede:           "Recently discovered malware across the Internet.",
+		Heading:        malwareHeading,
+		Lede:           malwareLede,
 		Feed:           malwareFeed.Path,
 		Malware:        true,
 		FeedsOnly:      feedsOnly,

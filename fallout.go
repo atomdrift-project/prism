@@ -439,8 +439,8 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		week = falloutWeekOf(now, now)
 	}
 	data := falloutPageData{
-		Heading:        "Fallout",
-		Lede:           "Supply-chain attacks.",
+		Heading:        falloutHeading,
+		Lede:           falloutLede,
 		Feed:           falloutFeed.Path,
 		Nonce:          nonceFor(r),
 		StyleNonce:     styleNonceFor(r),
