@@ -412,7 +412,7 @@ func TestStaticPages(t *testing.T) {
 
 	home := get("/")
 	for _, want := range []string{
-		"Look up a file by hash or a package by PURL",
+		`Look up a file by hash or a package by <a href="/purl">PURL</a>`,
 		`<form method="GET" action="/firehose" class="search-form" id="search-form"`,
 	} {
 		if !strings.Contains(home, want) {

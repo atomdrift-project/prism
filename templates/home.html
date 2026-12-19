@@ -38,6 +38,7 @@
         .lockup p a:hover { color: var(--blue); }
         .lookup { width: 100%; max-width: 860px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
         .lookup > label { font-size: 15px; color: var(--ink-soft); letter-spacing: -0.01em; }
+        .lookup > label a { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
         .lookup .search-form { order: 0; flex: none; max-width: none; height: auto; min-height: 62px; gap: 12px; padding: 7px 7px 7px 20px; border: 1px solid #d4d4d8; border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03); }
         .lookup .search-form:hover { border-color: #a1a1aa; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04); }
         .lookup .search-form:focus-within { border-color: var(--ink); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06), 0 0 0 3px rgba(10, 10, 10, 0.08); }
@@ -120,7 +121,7 @@
                 {{if isPublic}}<p>an <a href="https://atomdrift.org/">atomdrift</a> project</p>{{end}}
             </div>
             <div class="lookup">
-                <label for="search-input">Look up a file by hash or a package by PURL</label>
+                <label for="search-input">Look up a file by hash or a package by <a href="/purl">PURL</a></label>
                 <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
                     <input type="search" name="q" id="search-input" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" autofocus />

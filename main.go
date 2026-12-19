@@ -2426,6 +2426,11 @@ func main() {
 		logger.Error("failed to parse api template", "error", tmplErr)
 		os.Exit(1)
 	}
+	purlTemplate, tmplErr = template.New("purl.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/purl.html")
+	if tmplErr != nil {
+		logger.Error("failed to parse purl template", "error", tmplErr)
+		os.Exit(1)
+	}
 	contributingTemplate, tmplErr = template.New("contributing.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/contributing.html")
 	if tmplErr != nil {
 		logger.Error("failed to parse contributing template", "error", tmplErr)
@@ -2698,6 +2703,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /malware", handleMalware)
 	mux.HandleFunc("GET /review", handleReview)
 	mux.HandleFunc("GET /api", handleAPI)
+	mux.HandleFunc("GET /purl", handlePURLs)
 	mux.HandleFunc("GET /contributing", handleContributing)
 	mux.HandleFunc("GET "+malwareFeed.Path, handleMalwareAtom(malwareFeed))
 	mux.HandleFunc("GET "+falloutFeed.Path, handleFalloutAtom(falloutFeed, 2))
