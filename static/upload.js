@@ -280,27 +280,31 @@ if (feedsFilter) {
   });
 }
 
-// Fallout: waves start open, and a day band's "Collapse all" folds every one
-// in it, then opens them again. It is hidden until this runs; each wave still
-// folds on its own without it.
-for (const button of document.querySelectorAll("button.expand-all")) {
-  const band = button.closest(".day-card") || button.closest(".day")?.nextElementSibling;
-  if (!band) continue;
-  const waves = () => [...band.querySelectorAll("details.wave")];
-  const sync = () => {
-    const open = waves().every((d) => d.open);
-    button.textContent = open ? "Collapse all" : "Expand all";
-    button.setAttribute("aria-expanded", String(open));
-  };
+// An opened thread copies every hash it lists, one a line: the form a
+// blocklist or a ticket takes. The button is hidden until this runs, and
+// where there is no clipboard it stays hidden; each hash still copies alone.
+for (const button of document.querySelectorAll("button.copy-hashes")) {
+  if (!navigator.clipboard) break;
+  const label = button.textContent;
   button.addEventListener("click", () => {
-    const open = !waves().every((d) => d.open);
-    for (const d of waves()) d.open = open;
-    sync();
+    const hashes = [...button.closest(".thread-body").querySelectorAll(".file-sha")].map((el) =>
+      el.textContent.trim()
+    );
+    navigator.clipboard
+      .writeText(`${hashes.join("\n")}\n`)
+      .then(() => {
+        button.classList.add("copied");
+        button.textContent = "Copied";
+        setTimeout(() => {
+          button.classList.remove("copied");
+          button.textContent = label;
+        }, 1200);
+      })
+      .catch(() => {
+        /* clipboard refused — the hashes stay selectable */
+      });
   });
-  // toggle does not bubble, so the band listens as it passes down.
-  band.addEventListener("toggle", sync, true);
   button.hidden = false;
-  sync();
 }
 
 // The sensitivity menu is a <details>: a click elsewhere or Escape closes it.

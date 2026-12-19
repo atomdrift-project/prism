@@ -1,7 +1,7 @@
 package main
 
 // The Fallout log is the damage feed at /fallout: every hostile catch of one
-// calendar week, grouped into day bands, campaigns collapsed into waves.
+// calendar week, grouped into day bands, campaigns folded into threads.
 // /fallout is the week in progress; /fallout?week=2026-08-24 is the week that
 // Monday began, back to falloutArchiveWeeks. A dated URL names the same
 // catches forever, which is what makes a week citable in a writeup.
@@ -18,15 +18,19 @@ package main
 // zone arrives in the tz cookie (see viewerLocation) and reaches every band
 // through the location carried on the now passed to buildFalloutView.
 //
-// Within a day, every row — waves and singles alike — reads newest first: a
-// wave sits at its newest catch's timestamp, and its own members sort newest
-// first too. Releases sharing an exact versioned PURL fold into one row with
-// multiple hashes first; a wave then groups connected releases on the same day
-// that share a provider + behavioral malecule shape or the same version-less
-// package PURL (three catches or more, or two or more distinct versions of the
-// same package). Its row is titled by its best exemplar — the top-downloaded
-// member when install counts are known, the hottest otherwise — because 23
-// typosquats of one drainer kit are one event, not 23.
+// Rows read newest first. Releases sharing an exact versioned PURL fold into
+// one row with several hashes; a thread then gathers the week's connected
+// releases, those sharing a provider and behavioral malecule shape or one
+// version-less package PURL (three catches or more, or two versions of one
+// package), into a single row at its newest catch. The week is threaded
+// whole, not a day at a time: a campaign that runs Tuesday to Friday is one
+// row under Friday, not a row under each day. A thread is titled by its best
+// exemplar — the top-downloaded member when install counts are known, the
+// hottest otherwise — because 23 typosquats of one drainer kit are one
+// event, not 23.
+//
+// Malware (/malware, site.go) is the same log without the supply-chain bars:
+// buildLogView draws both, so the two pages differ only in what they admit.
 
 import (
 	"cmp"
@@ -60,11 +64,10 @@ const (
 	// falloutWeekLayout is how a week is spelled in a URL and a cache key: the
 	// date of the Monday it starts on.
 	falloutWeekLayout = "2006-01-02"
-	// waveMinSize is the smallest multi-package campaign worth collapsing:
+	// threadMinSize is the smallest multi-package campaign worth folding:
 	// below three members, unrelated packages read better individually than
-	// as a wave row. Multiple distinct versions of the same package PURL
-	// still collapse at two or more.
-	waveMinSize = 3
+	// as one row. Distinct versions of one package PURL still fold at two.
+	threadMinSize = 3
 )
 
 // falloutWeek is one page of the log: the calendar week [Start, End) in the
@@ -247,9 +250,9 @@ func (f falloutVerificationFilter) matches(corroborated bool) bool {
 	}
 }
 
-// falloutRow is one line of the log: a single catch, or a wave of them
+// falloutRow is one line of the log: a single catch, or a thread of them
 // represented by its exemplar. The embedded feedRow is the exemplar itself,
-// so identity, rationale, and chips render with the ledger's grammar.
+// so a thread reads in the same grammar as a single catch.
 //
 //nolint:govet // fieldalignment: embedded-first reads better on a struct built a page at a time
 type falloutRow struct {
@@ -262,24 +265,64 @@ type falloutRow struct {
 	// ("biggest blast radius", "first seen anywhere"). Computed, never written.
 	Ribbon    string
 	RibbonTip string
-	// WaveLabel/WaveLabelTitle name what tied a wave's members together on its
-	// sub-line (their behavioral malecule shape, or their shared package PURL
-	// for a same-package burst). Empty falls back to Shape in the template.
-	WaveLabel      string
-	WaveLabelTitle string
-	// Members are a wave's catches, newest first, each a row of its own
-	// once the wave is opened, and WaveSize their count; both zero for a
-	// single catch.
-	Members  []feedRow
-	WaveSize int
+	// Chip counts what a thread folds, beside its name ("9 versions",
+	// "+4 lookalikes"), and ChipTitle spells that out (threadChip).
+	Chip      string
+	ChipTitle string
+	// Since names the day a thread began when it is not the day it sits
+	// under: "since Fri".
+	Since string
+	// Hunt is the search for every file of the exemplar's malecule shape,
+	// offered inside an opened thread; empty when it has no shape.
+	Hunt string
+	// Members are a thread's catches, newest first, each a line of its own
+	// once the thread is opened; nil for a single catch.
+	Members []feedRow
 }
 
-// IsWave reports whether the row represents a collapsed campaign. Value
-// receiver on purpose: html/template calls it on the non-addressable copies a
-// {{range}} yields, which cannot reach a pointer receiver's method set.
+// IsThread reports whether the row folds several catches. Value receiver on
+// purpose: html/template calls it on the non-addressable copies a {{range}}
+// yields, which cannot reach a pointer receiver's method set.
 //
 //nolint:gocritic // see above — a pointer receiver breaks template rendering
-func (r falloutRow) IsWave() bool { return r.WaveSize >= 2 }
+func (r falloutRow) IsThread() bool { return len(r.Members) > 0 }
+
+// Hashes counts the SHA-256s an opened thread lists: every file of every
+// member release.
+//
+//nolint:gocritic // a value receiver, as on IsThread
+func (r falloutRow) Hashes() int {
+	n := 0
+	for i := range r.Members {
+		n += max(1, len(r.Members[i].Artifacts))
+	}
+	return n
+}
+
+// shapeGroup is one group of a malecule shape as the page spells it: the
+// element that leads it and the members it holds, "O" and "(CCa)".
+type shapeGroup struct{ Lead, Rest string }
+
+// ShapeGroups splits the exemplar's shape into its groups, so the page can
+// set each apart: "O(CCa)H(Db)" is O(CCa) and H(Db).
+//
+//nolint:gocritic // a value receiver, as on IsThread
+func (r falloutRow) ShapeGroups() []shapeGroup {
+	var groups []shapeGroup
+	for rest := r.Shape; rest != ""; {
+		group := rest
+		if i := strings.IndexByte(rest, ')'); i >= 0 {
+			group = rest[:i+1]
+		}
+		rest = rest[len(group):]
+		lead, members, _ := strings.Cut(group, "(")
+		if members != "" {
+			members = "(" + members
+		}
+		groups = append(groups, shapeGroup{Lead: lead, Rest: members})
+	}
+	return groups
+}
 
 // falloutEcoSeg is one slice of a day card's 4px ecosystem composition bar.
 type falloutEcoSeg struct {
@@ -293,17 +336,15 @@ type falloutEcoSeg struct {
 // falloutDay is one day band of the log.
 type falloutDay struct {
 	Label   string // "TODAY", "YESTERDAY", or an uppercase weekday
-	Sub     string // "Mon Aug 4 · 21 catches · 2 waves · 4 singles"
-	Summary string // "21 catches · 2 waves · 4 singles" or "9 catches"
-	// ID anchors the band so the week strip can jump to it; Date and Count
-	// feed the header and strip without re-parsing Sub.
+	Summary string // "18 packages · 30 catches", or "9 catches" when none fold
+	// ID anchors the band so a link can cite it; Count is the catches it
+	// holds, a thread's members each counted.
 	ID          string
 	Date        string
 	EcoBarLabel string
 	EcoBar      []falloutEcoSeg
 	Rows        []falloutRow
 	Count       int
-	Waves       int // how many of Rows are waves: the band's "Collapse all" needs one
 	Today       bool
 }
 
@@ -321,6 +362,11 @@ type falloutSector struct {
 }
 
 type falloutPageData struct {
+	// Heading and Lede title the page and Feed is its Atom feed's path: the
+	// log's own on Fallout, Malware's on Malware.
+	Heading     string
+	Lede        string
+	Feed        string
 	CurrentURL  string
 	Nonce       string
 	SelectedEco string
@@ -352,6 +398,10 @@ type falloutPageData struct {
 	CurrentWeek   bool
 	FeedDegraded  bool
 	Filtered      bool
+	// Malware marks the Malware page: no weeks to page through, and the
+	// sightings toggle, which FeedsOnly holds.
+	Malware   bool
+	FeedsOnly bool
 }
 
 const falloutMeterSegs = 6
@@ -389,6 +439,9 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		week = falloutWeekOf(now, now)
 	}
 	data := falloutPageData{
+		Heading:        "Fallout",
+		Lede:           "Supply-chain attacks.",
+		Feed:           falloutFeed.Path,
 		Nonce:          nonceFor(r),
 		StyleNonce:     styleNonceFor(r),
 		BuildCommit:    buildCommit,
@@ -454,15 +507,9 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			data.WeeklyCount = view.WeeklyCount
 			data.MeterSegs = view.MeterSegs
 			data.WindowLabel = view.WindowLabel
-			for i := range data.Sectors {
-				chip := &data.Sectors[i]
-				target := f
-				target.eco = chip.Ecosystem
-				if chip.Active {
-					target.eco = ""
-				}
-				chip.URL = falloutURL(week.param(), target, verifiedRaw, sens)
-			}
+			linkSectors(data.Sectors, f, func(g listFilter) string {
+				return falloutURL(week.param(), g, verifiedRaw, sens)
+			})
 		}
 	}
 	w.Header().Set("Link", fontPreloadLink)
@@ -769,14 +816,13 @@ type falloutView struct {
 }
 
 // buildFalloutView assembles the log from the week's snapshot rows: the
-// window, the sector strip, and the day bands in newest-first order. selectedEco,
-// when set, narrows the day bands to one sector; the strip always shows every
-// sector with damage so the filter chips stay navigable.
+// catches that clear its bars in the reader's own week, drawn by
+// buildLogView.
 //
 // now carries the reader's zone, and every calendar date the page states —
-// band label, band subtitle, window label, the meter's notion of the newest
-// day — is read in that zone, as are the week's own boundaries. Instants (the
-// window edges, row ages) are absolute and need no conversion.
+// band label, window label, the meter's notion of the newest day — is read in
+// that zone, as are the week's own boundaries. Instants (the window edges, row
+// ages) are absolute and need no conversion.
 //
 // truncated is the snapshot's own report that it stopped short of the window
 // (see feedSamplesInWindow). It is the only way to tell a quiet Monday from a
@@ -786,20 +832,33 @@ func buildFalloutView(
 	rows []feedRow, truncated bool, now time.Time, week falloutWeek,
 	f listFilter, verified falloutVerificationFilter, sens sensitivity,
 ) falloutView {
-	loc := now.Location()
-	selectedEco := f.eco
 	shown := falloutRowsInWindow(rows, week, verified, sens)
-	oldest := week.End
-	for i := range shown {
-		if shown[i].AnalyzedAt.Before(oldest) {
-			oldest = shown[i].AnalyzedAt
-		}
+	// A truncated snapshot reached its page cap before the far edge of the
+	// window, so the log covers less than the week it names — the label says
+	// exactly how much rather than overstating the period. Read before the
+	// view folds the rows.
+	label := week.label()
+	if truncated && len(shown) > 0 {
+		oldest := slices.MinFunc(shown, func(a, b feedRow) int { return a.AnalyzedAt.Compare(b.AnalyzedAt) })
+		label = "since " + oldest.AnalyzedAt.In(now.Location()).Format("Jan 2")
 	}
-	// pool is what the reader asked to see of the week: one source's, one
-	// feed's or one malecule shape's catches, or all of them. Filter before
-	// folding so a ?mol= or ?feed= match on one artifact of a release is not
-	// lost behind its sibling, then fold exact versioned PURLs into one row
-	// per release so counts, waves, and the nav badge agree.
+	view := buildLogView(shown, f, now)
+	view.WindowLabel = label
+	return view
+}
+
+// buildLogView draws a log from the rows a page admits: the sector strip, and
+// the day bands in newest-first order. It is the whole of what Fallout and
+// Malware share; each page decides only which rows come in. f.eco narrows the
+// day bands to one sector; the strip always shows every sector with damage,
+// so the filter chips stay navigable.
+func buildLogView(shown []feedRow, f listFilter, now time.Time) falloutView {
+	loc := now.Location()
+	// pool is what the reader asked to see: one source's, one feed's or one
+	// malecule shape's catches, or all of them. Filter before folding so a
+	// ?mol= or ?feed= match on one artifact of a release is not lost behind
+	// its sibling, then fold exact versioned PURLs into one row per release so
+	// counts, threads, and the nav badge agree.
 	var pool []feedRow
 	if f.source != "" || f.feed != "" || f.shape != "" {
 		filtered := slices.DeleteFunc(slices.Clone(shown), func(r feedRow) bool {
@@ -816,19 +875,12 @@ func buildFalloutView(
 
 	view := falloutView{
 		WeeklyCount: len(pool),
-		WindowLabel: week.label(),
+		Sectors:     falloutSectors(pool, f.eco),
 	}
-	// A truncated snapshot reached its page cap before the far edge of the
-	// window, so the log covers less than the week it names — the label says
-	// exactly how much rather than overstating the period.
-	if truncated && len(shown) > 0 {
-		view.WindowLabel = "since " + oldest.In(loc).Format("Jan 2")
-	}
-	view.Sectors = falloutSectors(pool, selectedEco)
 
-	// Heat needs distribution counts over the whole weekly pool — not the
-	// filtered one — so a wave of common typosquats dilutes its own formula
-	// even when the reader is looking at one sector.
+	// Heat needs distribution counts over the whole pool — not the filtered
+	// one — so a run of common typosquats dilutes its own formula even when
+	// the reader is looking at one sector.
 	ecoCount := make(map[string]int, 16)
 	formulaCount := make(map[string]int, len(shown))
 	perDay := make(map[string]int, 8)
@@ -842,28 +894,42 @@ func buildFalloutView(
 			newest = day
 		}
 	}
-	// The meter reads the newest day in view against the week's busiest — for
-	// the week in progress that is today, and for an archive week the day it
+	// The meter reads the newest day in view against the busiest — for the
+	// week in progress that is today, and for an archive week the day it
 	// finished on, so one rule covers both.
 	view.MeterSegs = falloutMeter(perDay[newest], perDay)
 
 	banded := pool
-	if selectedEco != "" {
+	if f.eco != "" {
 		banded = slices.DeleteFunc(slices.Clone(pool), func(r feedRow) bool {
-			return r.Ecosystem != selectedEco
+			return r.Ecosystem != f.eco
 		})
 	}
-	view.Days = falloutDays(banded, ecoCount, formulaCount, len(shown), now)
+	view.Days = falloutDays(threadRows(banded, ecoCount, formulaCount, len(shown)), now)
 	return view
+}
+
+// linkSectors gives each chip of the strip its address: into the sector, or
+// back out of it when it is the active one. link is the page's URL for a
+// filter, so the reader's other choices ride along.
+func linkSectors(sectors []falloutSector, f listFilter, link func(listFilter) string) {
+	for i := range sectors {
+		target := f
+		target.eco = sectors[i].Ecosystem
+		if sectors[i].Active {
+			target.eco = ""
+		}
+		sectors[i].URL = link(target)
+	}
 }
 
 // falloutRowsInWindow is the uncollapsed fallout set: the snapshot's rows
 // narrowed to the reader's own week. The snapshot spans a padded window (see
 // falloutZonePad), so this is where a shared set of rows becomes one zone's
 // week — half-open, [Start, End), so a catch at midnight belongs to the day
-// that is starting and to exactly one week. The HTML view groups the result
-// into waves and caps singles; the Atom feeds keep every row, one per file.
-// Both use the same gates.
+// that is starting and to exactly one week. The HTML view folds the result
+// into threads; the Atom feeds keep every row, one per file. Both use the
+// same gates.
 func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerificationFilter, sens sensitivity) []feedRow {
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
@@ -974,57 +1040,50 @@ func falloutSectors(rows []feedRow, selectedEco string) []falloutSector {
 	return sectors
 }
 
-// falloutDays groups the shown rows into day bands, newest day first, with
-// waves and singles together in newest-first order (each wave placed at its
-// newest member's timestamp). Bands break at midnight in now's zone, so a
-// catch lands in the day the reader saw it happen.
-func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSize int, now time.Time) []falloutDay {
+// falloutDays bands the log's rows by day, newest day first. rows are newest
+// first, and each sits in the day of its newest catch in now's zone: a thread
+// that began earlier in the week appears once, under the day it last moved,
+// and a catch lands in the day the reader saw it happen.
+func falloutDays(rows []falloutRow, now time.Time) []falloutDay {
 	loc := now.Location()
-	byDay := make(map[string][]feedRow, 8)
-	var order []string
-	for i := range shown {
-		day := shown[i].AnalyzedAt.In(loc).Format("2006-01-02")
-		if _, seen := byDay[day]; !seen {
-			order = append(order, day)
+	dayOf := func(r *falloutRow) string { return r.AnalyzedAt.In(loc).Format("2006-01-02") }
+	var days []falloutDay
+	for start := 0; start < len(rows); {
+		day := dayOf(&rows[start])
+		end := start + 1
+		for end < len(rows) && dayOf(&rows[end]) == day {
+			end++
 		}
-		byDay[day] = append(byDay[day], shown[i])
-	}
-	slices.SortFunc(order, func(a, b string) int { return cmp.Compare(b, a) })
-
-	days := make([]falloutDay, 0, len(order))
-	for _, day := range order {
-		rows := byDay[day]
-		waves, singles := splitWaves(rows, ecoCount, formulaCount, poolSize)
-		waveCount := len(waves)
-		bandRows := make([]falloutRow, 0, len(waves)+len(singles))
-		bandRows = append(bandRows, waves...)
-		bandRows = append(bandRows, singles...)
-		sortFalloutRows(bandRows)
-		if len(bandRows) == 0 {
-			continue
+		band := rows[start:end]
+		start = end
+		decorateFalloutRows(band, now)
+		// The band counts what it holds: every catch of a thread that sits in
+		// it, whichever day that catch arrived on, so the bands add up to the
+		// week's count.
+		var catches []feedRow
+		for i := range band {
+			if band[i].IsThread() {
+				catches = append(catches, band[i].Members...)
+			} else {
+				catches = append(catches, band[i].feedRow)
+			}
 		}
-		decorateFalloutRows(bandRows, now)
-		date, err := time.ParseInLocation("2006-01-02", day, loc)
-		if err != nil {
-			continue // impossible: the key came from Format with this layout
+		names := make(map[string]struct{}, len(catches))
+		for i := range catches {
+			names[catchName(&catches[i])] = struct{}{}
 		}
-		ecoBar, ecoBarLabel := falloutEcoBar(rows)
+		date := band[0].AnalyzedAt.In(loc)
+		ecoBar, ecoBarLabel := falloutEcoBar(catches)
 		days = append(days, falloutDay{
-			Label: falloutDayLabel(date, now),
-			Sub: fmt.Sprintf("%s · %s · %d %s · %d %s",
-				date.Format("Mon Jan 2"),
-				plural(len(rows), "catch", "catches"),
-				waveCount, pluralWord(waveCount, "wave", "waves"),
-				len(singles), pluralWord(len(singles), "single", "singles")),
-			Summary:     falloutDaySummary(len(rows), waveCount, len(singles)),
+			Label:       falloutDayLabel(date, now),
+			Summary:     falloutDaySummary(len(names), len(catches)),
 			ID:          "day-" + day,
 			Date:        date.Format("Mon 2 Jan"),
 			EcoBarLabel: ecoBarLabel,
 			EcoBar:      ecoBar,
-			Count:       len(rows),
-			Waves:       waveCount,
+			Count:       len(catches),
 			Today:       day == now.Format("2006-01-02"),
-			Rows:        bandRows,
+			Rows:        band,
 		})
 	}
 	return days
@@ -1032,18 +1091,13 @@ func falloutDays(shown []feedRow, ecoCount, formulaCount map[string]int, poolSiz
 
 const falloutEcoBarWidth = 1000
 
-// falloutDaySummary formats the compact breakdown in a day card's header,
-// omitting wave/single splits when there are no waves to fold.
-func falloutDaySummary(catches, waves, singles int) string {
-	base := plural(catches, "catch", "catches")
-	if waves == 0 {
-		return base
+// falloutDaySummary is the count in a day card's header: its catches, led by
+// the packages they are when threads fold several catches of one.
+func falloutDaySummary(packages, catches int) string {
+	if packages == catches {
+		return plural(catches, "catch", "catches")
 	}
-	if singles == 0 {
-		return fmt.Sprintf("%s · %s", base, plural(waves, "wave", "waves"))
-	}
-	return fmt.Sprintf("%s · %s · %s",
-		base, plural(waves, "wave", "waves"), plural(singles, "single", "singles"))
+	return plural(packages, "package", "packages") + " · " + plural(catches, "catch", "catches")
 }
 
 // falloutEcoBar computes proportional SVG segments (summing to
@@ -1092,28 +1146,25 @@ func falloutEcoBar(rows []feedRow) (segs []falloutEcoSeg, label string) {
 	return segs, "Ecosystem mix: " + strings.Join(parts, ", ")
 }
 
-// splitWaves partitions one day's folded release rows into collapsed waves and
-// singles, both newest first (with each wave's timestamp taken from its newest
-// member, and its members sorted newest first). Releases on the same day form
-// connected components across two equivalence keys:
+// threadRows turns the log's folded release rows into its lines, newest first:
+// a thread for each campaign, placed at its newest catch with its members
+// newest first, and a line for every catch in none. Releases form connected
+// components across two equivalence keys:
 //
-//  1. Same provider and behavioral malecule shape (falloutWaveKey, checking
+//  1. Same provider and behavioral malecule shape (falloutThreadKey, checking
 //     the primary shape and any sibling shapes folded under the same release).
 //  2. Same version-less package PURL (PURLBase), so versions of one package
-//     never split across separate waves or stray singles when their shape
+//     never split across separate threads or stray singles when their shape
 //     drifts between releases.
 //
-// A component collapses into a wave when it holds at least waveMinSize folded
+// A component is a thread when it holds at least threadMinSize folded
 // releases, or at least two distinct versions of the same package PURL. A
 // single version shipping multiple files was already folded into one row by
 // foldReleaseRows, so it stays a single with multiple hashes unless other
-// versions or matching PURLs join it. Every row lands in one of waves or
-// singles, so the band holds as many catches as it counts.
-func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize int) (waves, singles []falloutRow) {
+// versions or matching PURLs join it. Every row lands in exactly one line, so
+// the log holds as many catches as it counts.
+func threadRows(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize int) []falloutRow {
 	n := len(rows)
-	if n == 0 {
-		return nil, nil
-	}
 	parent := make([]int, n)
 	for i := range parent {
 		parent[i] = i
@@ -1145,9 +1196,9 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 		}
 	}
 	for i := range rows {
-		connectShape(falloutWaveKey(&rows[i]), i)
+		connectShape(falloutThreadKey(&rows[i]), i)
 		for _, shape := range rows[i].foldedShapes {
-			connectShape(falloutWaveKeyForShape(&rows[i], shape), i)
+			connectShape(falloutThreadKeyForShape(&rows[i], shape), i)
 		}
 		if base := purlDisplayString(rows[i].PURLBase); base != "" {
 			if first, seen := byPkg[base]; seen {
@@ -1169,40 +1220,74 @@ func splitWaves(rows []feedRow, ecoCount, formulaCount map[string]int, poolSize 
 	}
 
 	heat := func(r *feedRow) float64 { return falloutHeat(r, ecoCount, formulaCount, poolSize) }
+	out := make([]falloutRow, 0, len(roots))
 	for _, r := range roots {
 		members := comps[r]
-		if len(members) < waveMinSize && !hasSamePURLVersions(members) {
+		if len(members) < threadMinSize && !hasSamePURLVersions(members) {
 			for i := range members {
-				singles = append(singles, falloutRow{feedRow: members[i]})
+				out = append(out, falloutRow{feedRow: members[i]})
 			}
 			continue
 		}
 		sortFeedRows(members)
-		// The exemplar names the wave; the wave is as recent as its newest
-		// catch.
-		ex := waveExemplar(members, heat)
-		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
-		if heading := waveHeading(members, &ex); heading != "" {
-			ex.Label = heading
-		}
-		label, title := waveSubLabel(members, &ex)
-		waves = append(waves, falloutRow{
-			feedRow:        ex,
-			WaveLabel:      label,
-			WaveLabelTitle: title,
-			Members:        members,
-			WaveSize:       len(members),
-		})
+		out = append(out, newThread(members, heat))
 	}
+	sortFalloutRows(out)
+	return out
+}
 
-	sortFalloutRows(waves)
-	sortFalloutRows(singles)
-	return waves, singles
+// catchName is what a catch goes by when the log counts names: its package,
+// else its filename; a file with neither is a name of its own.
+func catchName(r *feedRow) string {
+	return cmp.Or(purlDisplayString(r.PURLBase), r.Package, r.RegistryTitle, r.Filename, r.SHA256)
+}
+
+// newThread folds members, newest first, into the one row that stands for
+// them. Its chip counts what it folds: the other names that behave like the
+// exemplar, the versions of one package, or the variants of one name.
+//
+// A thread of one name is its newest catch: that hash and that rationale,
+// under the name without a version. A thread of several names needs a face,
+// and takes its best exemplar's (threadExemplar), set at the newest catch's
+// time, since that is where the thread sits.
+func newThread(members []feedRow, heat func(*feedRow) float64) falloutRow {
+	names := make(map[string]struct{}, len(members))
+	for i := range members {
+		names[catchName(&members[i])] = struct{}{}
+	}
+	ex := members[0]
+	row := falloutRow{Members: members}
+	switch n := len(names); {
+	case n > 1:
+		ex = threadExemplar(members, heat)
+		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
+		row.Chip = fmt.Sprintf("+%d %s", n-1, pluralWord(n-1, "lookalike", "lookalikes"))
+		row.ChipTitle = fmt.Sprintf("%d catches under %d names that behave alike", len(members), n)
+	case hasSamePURLVersions(members):
+		row.Chip = plural(len(members), "version", "versions")
+		row.ChipTitle = "Versions of " + purlDisplayString(ex.PURLBase)
+		// Under the package's name, a member is told apart by its version.
+		for i := range members {
+			if v := members[i].Version; v != "" {
+				members[i].Label = v
+			}
+		}
+	default:
+		row.Chip, row.ChipTitle = plural(len(members), "variant", "variants"), "One name, different bytes"
+	}
+	if name := threadMemberName(&ex); name != "" {
+		ex.Label = name
+	}
+	if ex.Shape != "" {
+		row.Hunt = listURL("/firehose", listFilter{shape: ex.Shape}, false, "", sensDefault)
+	}
+	row.feedRow = ex
+	return row
 }
 
 // hasSamePURLVersions reports whether members contain at least two distinct
 // non-empty versions of the same package PURL. Two versions of one package
-// wave together even below waveMinSize, whereas multiple files of a single
+// thread together even below threadMinSize, whereas multiple files of a single
 // version (or versionless rows) do not.
 func hasSamePURLVersions(members []feedRow) bool {
 	seen := make(map[string]string, len(members))
@@ -1219,130 +1304,53 @@ func hasSamePURLVersions(members []feedRow) bool {
 	return false
 }
 
-// waveSubLabel chooses the secondary label under a wave's heading: when every
-// member belongs to one package PURL and their shapes differ or are absent,
-// show that package PURL ("Same package"); otherwise show the shared or
-// dominant behavioral malecule shape ("Malecule shape"). Deterministic across
-// input orders.
-func waveSubLabel(members []feedRow, ex *feedRow) (label, title string) {
-	singlePkg := true
-	pkgBase := ""
-	allSameShape := true
-	sharedKey := ""
-	shapeCounts := make(map[string]int, len(members))
-
-	for i := range members {
-		base := purlDisplayString(members[i].PURLBase)
-		if base == "" || (pkgBase != "" && base != pkgBase) {
-			singlePkg = false
-		} else if pkgBase == "" {
-			pkgBase = base
-		}
-
-		key := falloutWaveKey(&members[i])
-		if key == "" || (sharedKey != "" && key != sharedKey) {
-			allSameShape = false
-		} else if sharedKey == "" {
-			sharedKey = key
-		}
-
-		// Count each distinct objective waveShape a member exhibits (at most
-		// once per member so a multi-artifact release doesn't double-count).
-		seenForMember := make(map[string]struct{}, 1+len(members[i].foldedShapes))
-		addShape := func(shape string) {
-			if !hasObjective(shape) {
-				return
-			}
-			ws := waveShape(shape)
-			if !hasObjective(ws) {
-				return
-			}
-			if _, dup := seenForMember[ws]; !dup {
-				seenForMember[ws] = struct{}{}
-				shapeCounts[ws]++
-			}
-		}
-		addShape(members[i].Shape)
-		for _, s := range members[i].foldedShapes {
-			addShape(s)
-		}
-	}
-
-	if singlePkg && pkgBase != "" && !allSameShape {
-		return pkgBase, "Same package"
-	}
-	if allSameShape && sharedKey != "" {
-		return waveShape(ex.Shape), "Malecule shape"
-	}
-	exShape := ""
-	if hasObjective(ex.Shape) {
-		exShape = waveShape(ex.Shape)
-	}
-	bestShape := ""
-	bestCount := 0
-	for s, count := range shapeCounts {
-		if count > bestCount ||
-			(count == bestCount && s == exShape) ||
-			(count == bestCount && bestShape != exShape && (bestShape == "" || s < bestShape)) {
-			bestShape, bestCount = s, count
-		}
-	}
-	if bestShape != "" {
-		return bestShape, "Malecule shape"
-	}
-	if pkgBase != "" {
-		return pkgBase, "Same package"
-	}
-	return "", ""
-}
-
 // sortFalloutRows orders fallout rows newest first, breaking ties
-// deterministically by SHA-256 and wave label so refreshes never shuffle rows
-// that share a timestamp.
+// deterministically by SHA-256 so refreshes never shuffle rows that share a
+// timestamp.
 func sortFalloutRows(rows []falloutRow) {
 	slices.SortStableFunc(rows, func(a, b falloutRow) int {
 		return cmp.Or(
 			b.AnalyzedAt.Compare(a.AnalyzedAt),
 			cmp.Compare(a.SHA256, b.SHA256),
-			cmp.Compare(a.WaveLabel, b.WaveLabel),
 			cmp.Compare(a.Filename, b.Filename),
 		)
 	})
 }
 
-// falloutWaveKey is what one campaign's catches share: where they were
-// published (the PURL's type, else the host a source site served them from)
-// and the behavioral shape of their malecule, ignoring packaging metadata (Md)
-// and counts. A shape with no objective describes too much of the corpus to
-// make two catches one campaign, so it forms no wave, nor does a catch with no
-// malecule. "" for a catch that waves with nothing.
-func falloutWaveKey(r *feedRow) string {
-	return falloutWaveKeyForShape(r, r.Shape)
+// falloutThreadKey is what one campaign's catches share: where they were
+// published (the PURL's type, else the host a source site served them from,
+// else, for a file Malware lists with neither, what it runs on) and the
+// behavioral shape of their malecule, ignoring packaging metadata (Md) and
+// counts. A shape with no objective describes too much of the corpus to make
+// two catches one campaign, so it forms no thread, nor does a catch with no
+// malecule. "" for a catch that threads with nothing.
+func falloutThreadKey(r *feedRow) string {
+	return falloutThreadKeyForShape(r, r.Shape)
 }
 
-func falloutWaveKeyForShape(r *feedRow, shape string) string {
+func falloutThreadKeyForShape(r *feedRow, shape string) string {
 	if !hasObjective(shape) {
 		return ""
 	}
-	provider := r.URLHost
+	provider := cmp.Or(r.URLHost, r.Ecosystem)
 	if t, _, ok := strings.Cut(strings.TrimPrefix(r.PURLBase, "pkg:"), "/"); ok && r.PURLBase != "" {
 		provider = t
 	}
 	if provider == "" {
 		return ""
 	}
-	ws := waveShape(shape)
+	ws := threadShape(shape)
 	if !hasObjective(ws) {
 		return ""
 	}
 	return provider + "\x00" + ws
 }
 
-// waveShape drops the packaging-metadata tier (Md) from a canonical mol.Shape
+// threadShape drops the packaging-metadata tier (Md) from a canonical mol.Shape
 // so builds that differ only in container metadata (e.g. a PyPI sdist with Bk
 // versus its wheel without it) share one campaign shape while preserving
 // objectives (O), micro-behaviors (H), well-known (K), and third-party (Th).
-func waveShape(shape string) string {
+func threadShape(shape string) string {
 	var b strings.Builder
 	for i := 0; i < len(shape); {
 		j := i + 1
@@ -1406,9 +1414,9 @@ func falloutHeat(row *feedRow, ecoCount, formulaCount map[string]int, poolSize i
 	return score
 }
 
-// waveMemberName returns a row's display name without its version, skipping
+// threadMemberName returns a row's display name without its version, skipping
 // bare hash names.
-func waveMemberName(r *feedRow) string {
+func threadMemberName(r *feedRow) string {
 	for _, cand := range []string{r.RegistryTitle, r.Package, r.Filename} {
 		if cand != "" && !isHashName(cand) && !hexWall(cand) {
 			return cand
@@ -1417,42 +1425,11 @@ func waveMemberName(r *feedRow) string {
 	return ""
 }
 
-// waveHeading titles a collapsed wave without pinning a version number: when
-// every member belongs to one package (PURL), it shows just that package name;
-// when a wave spans multiple packages, it shows "<oldest> and friends" using
-// the oldest named catch in the wave.
-func waveHeading(members []feedRow, ex *feedRow) string {
-	pkgs := make(map[string]struct{}, len(members))
-	for i := range members {
-		if id := cmp.Or(purlDisplayString(members[i].PURLBase), members[i].Package, members[i].RegistryTitle); id != "" {
-			pkgs[id] = struct{}{}
-		}
-	}
-	if len(pkgs) <= 1 {
-		return waveMemberName(ex)
-	}
-	oldestIdx := -1
-	for i := range members {
-		if waveMemberName(&members[i]) == "" {
-			continue
-		}
-		if oldestIdx < 0 ||
-			members[i].AnalyzedAt.Before(members[oldestIdx].AnalyzedAt) ||
-			(members[i].AnalyzedAt.Equal(members[oldestIdx].AnalyzedAt) && members[i].SHA256 < members[oldestIdx].SHA256) {
-			oldestIdx = i
-		}
-	}
-	if oldestIdx < 0 {
-		return waveMemberName(ex)
-	}
-	return waveMemberName(&members[oldestIdx]) + " and friends"
-}
-
-// waveExemplar picks the member that titles the wave: among members with a
+// threadExemplar picks the member that titles the thread: among members with a
 // real identity (a marketplace title or package attribution — a bare
 // sha-named file makes an unreadable title), the top-downloaded, heat as the
-// tiebreak. Only a wave of wholly anonymous members falls back to the lot.
-func waveExemplar(members []feedRow, heat func(*feedRow) float64) feedRow {
+// tiebreak. Only a thread of wholly anonymous members falls back to the lot.
+func threadExemplar(members []feedRow, heat func(*feedRow) float64) feedRow {
 	if len(members) == 0 {
 		return feedRow{}
 	}
@@ -1471,17 +1448,17 @@ func waveExemplar(members []feedRow, heat func(*feedRow) float64) feedRow {
 	bestHeat := heat(&members[best])
 	for _, i := range pool[1:] {
 		candHeat := heat(&members[i])
-		if betterWaveExemplar(&members[i], &members[best], candHeat, bestHeat) {
+		if betterThreadExemplar(&members[i], &members[best], candHeat, bestHeat) {
 			best, bestHeat = i, candHeat
 		}
 	}
 	return members[best]
 }
 
-// betterWaveExemplar reports whether a outranks b as a wave's exemplar:
+// betterThreadExemplar reports whether a outranks b as a thread's exemplar:
 // top-downloaded first, then highest heat, then newest timestamp, then lowest
 // SHA-256 so the choice is independent of input order.
-func betterWaveExemplar(a, b *feedRow, heatA, heatB float64) bool {
+func betterThreadExemplar(a, b *feedRow, heatA, heatB float64) bool {
 	if a.Downloads != b.Downloads {
 		return a.Downloads > b.Downloads
 	}
@@ -1510,27 +1487,41 @@ func normalizeFalloutIdentity(r *feedRow) {
 }
 
 // decorateFalloutRows applies the presentation layer to a finished day band:
-// identity cleanup, skeletal thumbnails, decay classes, trimmed chips, and
+// identity cleanup, decay classes, trimmed chips, the day a thread began, and
 // the day's ribbons.
 func decorateFalloutRows(rows []falloutRow, now time.Time) {
+	loc := now.Location()
 	for i := range rows {
-		normalizeFalloutIdentity(&rows[i].feedRow)
-		rows[i].HeatClass = decayClass(now.Sub(rows[i].AnalyzedAt))
-		rows[i].Fresh = rows[i].HeatClass == "heat-2"
-		for j := range rows[i].Members {
-			normalizeFalloutIdentity(&rows[i].Members[j])
-			rows[i].Members[j].Fresh = decayClass(now.Sub(rows[i].Members[j].AnalyzedAt)) == "heat-2"
+		row := &rows[i]
+		normalizeFalloutIdentity(&row.feedRow)
+		row.HeatClass = decayClass(now.Sub(row.AnalyzedAt))
+		row.Fresh = row.HeatClass == "heat-2"
+		for j := range row.Members {
+			normalizeFalloutIdentity(&row.Members[j])
 		}
-		if len(rows[i].TopTraits) > 2 {
-			rows[i].TopTraits = rows[i].TopTraits[:2]
+		if len(row.TopTraits) > 2 {
+			row.TopTraits = row.TopTraits[:2]
+		}
+		if !row.IsThread() {
+			continue
+		}
+		// Members are newest first, so the last is where the thread began. A
+		// weekday names a day of the past week; an older one needs its date.
+		began, newest := row.Members[len(row.Members)-1].AnalyzedAt.In(loc), row.AnalyzedAt.In(loc)
+		switch {
+		case began.Format("2006-01-02") == newest.Format("2006-01-02"):
+		case newest.Sub(began) < 6*24*time.Hour:
+			row.Since = "since " + began.Format("Mon")
+		default:
+			row.Since = "since " + began.Format("Jan 2")
 		}
 	}
-	// Ribbons go to singles only (waves already stand out) and at most one
+	// Ribbons go to singles only (threads already stand out) and at most one
 	// of each per day — scarcity is what makes them read as awards.
 	blast, first := -1, -1
 	var blastDownloads int64
 	for i := range rows {
-		if rows[i].IsWave() {
+		if rows[i].IsThread() {
 			continue
 		}
 		if rows[i].Downloads > blastDownloads {

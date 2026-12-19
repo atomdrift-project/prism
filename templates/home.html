@@ -1,11 +1,12 @@
-{{- /* One preview row. Dot is a feedRow, or something that embeds one. */ -}}
+{{- /* One preview row, in the grammar of the lists it previews: name, status
+       mark, a thread's chip, what it runs on, why, when. Dot is a falloutRow. */ -}}
 {{define "homerow"}}
             <a class="hrow" href="/{{.SHA256}}">
                 <span class="hrow-main">
-                    <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{template "rowmark" .}}{{if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}{{with .Ecosystem}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
+                    <span class="hrow-name"><b title="{{or .Name .SHA256Short}}">{{or .Name .SHA256Short}}</b>{{template "rowmark" .}}{{if .Chip}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span>{{else if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
                     <span class="hrow-desc">{{with or .Why .Blurb}}<span class="why" title="{{.}}">{{.}}</span>{{else}}{{range .FallbackTraits}}<span class="why-chip">{{.ID}}</span>{{end}}{{end}}</span>
                 </span>
-                <span class="hrow-when">{{.AnalyzedDate}}</span>
+                <span class="hrow-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}">{{.AnalyzedDate}}{{with .Since}}<span class="thread-since">{{.}}</span>{{end}}</span>
             </a>
 {{end}}
 <!DOCTYPE html>
@@ -56,7 +57,8 @@
         .drop-box small { font-family: var(--mono); font-weight: 400; font-size: 12px; letter-spacing: 0.02em; color: var(--ink-soft); }
         .previews { width: 100%; display: flex; flex-wrap: wrap; gap: 28px; }
         .previews .card { flex: 1 1 420px; min-width: 0; }
-        .card-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 18px 20px 16px; }
+        /* A preview is the head of its list: the same cream header a day of the list wears. */
+        .card-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 16px 20px 13px; background: var(--cream); }
         .card-head h2 { padding: 0; }
         .card-head p { margin: 2px 0 0; font-size: 13px; color: var(--ink-soft); }
         .card-head a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 13px; white-space: nowrap; }
@@ -66,13 +68,13 @@
         .hrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
         .hrow-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
         .hrow-name b { min-width: 0; font-weight: 500; font-size: 14.5px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hrow-name .eco-badge, .hrow-name svg { flex: none; }
+        .hrow-name .eco-badge, .hrow-name svg, .hrow-name .first-badge { flex: none; }
         .hrow-desc, .hrow-desc .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .hrow-desc { font-size: 13px; color: var(--ink-mid); }
         .hrow-desc .why { display: block; }
         .hrow-desc .why::first-letter { text-transform: uppercase; }
         .hrow-desc .why-chip + .why-chip::before { content: ", "; }
-        .hrow-when { flex: none; margin-top: 3px; font-family: var(--mono); font-size: 11.5px; color: var(--ink-light); white-space: nowrap; }
+        .hrow-when { flex: none; margin-top: 2px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
         @media (max-width: 760px) {
             .page { gap: 28px; padding-top: 28px; }
             .hero { gap: 22px; }

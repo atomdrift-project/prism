@@ -1471,8 +1471,8 @@ type feedPageData struct {
 	Title       string // the tab's title
 	Heading     string // the page's h1
 	Lede        string // one line under it; may be empty
-	// List names the fixed list the page is, "malware" or "review"; empty on
-	// every other list.
+	// List names the fixed list the page is, "review"; empty on every other
+	// list.
 	List           string
 	SelectedSource string
 	SelectedFeed   string
@@ -1491,10 +1491,8 @@ type feedPageData struct {
 	Ecosystems []string
 	Rows       []feedRow
 	// Pills replace the filter selects on the pages that have one obvious
-	// thing to filter by: platform on Malware and Review, version on a package.
+	// thing to filter by: platform on Review, version on a package.
 	Pills []pill
-	// SensMeter is Malware's sensitivity menu; nil on every other list.
-	SensMeter []sensStep
 	// diags records each query behind the page, for the trailing comments.
 	diags  []queryDiag
 	Chrome chrome
@@ -5617,12 +5615,6 @@ func handleFirehose(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handleMalware(w http.ResponseWriter, r *http.Request) {
-	if f, ok := listFilters(w, r, "/"+malwareList); ok {
-		renderFeed(w, r, feedScope{filter: f, list: malwareList})
-	}
-}
-
 // listFilter is the facets a list page keeps, spelled as hopper files them:
 // what the file runs on (?eco=), where its bytes came from (?source=), and a
 // feed that reported it (?feed=). Empty for any.
@@ -5888,7 +5880,6 @@ func paginateFeed(data *feedPageData, r *http.Request) {
 type feedScope struct {
 	filter listFilter // ?eco=, ?source=, ?feed=, canonical (listFilters)
 	purl   string     // /npm/lodash
-	list   string     // /malware, the one fixed list renderFeed serves
 }
 
 // renderFeed renders every page that is a list of samples: the index and its
@@ -5919,10 +5910,6 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		critToken = firstNonEmpty(crit, "any")
 	}
 	ecosystem := scope.filter.eco
-	if scope.list != "" {
-		// A fixed list is one question, so its box stays empty.
-		crit, critToken = "hostile", ""
-	}
 	// PURL filter: a package path (/npm/lodash) passes the coordinate in
 	// directly and wins. Otherwise JS sends it as ?purl=; a no-JS client or
 	// pasted link carries it in the free-text box, so fall back to sniffing
@@ -5980,16 +5967,12 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		Heading:        "Firehose",
 		Lede:           "Every new file.",
 		HasHopper:      hopperStore.Load() != nil,
-		List:           scope.list,
 	}
 	data.Chrome.Refresh = query.Get("refresh") == "1"
-	if scope.list == "" && scope.purl == "" {
+	if scope.purl == "" {
 		data.Chrome.Nav = "firehose"
 	}
 	switch {
-	case scope.list == malwareList:
-		data.Chrome.Nav = "malware"
-		data.Title, data.Heading, data.Lede = "Zero-Day Malware", "Zero-Day Malware", "Recently discovered malware across the Internet."
 	case purlBase != "":
 		// A package page titles itself by the coordinate.
 		data.Title = purlDisplayString(purlCanonical)
@@ -5997,12 +5980,10 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	case ecosystem != "":
 		data.Title, data.Heading, data.Lede = ecosystem+" · Firehose", ecosystem, ""
 	}
-	if scope.list == "" {
-		data.SearchQuery = composeSearchQuery(
-			critToken, purlDisplayString(data.SelectedPURL), listFilter{eco: data.SelectedEco, source: data.SelectedSource, feed: data.SelectedFeed, shape: shape},
-			data.SelectedQ,
-		)
-	}
+	data.SearchQuery = composeSearchQuery(
+		critToken, purlDisplayString(data.SelectedPURL), listFilter{eco: data.SelectedEco, source: data.SelectedSource, feed: data.SelectedFeed, shape: shape},
+		data.SelectedQ,
+	)
 	data.Chrome.Query = data.SearchQuery
 	// A bare name@version is a package coordinate without an ecosystem. The
 	// box keeps showing what was typed; the query behind it matches the name
@@ -6028,26 +6009,11 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 		claimSigner: claimSigner,
 		feedsOnly:   data.FeedsOnly,
 	}
-	if scope.list != "" {
-		list := malwareArgs(data.FeedsOnly)
-		args.label, args.sighted = list.label, list.sighted
-	}
 	bypass := isHardRefresh(r)
 	switch {
 	case purlBase != "":
 		data.loadPackage(r.Context(), &args, bypass)
 	case !data.HasHopper:
-	case scope.list != "":
-		// Forgiving, like the other filters: a bad value shows the default.
-		sens, err := parseSensitivity(query.Get("sensitivity"))
-		if err != nil {
-			logger.Debug("malware: ignoring sensitivity", "error", err)
-		}
-		data.Rows = foldReleaseRows(malwareRows(data.load(r.Context(), &args, bypass), sens))
-		data.Pills = malwarePills(r.Context(), scope.filter, data.FeedsOnly, sens)
-		data.SensMeter = sensMeter(sens, func(s sensitivity) string {
-			return listURL("/"+malwareList, scope.filter, data.FeedsOnly, "", s)
-		})
 	default:
 		data.Rows = data.load(r.Context(), &args, bypass)
 		// The index mixes verdicts, so each row says which it got.

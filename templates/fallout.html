@@ -1,20 +1,35 @@
-{{- /* A wave: one campaign's catches under one row, which folds them away.
-       The summary holds no link, so the whole row is one control. */ -}}
-{{define "wave"}}
+{{- /* The log: Fallout, and Malware, which is the same page with fewer bars
+       to clear. Dot is a falloutPageData. */ -}}
+{{- /* A thread: one row for a run of catches, which opens onto every one of
+       them with its full hashes. The row reads like any other; its chip says
+       what it folds. Dot is a falloutRow. */ -}}
+{{define "thread"}}
                     <li>
-                        <details class="wave" open>
+                        <details class="thread">
                             <summary class="row{{if .Fresh}} is-fresh{{end}}">
                                 <span class="row-id">
-                                    <span class="row-name">{{template "crit" .Crit}}<span class="wave-name" title="{{.Name}}">{{.Name}}</span><svg class="wave-icon" viewBox="0 0 18 14" width="18" height="14" aria-hidden="true" focusable="false"><path d="M1 3q2-2.6 4 0t4 0 4 0 4 0M1 7.5q2-2.6 4 0t4 0 4 0 4 0M1 12q2-2.6 4 0t4 0 4 0 4 0"/></svg><span class="wave-count">{{.WaveSize}} catches</span></span>
-                                    <span class="row-hash">{{if .WaveLabel}}<span class="wave-shape" title="{{.WaveLabelTitle}}">{{.WaveLabel}}</span>{{else if .Shape}}<span class="wave-shape" title="Malecule shape">{{.Shape}}</span>{{end}}</span>
+                                    <span class="row-name">{{template "rowname" .}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span></span>
+                                    {{- template "rowhashes" .}}
                                 </span>
                                 <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
-                                <span class="row-desc">{{with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end}}</span>
-                                <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}</span>
+                                <span class="row-desc">{{template "rowdesc" .}}</span>
+                                <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}{{with .Since}}<span class="thread-since">{{.}}</span>{{end}}</span>
                             </summary>
-                            <ol class="wave-members">
-                                {{range .Members}}{{template "listrow" .}}{{end}}
-                            </ol>
+                            <div class="thread-body">
+                                <ol>
+                                    {{- range .Members}}
+                                    <li class="row member">
+                                        <span class="row-name">{{template "rowname" .}}</span>
+                                        <span class="member-hashes">{{if .Artifacts}}{{range .Artifacts}}<a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{end}}{{else}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{end}}</span>
+                                        <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
+                                    </li>
+                                    {{- end}}
+                                </ol>
+                                <div class="thread-foot">
+                                    {{with .Hunt}}<a class="hunt" href="{{.}}" title="Search every indexed file for this malecule shape"><span class="hunt-go" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg></span><span class="hunt-ask">Find every file that behaves like this</span><span class="hunt-shape">{{range $.ShapeGroups}}<span><b>{{.Lead}}</b>{{.Rest}}</span>{{end}}</span></a>{{end}}
+                                    <button type="button" class="copy-hashes" hidden>Copy {{.Hashes}} hashes</button>
+                                </div>
+                            </div>
                         </details>
                     </li>
 {{end}}
@@ -24,15 +39,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {{template "favicon"}}
-    <title>Fallout{{if not .CurrentWeek}}, {{.WindowLabel}}{{end}} - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
+    <title>{{.Heading}}{{if not .CurrentWeek}}, {{.WindowLabel}}{{end}} - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
     <link rel="canonical" href="{{.CanonicalURL}}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="{{if isPublic}}OpenHash{{else}}litmus{{end}}" />
-    <meta property="og:title" content="Fallout — {{if isPublic}}OpenHash{{else}}litmus{{end}}" />
-    <meta property="og:description" content="Supply-chain attacks." />
-    <meta name="description" content="Supply-chain attacks." />
+    <meta property="og:title" content="{{.Heading}} — {{if isPublic}}OpenHash{{else}}litmus{{end}}" />
+    <meta property="og:description" content="{{.Lede}}" />
+    <meta name="description" content="{{.Lede}}" />
     <meta name="twitter:card" content="summary" />
-    <link rel="alternate" type="application/atom+xml" title="OpenHash: Fallout" href="/v2/fallout.atom" />
+    <link rel="alternate" type="application/atom+xml" title="OpenHash: {{if .Malware}}Malware{{else}}Fallout{{end}}" href="{{.Feed}}" />
     <script nonce="{{.Nonce}}">
     // The day bands are the reader's calendar days, and only the browser knows
     // which zone that is. Hand the server the IANA name once and reload, so the
@@ -59,8 +74,6 @@
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
-        /* A wave opens in place: white heading over a cool-grey tray anchored by a cerulean rail. */
-        :root { --wave: #0284c7; --wave-ink: #0369a1; --wave-tint: #f0f9ff; --wave-border: #bae6fd; --wave-bg: #f3f5f8; --wave-bg-hover: #e8eef6; --wave-rule: #e2e8f0; }
         .cols, .row { grid-template-columns: minmax(0, 1.3fr) 96px minmax(0, 1fr) 76px; }
         .control-card > :last-child { border-bottom: 0; }
         /* One card per day so day boundaries read at a glance; TODAY carries a lime top stripe. */
@@ -72,10 +85,7 @@
         .day-card .day h2 { font-size: 17px; letter-spacing: 0.4px; color: var(--ink); }
         .day-card .day h2 a:hover { color: var(--blue); }
         .day-date { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
-        .day-side { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
         .day-stats { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-        .expand-all { padding: 2px 9px; border: 1px solid var(--rule); border-radius: 6px; background: #ffffff; color: var(--blue); font-family: var(--mono); font-size: 11px; font-weight: 500; line-height: 1.5; cursor: pointer; transition: border-color 0.15s; }
-        .expand-all:hover { border-color: var(--blue); }
         .eco-bar { display: block; width: 100%; height: 4px; background: var(--rule); }
         .eco-fill-red { fill: #ef4444; }
         .eco-fill-rose { fill: #f43f5e; }
@@ -93,30 +103,46 @@
         .row.is-fresh:hover { box-shadow: inset 3px 0 0 var(--toxic-muted); }
         .row.is-fresh .row-when { color: var(--ink); font-weight: 500; }
         .row.is-fresh .row-when::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--toxic-muted); vertical-align: 1px; }
-        .wave summary { cursor: pointer; list-style: none; background: #ffffff; }
-        .wave summary::-webkit-details-marker { display: none; }
-        .wave summary.is-fresh { box-shadow: none; }
-        .wave summary:hover, .wave summary.is-fresh:hover { background: var(--wave-tint); box-shadow: inset 3px 0 0 var(--wave); }
-        .wave-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14.5px; color: var(--ink); }
-        .wave-name::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border-right: 1.5px solid var(--wave); border-bottom: 1.5px solid var(--wave); transform: rotate(-45deg); transition: transform 0.2s; }
-        .wave[open] .wave-name::before { transform: rotate(45deg); }
-        .wave-icon { flex: none; align-self: center; fill: none; stroke: var(--wave); stroke-width: 1.6; stroke-linecap: round; }
-        .wave-count { flex: none; padding: 0 7px; border: 1px solid var(--wave-border); border-radius: 999px; background: var(--wave-tint); color: var(--wave-ink); font-family: var(--mono); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
-        .wave-shape { min-width: 0; padding-left: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--ink-light); }
-        .wave-members { position: relative; margin: 0; padding: 0; list-style: none; background: var(--wave-bg); }
-        .wave-members::before { content: ""; position: absolute; top: 0; bottom: 0; left: 38px; width: 3px; background: var(--wave); }
-        .wave-members .row { border-top-color: var(--wave-rule); }
-        .wave-members .row.is-fresh { box-shadow: none; }
-        .wave-members .row:hover, .wave-members .row.is-fresh:hover { background: var(--wave-bg-hover); box-shadow: none; }
-        .wave-members .row-id { padding-left: 40px; }
-        .wave-members .file-sha { color: var(--ink-soft); }
+        /* A thread is a row like any other that opens in place: its chip
+           points down, then up. Opened, it lists every catch on the cream
+           the page uses for what sits behind a row. */
+        .thread summary { cursor: pointer; list-style: none; }
+        .thread summary::-webkit-details-marker { display: none; }
+        .thread .thread-chip { transition: border-color 0.15s, color 0.15s; }
+        .thread .thread-chip::after { content: ""; width: 5px; height: 5px; margin-top: -3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform 0.2s, margin 0.2s; }
+        .thread[open] .thread-chip::after { margin-top: 2px; transform: rotate(-135deg); }
+        .thread summary:hover .thread-chip, .thread[open] .thread-chip { border-color: var(--ink-light); color: var(--ink); }
+        .thread-body { border-top: 1px solid #efeeec; background: var(--cream); }
+        .member { align-items: baseline; padding-block: 6px; border-top-color: #efeeec; }
+        .member:first-child { border-top: 0; }
+        .member:hover { background: var(--mist); }
+        .member .row-name { padding-left: 16px; }
+        .member .file-link { font-size: 13.5px; }
+        /* An opened thread shows each hash whole: it wraps before it is cut. */
+        .member-hashes { grid-column: span 2; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+        .member .file-sha { overflow: visible; white-space: normal; overflow-wrap: anywhere; color: var(--ink-soft); }
+        .member .row-when { padding-top: 0; }
+        .thread-foot { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; padding: 10px 20px 12px 36px; border-top: 1px solid #efeeec; }
+        /* The search for everything shaped like this thread: a search, so it
+           wears the lime, and it shows the shape it will look for. */
+        .hunt { min-width: 0; display: inline-flex; align-items: stretch; min-height: 34px; border: 1px solid #d4d4d8; border-radius: 8px; background: #ffffff; overflow: hidden; color: var(--ink); transition: border-color 0.15s; }
+        .hunt:hover { border-color: var(--blue); color: var(--ink); }
+        .hunt-go { flex: none; display: grid; place-items: center; width: 34px; background: var(--toxic); color: var(--ink); transition: background 0.15s; }
+        .hunt:hover .hunt-go { background: var(--toxic-muted); }
+        .hunt-ask { display: inline-flex; align-items: center; padding: 0 12px; font-size: 13px; font-weight: 500; }
+        .hunt-shape { min-width: 0; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0 5px; padding: 4px 12px; border-left: 1px solid var(--rule); background: var(--cream); font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); overflow-wrap: anywhere; }
+        .hunt-shape b { font-weight: 700; color: var(--ink); }
+        .copy-hashes { margin-left: auto; min-height: 34px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; background: #ffffff; color: var(--ink); font-family: var(--mono); font-size: 11.5px; cursor: pointer; transition: border-color 0.15s; }
+        .copy-hashes:hover { border-color: var(--blue); }
+        .copy-hashes.copied { border-color: var(--toxic-border); background: var(--toxic-dim); color: var(--toxic-dark); }
         /* Stacked, every cell of a row starts at its left edge, so all of it moves clear of the rule. */
         @media (max-width: 760px) {
             .cols, .row { grid-template-columns: minmax(0, 1fr); }
             .day-head { padding: 11px 16px 10px; }
-            .wave-members::before { left: 26px; }
-            .wave-members .row { padding-left: 46px; }
-            .wave-members .row-id { padding-left: 0; }
+            .member { padding-left: 36px; }
+            .member .row-name { padding-left: 0; }
+            .member-hashes { grid-column: auto; }
+            .thread-since { display: inline; margin-left: 8px; }
         }
     </style>
 </head>
@@ -126,12 +152,12 @@
     <main class="page" id="main">
         <div class="page-head">
             <div>
-                <h1>Fallout</h1>
-                <p class="lede">Supply-chain attacks.</p>
+                <h1>{{.Heading}}</h1>
+                <p class="lede">{{.Lede}}</p>
             </div>
             {{with .SensMeter}}{{template "sensmenu" .}}{{end}}
         </div>
-        <section class="card control-card" aria-label="Fallout, {{.WindowLabel}}">
+        <section class="card control-card" aria-label="{{.Heading}}{{with .WindowLabel}}, {{.}}{{end}}">
             <div class="bar">
                 <nav class="pills" aria-label="Ecosystem">
                     <span class="label">Ecosystem</span>
@@ -143,7 +169,8 @@
                 </nav>
                 <div class="bar-side">
                     {{range .Sectors}}{{if .Active}}<span>{{.Count}} of {{$.WeeklyCount}}</span>{{end}}{{end}}
-                    <a class="link" href="/v2/fallout.atom">Atom feed</a>
+                    {{if .Malware}}<label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>{{end}}
+                    <a class="link" href="{{.Feed}}">Atom feed</a>
                 </div>
             </div>
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Days}}. Showing the last copy{{end}}.</div>{{end}}
@@ -152,7 +179,7 @@
             {{else if not .HasHopper}}
             <div class="empty">No database.</div>
             {{else if not .FeedDegraded}}
-            <div class="empty">Nothing {{.WindowLabel}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}{{with .SelectedShape}} shaped {{.}}{{end}}.</div>
+            <div class="empty">Nothing{{with .WindowLabel}} {{.}}{{end}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}{{with .SelectedShape}} shaped {{.}}{{end}}.</div>
             {{end}}
         </section>
         {{range .Days}}
@@ -163,28 +190,28 @@
                         <h2 id="{{.ID}}-h"><a href="#{{.ID}}">{{if .Label}}{{.Label}}{{else}}{{.Date}}{{end}}</a></h2>
                         {{if .Label}}<span class="day-date">{{.Date}}</span>{{end}}
                     </div>
-                    <span class="day-side">
-                        <span class="day-stats">{{if .Summary}}{{.Summary}}{{else}}{{.Count}}{{end}}</span>
-                        {{if .Waves}}<button type="button" class="expand-all" aria-expanded="true" hidden>Collapse all</button>{{end}}
-                    </span>
+                    <span class="day-stats">{{.Summary}}</span>
                 </div>
                 {{if .EcoBar}}<svg class="eco-bar" viewBox="0 0 1000 4" preserveAspectRatio="none" role="img" aria-label="{{.EcoBarLabel}}">{{range .EcoBar}}<rect x="{{.X}}" y="0" width="{{.W}}" height="4" class="eco-fill-{{.Color}}"><title>{{.Ecosystem}}: {{.Count}}</title></rect>{{end}}</svg>{{end}}
             </header>
             <div class="scroll">
                 <div class="list">
-                    <div class="cols label" aria-hidden="true"><span>Package</span><span>Ecosystem</span><span>Description</span><span>Seen</span></div>
+                    <div class="cols label" aria-hidden="true"><span>{{if $.Malware}}Sample{{else}}Package{{end}}</span><span>Ecosystem</span><span>Description</span><span>Seen</span></div>
                     <ol>
-                        {{range .Rows}}{{if .IsWave}}{{template "wave" .}}{{else}}{{template "listrow" .}}{{end}}{{end}}
+                        {{range .Rows}}{{if .IsThread}}{{template "thread" .}}{{else}}{{template "listrow" .}}{{end}}{{end}}
                     </ol>
                 </div>
             </div>
         </section>
         {{end}}
+        {{- /* Malware is the newest files, not a week: it has no other page. */}}
+        {{if not .Malware}}
         <nav class="card pager" aria-label="Weeks">
             {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer week</a>{{else}}<span class="off" title="Week in progress">‹ Newer week</span>{{end}}
             <span class="mid">{{.WindowLabel}}{{if not .CurrentWeek}} · <a href="{{.CurrentURL}}">This week</a>{{end}}</span>
             {{if .OlderURL}}<a href="{{.OlderURL}}" rel="prev">Older week ›</a>{{else}}<span class="off" title="Oldest archived week">Older week ›</span>{{end}}
         </nav>
+        {{end}}
     </main>
     {{template "footer" .}}
     {{- /* Start fetching a sample page when a pointer settles on its link, so

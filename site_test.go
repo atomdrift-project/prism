@@ -271,9 +271,12 @@ func TestPURLInSearchBoxIsALookup(t *testing.T) {
 	}
 }
 
+// Malware is the Fallout log under another filter, so it renders from the
+// log's template: the same bar, with its own title, feed and sightings toggle,
+// and no weeks to page through.
 func TestMalwarePage(t *testing.T) {
-	uploadTemplate = uploadTemplateForTest(t)
-	t.Cleanup(func() { uploadTemplate = nil })
+	falloutTemplate = parseForTest(t, "fallout.html")
+	t.Cleanup(func() { falloutTemplate = nil })
 	rr := httptest.NewRecorder()
 	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/malware", http.NoBody))
 	if rr.Code != http.StatusOK {
@@ -288,14 +291,19 @@ func TestMalwarePage(t *testing.T) {
 		`id="search-input" value=""`, // one fixed question: the box stays empty
 		`title="OpenHash: Malware" href="/v2/malware.atom"`,
 		`href="/v2/malware.atom">Atom feed</a>`,
+		`<link rel="canonical" href="/malware" />`,
+		`id="feeds-filter"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("malware page missing %q", want)
 		}
 	}
 	// The verdict filter belongs to the index; here there is nothing to pick.
-	if strings.Contains(body, `id="criticality"`) {
-		t.Error("malware page offers a verdict filter")
+	// Nor is there a week: the page is the newest files.
+	for _, unwanted := range []string{`id="criticality"`, `aria-label="Weeks"`, "/v2/fallout.atom"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("malware page has %q", unwanted)
+		}
 	}
 }
 
@@ -525,7 +533,8 @@ func TestReviewMarks(t *testing.T) {
 				row := tc.row
 				row.SHA256, row.Package = testSHAHero, "left-pad"
 				var b strings.Builder
-				if err := tmpl.ExecuteTemplate(&b, def, row); err != nil {
+				// The home page previews the logs, whose rows may be threads.
+				if err := tmpl.ExecuteTemplate(&b, def, falloutRow{feedRow: row}); err != nil {
 					t.Fatalf("execute: %v", err)
 				}
 				got := b.String()
@@ -584,12 +593,12 @@ func TestLatestMalwareStableOrder(t *testing.T) {
 		if err := feedCache.Set(t.Context(), key, snap); err != nil {
 			t.Fatal(err)
 		}
-		gotRows := latestMalware(t.Context())
+		gotRows := latestMalware(t.Context(), now)
 		if len(gotRows) != homeRows {
 			t.Fatalf("trial %d: got %d rows, want %d", trial, len(gotRows), homeRows)
 		}
 		// Must match the exact top homeRows of /malware.
-		pageRows := foldReleaseRows(malwareRows(feedRowsFromSnapshot(snap), sensDefault))
+		pageRows := buildMalwareView(feedRowsFromSnapshot(snap), listFilter{}, sensDefault, now).Days[0].Rows
 		var got []string
 		for i := range gotRows {
 			if gotRows[i].SHA256 != pageRows[i].SHA256 {

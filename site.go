@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"html/template"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -22,7 +23,7 @@ const homeRows = 5
 // versionPills caps a package page's version filter.
 const versionPills = 10
 
-// platformPills caps the platform filter on Malware and Review.
+// platformPills caps the platform filter on Review.
 const platformPills = 6
 
 var (
@@ -76,7 +77,7 @@ type homePageData struct {
 	StyleNonce  string // style-src nonce
 	BuildCommit string
 	Fallout     []falloutRow
-	Malware     []feedRow
+	Malware     []falloutRow
 	Chrome      chrome
 	HasHopper   bool
 }
@@ -111,8 +112,9 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 		data.Stats = &s
 	}
 	if data.HasHopper {
-		data.Fallout = latestFallout(r.Context(), time.Now().In(viewerLocation(r)))
-		data.Malware = latestMalware(r.Context())
+		now := time.Now().In(viewerLocation(r))
+		data.Fallout = latestFallout(r.Context(), now)
+		data.Malware = latestMalware(r.Context(), now)
 	}
 	if err := homeTemplate.Execute(w, data); err != nil {
 		logger.Error("template execution failed", "template", "home", "error", err)
@@ -130,26 +132,28 @@ func latestFallout(ctx context.Context, now time.Time) []falloutRow {
 		return nil
 	}
 	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny, sensDefault)
-	rows := make([]falloutRow, 0, homeRows)
-	for i := range view.Days {
-		day := view.Days[i].Rows
-		rows = append(rows, day[:min(homeRows-len(rows), len(day))]...)
-	}
-	return rows
+	return view.head(homeRows)
 }
 
-// latestMalware returns the first homeRows folded releases of the Malware page,
-// in the exact order that page shows them.
-func latestMalware(ctx context.Context) []feedRow {
+// latestMalware returns the first homeRows rows of the Malware page, in the
+// order that page shows them.
+func latestMalware(ctx context.Context, now time.Time) []falloutRow {
 	args := malwareArgs(false)
 	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
 	if err != nil {
 		logger.Warn("home: malware unavailable", "error", err)
 		return nil
 	}
-	rows := foldReleaseRows(malwareRows(feedRowsFromSnapshot(snapshot), sensDefault))
-	if len(rows) > homeRows {
-		rows = rows[:homeRows]
+	view := buildMalwareView(feedRowsFromSnapshot(snapshot), listFilter{}, sensDefault, now)
+	return view.head(homeRows)
+}
+
+// head returns the log's first n rows, across its day bands.
+func (v *falloutView) head(n int) []falloutRow {
+	rows := make([]falloutRow, 0, n)
+	for i := range v.Days {
+		day := v.Days[i].Rows
+		rows = append(rows, day[:min(n-len(rows), len(day))]...)
 	}
 	return rows
 }
@@ -160,6 +164,107 @@ func malwareRows(rows []feedRow, sens sensitivity) []feedRow {
 	kept := slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt) })
 	sortFeedRows(kept)
 	return kept
+}
+
+// buildMalwareView draws the Malware page from its snapshot's rows: the
+// hostile files hopper labels bad or a threat feed sighted, at sens. It is
+// the Fallout log without the supply-chain bars, so buildLogView draws it in
+// the same threads and day bands; only its word for a catch differs.
+func buildMalwareView(rows []feedRow, f listFilter, sens sensitivity, now time.Time) falloutView {
+	view := buildLogView(malwareRows(rows, sens), f, now)
+	for i := range view.Days {
+		view.Days[i].Summary = plural(view.Days[i].Count, "sample", "samples")
+	}
+	return view
+}
+
+// handleMalware is the Malware page: every hostile file hopper labels bad or
+// a threat feed sighted. Fallout is the part of it traceable to a supply
+// chain, so the two are one log under two filters and render from one
+// template. Malware reads the newest feedLimit files rather than a week, so
+// it has days to show but no weeks to page through.
+func handleMalware(w http.ResponseWriter, r *http.Request) {
+	f, ok := listFilters(w, r, "/"+malwareList)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Link", fontPreloadLink)
+	// The day bands are cut in the reader's zone, as on Fallout.
+	w.Header().Add("Vary", "Cookie")
+	start := time.Now()
+	query := r.URL.Query()
+	// Forgiving, like the other filters: a bad value shows the default.
+	sens, err := parseSensitivity(query.Get("sensitivity"))
+	if err != nil {
+		logger.Debug("malware: ignoring sensitivity", "error", err)
+	}
+	feedsOnly := parseBoolQuery(query.Get("feeds"))
+	link := func(g listFilter) string { return listURL("/"+malwareList, g, feedsOnly, "", sens) }
+	data := falloutPageData{
+		Heading:        "Zero-Day Malware",
+		Lede:           "Recently discovered malware across the Internet.",
+		Feed:           malwareFeed.Path,
+		Malware:        true,
+		FeedsOnly:      feedsOnly,
+		Nonce:          nonceFor(r),
+		StyleNonce:     styleNonceFor(r),
+		BuildCommit:    buildCommit,
+		SelectedEco:    f.eco,
+		SelectedSource: f.source,
+		SelectedFeed:   f.feed,
+		SelectedShape:  f.shape,
+		HasHopper:      hopperStore.Load() != nil,
+		Chrome:         newChrome(r, malwareList),
+		// One page, always the newest: there is no other week to name.
+		CurrentWeek:   true,
+		AllSectorsURL: link(listFilter{source: f.source, feed: f.feed, shape: f.shape}),
+		AllSourcesURL: link(listFilter{eco: f.eco, feed: f.feed, shape: f.shape}),
+		AllFeedsURL:   link(listFilter{eco: f.eco, source: f.source, shape: f.shape}),
+		AllShapesURL:  link(listFilter{eco: f.eco, source: f.source, feed: f.feed}),
+		CanonicalURL:  listURL("/"+malwareList, f, false, "", sensDefault),
+		SensMeter: sensMeter(sens, func(s sensitivity) string {
+			return listURL("/"+malwareList, f, feedsOnly, "", s)
+		}),
+	}
+	data.Chrome.Refresh = query.Get("refresh") == "1"
+	var diags []queryDiag
+	var rowCount int
+	if data.HasHopper {
+		// One snapshot serves every filter: the facets narrow it in memory, as
+		// on Fallout, so a chip's count is what choosing it shows.
+		args := malwareArgs(feedsOnly)
+		snapshot, diag, err := loadFeedSnapshot(r.Context(), &args, logger, isHardRefresh(r))
+		if err != nil {
+			logger.Warn("failed to load malware rows", "error", err)
+			data.FeedDegraded = true
+		} else {
+			diags = append(diags, diag)
+			data.FeedDegraded = diag.Source == "stale"
+			rows := feedRowsFromSnapshot(snapshot)
+			rowCount = len(rows)
+			view := buildMalwareView(rows, f, sens, time.Now().In(viewerLocation(r)))
+			data.Days, data.Sectors, data.WeeklyCount = view.Days, view.Sectors, view.WeeklyCount
+			linkSectors(data.Sectors, f, link)
+		}
+	}
+	if err := falloutTemplate.Execute(w, data); err != nil {
+		logger.Error("template execution failed", "template", "malware", "error", err)
+		return
+	}
+	level := slog.LevelDebug
+	if time.Since(start) >= slowDetailThreshold {
+		level = slog.LevelWarn
+	}
+	logger.Log(r.Context(), level, "malware render",
+		"sensitivity", int(sens),
+		"feeds_only", feedsOnly,
+		"rows", rowCount,
+		"shown", data.WeeklyCount,
+		"degraded", data.FeedDegraded,
+		"total_ms", time.Since(start).Milliseconds(),
+	)
+	writeQueryDiags(w, diags)
 }
 
 func handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -241,29 +346,6 @@ func (d *feedPageData) loadPackage(ctx context.Context, args *feedQueryArgs, byp
 	}
 }
 
-// malwarePills is Malware's platform filter, ranked over the list's
-// snapshot at sens. A failed read leaves the bar without pills.
-func malwarePills(ctx context.Context, f listFilter, feedsOnly bool, sens sensitivity) []pill {
-	args := malwareArgs(feedsOnly)
-	snapshot, _, err := loadFeedSnapshot(ctx, &args, logger, false)
-	if err != nil {
-		logger.Warn("platform filter unavailable", "list", malwareList, "error", err)
-		return nil
-	}
-	counts := make(map[string]int, 16)
-	for i := range snapshot.Rows {
-		row := &snapshot.Rows[i]
-		if row.Ecosystem != "" && sens.admitsMalware(row.LabelBad, row.FiresAt) {
-			counts[row.Ecosystem]++
-		}
-	}
-	return rankPills(counts, f.eco, func(eco string) string {
-		g := f
-		g.eco = eco
-		return listURL("/"+malwareList, g, feedsOnly, "", sens)
-	})
-}
-
 // rankPills is a fixed list's platform filter: the ecosystems with the
 // most samples, and the selected one whether or not it ranks. link gives a
 // pill's address.
@@ -282,9 +364,9 @@ func rankPills(counts map[string]int, selected string, link func(eco string) str
 	return pills
 }
 
-// listURL is a fixed list's address with its filters, the sightings toggle,
-// on Malware a sensitivity other than the default and, on Review, a week
-// other than the one in progress.
+// listURL is a list's address with its filters, the sightings toggle, on
+// Malware a sensitivity other than the default and, on Review, a week other
+// than the one in progress.
 func listURL(path string, f listFilter, feedsOnly bool, week string, sens sensitivity) string {
 	q := url.Values{}
 	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape, "week": week, "sensitivity": sens.param()} {

@@ -92,9 +92,9 @@ func hostileRow(sha, eco, fileType, formula, pkg string, age time.Duration) feed
 
 func shaN(n byte) string { return strings.Repeat(string([]byte{'a' + n%16}), 64) }
 
-func TestBuildFalloutViewWaves(t *testing.T) {
+func TestBuildFalloutViewThreads(t *testing.T) {
 	var rows []feedRow
-	// A same-day npm wave: one malecule shape, four members, their counts
+	// A same-day npm thread: one malecule shape, four members, their counts
 	// apart. The exemplar must be the top-downloaded member.
 	for i, formula := range []string{"O3(CCa2)", "O1(CCa)", "O₄(C₂Ca)", "O3(CCa2)"} {
 		r := hostileRow(shaN(byte(i)), "npm", "javascript", formula, "squat-"+string(rune('a'+i)), 2*time.Hour)
@@ -119,7 +119,7 @@ func TestBuildFalloutViewWaves(t *testing.T) {
 
 	view := falloutTestView(rows, falloutTestNow, "")
 	if view.WeeklyCount != 6 {
-		t.Errorf("WeeklyCount = %d, want 6 (wave of 4 + 2 singles)", view.WeeklyCount)
+		t.Errorf("WeeklyCount = %d, want 6 (thread of 4 + 2 singles)", view.WeeklyCount)
 	}
 	if len(view.Days) != 2 {
 		t.Fatalf("days = %d, want 2", len(view.Days))
@@ -129,23 +129,27 @@ func TestBuildFalloutViewWaves(t *testing.T) {
 		t.Errorf("first band label = %q, want TODAY", today.Label)
 	}
 	if len(today.Rows) != 2 {
-		t.Fatalf("today rows = %d, want 2 (wave + aur single)", len(today.Rows))
+		t.Fatalf("today rows = %d, want 2 (thread + aur single)", len(today.Rows))
 	}
-	wave := today.Rows[0]
-	if !wave.IsWave() || wave.WaveSize != 4 || len(wave.Members) != 4 {
-		t.Errorf("first row must be the wave of 4, got IsWave=%v size=%d members=%d", wave.IsWave(), wave.WaveSize, len(wave.Members))
+	thread := today.Rows[0]
+	if !thread.IsThread() || len(thread.Members) != 4 {
+		t.Errorf("first row must be the thread of 4, got IsThread=%v members=%d", thread.IsThread(), len(thread.Members))
 	}
-	if today.Count != 5 || today.Waves != 1 {
-		t.Errorf("today counts %d catches in %d waves, want 5 in 1", today.Count, today.Waves)
+	if today.Count != 5 || today.Summary != "5 catches" {
+		t.Errorf("today counts %d catches (%q), want 5 (%q)", today.Count, today.Summary, "5 catches")
 	}
-	if wave.Package != "squat-c" {
-		t.Errorf("wave exemplar = %q, want the top-downloaded squat-c", wave.Package)
+	if thread.Package != "squat-c" {
+		t.Errorf("thread exemplar = %q, want the top-downloaded squat-c", thread.Package)
 	}
-	if wave.Name() != "squat-a and friends" {
-		t.Errorf("wave heading = %q, want %q", wave.Name(), "squat-a and friends")
+	// The row is its exemplar, named without a version; the chip counts the rest.
+	if thread.Name() != "squat-c" || thread.Chip != "+3 lookalikes" {
+		t.Errorf("thread = %q %q, want %q %q", thread.Name(), thread.Chip, "squat-c", "+3 lookalikes")
 	}
-	if single := today.Rows[1]; single.Ecosystem != "aur" || single.IsWave() {
-		t.Errorf("second row must be the aur single, got %q (wave=%v)", single.Ecosystem, single.IsWave())
+	if thread.Since != "" {
+		t.Errorf("a thread of one day says since %q", thread.Since)
+	}
+	if single := today.Rows[1]; single.Ecosystem != "aur" || single.IsThread() {
+		t.Errorf("second row must be the aur single, got %q (thread=%v)", single.Ecosystem, single.IsThread())
 	}
 	if view.Days[1].Label != "YESTERDAY" {
 		t.Errorf("second band label = %q, want YESTERDAY", view.Days[1].Label)
@@ -480,8 +484,8 @@ func TestBuildFalloutViewViewerZone(t *testing.T) {
 	if band.Label != "TODAY" {
 		t.Errorf("band label = %q, want TODAY: it is still Friday in New York", band.Label)
 	}
-	if !strings.HasPrefix(band.Sub, "Fri Aug 14 ") {
-		t.Errorf("band subtitle = %q, want it to lead with Fri Aug 14", band.Sub)
+	if band.Date != "Fri 14 Aug" {
+		t.Errorf("band date = %q, want Fri 14 Aug", band.Date)
 	}
 	if len(band.Rows) != 2 {
 		t.Errorf("band rows = %d, want 2 (the 20:30 catch belongs to the reader's Friday)", len(band.Rows))
@@ -523,22 +527,28 @@ func TestViewerLocation(t *testing.T) {
 	}
 }
 
-// Every catch lands in a wave or among the singles: none is dropped, however
-// many one sector has.
-func TestSplitWavesKeepsEveryCatch(t *testing.T) {
+// Every catch lands in a thread or on a line of its own: none is dropped,
+// however many one sector has.
+func TestThreadRowsKeepsEveryCatch(t *testing.T) {
 	var rows []feedRow
 	for i := range 6 {
 		rows = append(rows, hostileRow(shaN(byte(i)), "npm", "javascript", "O1(C"+string(rune('A'+i))+")", "pkg", time.Hour))
 	}
 	rows = append(rows, hostileRow(testSHABare, "crates", "rust", "H2(ExPe)", "rare", time.Hour))
-	waves, singles := splitWaves(rows, nil, nil, len(rows))
-	if len(waves) != 0 || len(singles) != len(rows) {
-		t.Errorf("%d waves and %d singles, want 0 and %d", len(waves), len(singles), len(rows))
+	lines := threadRows(rows, nil, nil, len(rows))
+	threads := 0
+	for i := range lines {
+		if lines[i].IsThread() {
+			threads++
+		}
+	}
+	if threads != 0 || len(lines) != len(rows) {
+		t.Errorf("%d threads among %d lines, want 0 among %d", threads, len(lines), len(rows))
 	}
 }
 
-// A wave is one provider's catches of one shape with an objective.
-func TestFalloutWaveKey(t *testing.T) {
+// A thread is one provider's catches of one shape with an objective.
+func TestFalloutThreadKey(t *testing.T) {
 	npm := func(formula string) feedRow {
 		r := hostileRow(testSHAHero, "npm", "javascript", formula, "pkg", time.Hour)
 		r.PURLBase = "pkg:npm/pkg"
@@ -566,22 +576,22 @@ func TestFalloutWaveKey(t *testing.T) {
 		{"a PURL against its host", npm("O(C)"), site("O(C)"), false},
 	}
 	for _, tc := range tests {
-		ka, kb := falloutWaveKey(&tc.a), falloutWaveKey(&tc.b)
+		ka, kb := falloutThreadKey(&tc.a), falloutThreadKey(&tc.b)
 		if ka == "" || (ka == kb) != tc.same {
 			t.Errorf("%s: keys %q and %q, want same=%v", tc.name, ka, kb, tc.same)
 		}
 	}
 	for _, formula := range []string{"H₂(Db₂Os)", "Os(Db)", "", "not a formula"} {
-		if r := npm(formula); falloutWaveKey(&r) != "" {
-			t.Errorf("%q waves; a shape with no objective must not", formula)
+		if r := npm(formula); falloutThreadKey(&r) != "" {
+			t.Errorf("%q threads; a shape with no objective must not", formula)
 		}
 	}
-	if r := npm("O"); falloutWaveKey(&r) == "" {
-		t.Error("a bare O is an objective and waves")
+	if r := npm("O"); falloutThreadKey(&r) == "" {
+		t.Error("a bare O is an objective and threads")
 	}
 }
 
-func TestFalloutWaveHeading(t *testing.T) {
+func TestFalloutThreadHeading(t *testing.T) {
 	mk := func(id byte, pkg, ver, formula string, age time.Duration) feedRow {
 		r := hostileRow(shaN(id), "javascript", "javascript", formula, pkg, age)
 		r.PURLBase = "pkg:npm/" + pkg
@@ -595,13 +605,17 @@ func TestFalloutWaveHeading(t *testing.T) {
 		mk(2, "gs-uitk-string-utils", "6.999.999", "O(Eu)H(CmDb)", 3*time.Hour),
 		mk(3, "gs-uitk-string-utils", "20.999.999", "O(Eu)H(CmDb)", time.Hour),
 	}
-	waves, _ := splitWaves(samePURL, nil, nil, len(samePURL))
-	if len(waves) != 1 || waves[0].Name() != "gs-uitk-string-utils" {
-		t.Fatalf("same-PURL wave heading = %q (n=%d), want %q", waves[0].Name(), len(waves), "gs-uitk-string-utils")
+	threads := threadRows(samePURL, nil, nil, len(samePURL))
+	if len(threads) != 1 || threads[0].Name() != "gs-uitk-string-utils" || threads[0].Chip != "3 versions" {
+		t.Fatalf("same-PURL thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "gs-uitk-string-utils", "3 versions")
+	}
+	// Under the package's name, each member goes by its version.
+	if got := threads[0].Members[0].Name(); got != "20.999.999" {
+		t.Errorf("newest member = %q, want its version alone", got)
 	}
 
-	// Multiple PURLs in one shape wave: "<oldest> and friends" without version,
-	// even when a newer member has higher downloads.
+	// Multiple PURLs in one shape thread: the exemplar's name without its
+	// version, the top-downloaded member, and a count of the others.
 	multiPURL := []feedRow{
 		mk(1, "gs-uitk-string-utils", "4.999.999", "O(Eu)H(CmDb)", 6*time.Hour),
 		func() feedRow {
@@ -611,9 +625,17 @@ func TestFalloutWaveHeading(t *testing.T) {
 		}(),
 		mk(3, "gs-uitk-date-utils", "9.999.999", "O(Eu)H(CmDb)", time.Hour),
 	}
-	waves, _ = splitWaves(multiPURL, nil, nil, len(multiPURL))
-	if len(waves) != 1 || waves[0].Name() != "gs-uitk-string-utils and friends" {
-		t.Fatalf("multi-PURL wave heading = %q (n=%d), want %q", waves[0].Name(), len(waves), "gs-uitk-string-utils and friends")
+	threads = threadRows(multiPURL, nil, nil, len(multiPURL))
+	if len(threads) != 1 || threads[0].Name() != "gs-uitk-array-utils" || threads[0].Chip != "+2 lookalikes" {
+		t.Fatalf("multi-PURL thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "gs-uitk-array-utils", "+2 lookalikes")
+	}
+	// Among several packages a member keeps its whole name.
+	if got := threads[0].Members[0].Name(); got != "gs-uitk-date-utils 9.999.999" {
+		t.Errorf("newest member = %q, want its name and version", got)
+	}
+	// The thread offers the search for its exemplar's shape.
+	if got, want := threads[0].Hunt, "/firehose?mol=O%28Eu%29H%28CmDb%29"; got != want {
+		t.Errorf("hunt = %q, want %q", got, want)
 	}
 
 	// Same-package burst (no objective shape): just the name, no version.
@@ -622,9 +644,12 @@ func TestFalloutWaveHeading(t *testing.T) {
 		mk(2, "burst-pkg", "1.0.2", "", 2*time.Hour),
 		mk(3, "burst-pkg", "1.0.3", "", time.Hour),
 	}
-	waves, _ = splitWaves(burst, nil, nil, len(burst))
-	if len(waves) != 1 || waves[0].Name() != "burst-pkg" {
-		t.Fatalf("package-burst wave heading = %q (n=%d), want %q", waves[0].Name(), len(waves), "burst-pkg")
+	threads = threadRows(burst, nil, nil, len(burst))
+	if len(threads) != 1 || threads[0].Name() != "burst-pkg" || threads[0].Chip != "3 versions" {
+		t.Fatalf("package-burst thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "burst-pkg", "3 versions")
+	}
+	if threads[0].Hunt != "" {
+		t.Errorf("a thread with no shape offers a search: %q", threads[0].Hunt)
 	}
 }
 
@@ -695,26 +720,28 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	wave := hostileRow(testSHAHero, "npm", "javascript", "O3(CCa2)", "solana-web3-utils", 2*time.Hour)
-	wave.TimeAgo = "2h ago"
-	wave.Fresh = true
+	thread := hostileRow(testSHAHero, "npm", "javascript", "O3(CCa2)", "solana-web3-utils", 2*time.Hour)
+	thread.TimeAgo = "2h ago"
+	thread.Fresh = true
 	member := hostileRow(testSHARow, "npm", "javascript", "O1(CCa)", "solana-web3-utilz", 3*time.Hour)
 	single := hostileRow(testSHABare, "aur", "shell", "H2(ExPe)", "librewolf-fix-bin", 4*time.Hour)
 	single.Fresh = true
 	rows := []falloutRow{{
-		feedRow:   wave,
-		Members:   []feedRow{wave, member},
-		WaveSize:  23,
+		feedRow:   thread,
+		Members:   []feedRow{thread, member},
+		Chip:      "+22 lookalikes",
+		ChipTitle: "23 catches under 23 names that behave alike",
+		Since:     "since Mon",
+		Hunt:      "/firehose?mol=O%28CCa%29",
 		HeatClass: "heat-2",
 		Ribbon:    "biggest blast radius",
 	}, {
-		// A catch in no wave is a plain row.
+		// A catch in no thread is a plain row.
 		feedRow: single,
 	}}
 	day := falloutDay{
 		Label:       "TODAY",
-		Sub:         "Tue Aug 4 · 24 catches · 1 wave · 1 single",
-		Summary:     "24 catches · 1 wave · 1 single",
+		Summary:     "24 packages · 24 catches",
 		ID:          "day-2026-08-04",
 		Date:        "Tue 4 Aug",
 		EcoBarLabel: "Ecosystem mix: javascript 23, shell 1",
@@ -723,11 +750,13 @@ func TestFalloutTemplateRenders(t *testing.T) {
 			{Ecosystem: "shell", Color: "slate", Count: 1, X: 958, W: 42},
 		},
 		Count: 24,
-		Waves: 1,
 		Today: true,
 		Rows:  rows,
 	}
 	data := falloutPageData{
+		Heading:       "Fallout",
+		Lede:          "Supply-chain attacks.",
+		Feed:          "/v2/fallout.atom",
 		Nonce:         "test-script-nonce",
 		HasHopper:     true,
 		CurrentWeek:   true,
@@ -753,21 +782,31 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		// A wave is one row over its catches, each linked, and starts open.
-		`<details class="wave" open>`,
-		`<svg class="wave-icon"`,
-		`<span class="wave-count">23 catches</span>`,
-		`<span class="wave-shape" title="Malecule shape">O(CCa)</span>`,
+		`<h1>Fallout</h1>`,
+		`<p class="lede">Supply-chain attacks.</p>`,
+		// A thread is one row over its catches, in a single row's grammar: a
+		// linked name, then the chip that counts what it folds. It starts shut.
+		`<details class="thread">`,
+		`<span class="thread-chip" title="23 catches under 23 names that behave alike">&#43;22 lookalikes</span>`,
+		`<span class="thread-since">since Mon</span>`,
+		// Opened, it lists every catch with its whole hash, offers the search
+		// for its shape, and copies the lot.
+		`<li class="row member">`,
+		`aria-label="Copy ` + testSHARow + `">` + testSHARow + `</button>`,
+		`<a class="hunt" href="/firehose?mol=O%28CCa%29"`,
+		`<span class="hunt-ask">Find every file that behaves like this</span>`,
+		`<span class="hunt-shape"><span><b>O</b>(CCa)</span></span>`,
+		`<button type="button" class="copy-hashes" hidden>Copy 2 hashes</button>`,
 		`href="/` + testSHAHero + `"`,
 		`href="/` + testSHARow + `"`,
 		`href="/` + testSHABare + `"`,
-		`<button type="button" class="expand-all" aria-expanded="true" hidden>Collapse all</button>`,
+		`<span>Package</span><span>Ecosystem</span>`,
 		"/fallout?ecosystem=npm",
 		// The day head links to itself, so a day can be cited, and renders as its own card.
 		`class="card day-card is-today" id="day-2026-08-04"`,
 		`href="#day-2026-08-04">TODAY</a>`,
 		`class="day-date">Tue 4 Aug</span>`,
-		`class="day-stats">24 catches · 1 wave · 1 single</span>`,
+		`class="day-stats">24 packages · 24 catches</span>`,
 		`class="eco-bar"`,
 		`class="eco-fill-yellow"`,
 		`class="row is-fresh"`,
@@ -789,6 +828,12 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("rendered fallout page missing %q", want)
+		}
+	}
+	// Fallout has no sightings toggle, and nothing of the waves it once drew.
+	for _, unwanted := range []string{`id="feeds-filter"`, "wave", `<details class="thread" open`} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("rendered fallout page has %q", unwanted)
 		}
 	}
 	// A page that reloads itself loses the reader's place and cannot be
@@ -821,14 +866,15 @@ func TestFalloutEcoBarAndSummary(t *testing.T) {
 	if label != "Ecosystem mix: javascript 142, github 1" {
 		t.Errorf("label = %q", label)
 	}
-	if got := falloutDaySummary(9, 0, 9); got != "9 catches" {
-		t.Errorf("summary(9,0,9) = %q", got)
+	// Packages lead only when threads fold several catches of one.
+	if got := falloutDaySummary(9, 9); got != "9 catches" {
+		t.Errorf("summary(9,9) = %q", got)
 	}
-	if got := falloutDaySummary(24, 1, 0); got != "24 catches · 1 wave" {
-		t.Errorf("summary(24,1,0) = %q", got)
+	if got := falloutDaySummary(1, 24); got != "1 package · 24 catches" {
+		t.Errorf("summary(1,24) = %q", got)
 	}
-	if got := falloutDaySummary(143, 3, 18); got != "143 catches · 3 waves · 18 singles" {
-		t.Errorf("summary(143,3,18) = %q", got)
+	if got := falloutDaySummary(21, 143); got != "21 packages · 143 catches" {
+		t.Errorf("summary(21,143) = %q", got)
 	}
 }
 
@@ -1212,11 +1258,11 @@ func TestFalloutGraded(t *testing.T) {
 	}
 }
 
-// TestBuildFalloutViewNewestFirstWithWaves verifies that every day band —
-// waves and singles together — sorts strictly newest first, placing each wave
-// at its newest member's timestamp (even when its exemplar is older) and
-// sorting each wave's members newest first.
-func TestBuildFalloutViewNewestFirstWithWaves(t *testing.T) {
+// TestBuildFalloutViewNewestFirstWithThreads verifies that every day band —
+// threads and singles together — sorts strictly newest first, placing each
+// thread at its newest member's timestamp (even when its exemplar is older)
+// and sorting each thread's members newest first.
+func TestBuildFalloutViewNewestFirstWithThreads(t *testing.T) {
 	// Older, larger wave (4 members): newest member at -2h, highest-download
 	// exemplar at -5h, others at -3h and -4h.
 	bigWaveAges := []time.Duration{4 * time.Hour, 2 * time.Hour, 5 * time.Hour, 3 * time.Hour}
@@ -1251,7 +1297,7 @@ func TestBuildFalloutViewNewestFirstWithWaves(t *testing.T) {
 	}
 	got := view.Days[0].Rows
 	if len(got) != 5 {
-		t.Fatalf("rows = %d, want 5 (3 singles + 2 waves)", len(got))
+		t.Fatalf("rows = %d, want 5 (3 singles + 2 threads)", len(got))
 	}
 	// Expected newest-first order:
 	// 0: single-newest (-30m)
@@ -1260,9 +1306,9 @@ func TestBuildFalloutViewNewestFirstWithWaves(t *testing.T) {
 	// 3: big wave      (-2h, newest member; exemplar is big-c from -5h)
 	// 4: single-oldest (-7h)
 	wantOrder := []struct {
-		name   string
-		isWave bool
-		age    time.Duration
+		name     string
+		isThread bool
+		age      time.Duration
 	}{
 		{"single-newest", false, 30 * time.Minute},
 		{"small-", true, 1 * time.Hour},
@@ -1271,8 +1317,8 @@ func TestBuildFalloutViewNewestFirstWithWaves(t *testing.T) {
 		{"single-oldest", false, 7 * time.Hour},
 	}
 	for i, want := range wantOrder {
-		if got[i].IsWave() != want.isWave {
-			t.Errorf("row[%d] IsWave = %v, want %v (pkg=%q)", i, got[i].IsWave(), want.isWave, got[i].Package)
+		if got[i].IsThread() != want.isThread {
+			t.Errorf("row[%d] IsThread = %v, want %v (pkg=%q)", i, got[i].IsThread(), want.isThread, got[i].Package)
 		}
 		if !strings.HasPrefix(got[i].Package, want.name) {
 			t.Errorf("row[%d] Package = %q, want prefix %q", i, got[i].Package, want.name)
@@ -1280,10 +1326,10 @@ func TestBuildFalloutViewNewestFirstWithWaves(t *testing.T) {
 		if wantAt := falloutTestNow.Add(-want.age); !got[i].AnalyzedAt.Equal(wantAt) {
 			t.Errorf("row[%d] AnalyzedAt = %v, want %v", i, got[i].AnalyzedAt, wantAt)
 		}
-		// Within every wave, members must be strictly newest first.
+		// Within every thread, members must be strictly newest first.
 		for j := 1; j < len(got[i].Members); j++ {
 			if got[i].Members[j].AnalyzedAt.After(got[i].Members[j-1].AnalyzedAt) {
-				t.Errorf("wave[%d] members not newest-first at %d: %v after %v",
+				t.Errorf("thread[%d] members not newest-first at %d: %v after %v",
 					i, j, got[i].Members[j].AnalyzedAt, got[i].Members[j-1].AnalyzedAt)
 			}
 		}

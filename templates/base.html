@@ -237,6 +237,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .misses { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
         .miss { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 4px; color: #9a3412; background: #feeee5; white-space: nowrap; }
         .row-when { padding-top: 2px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+        /* A thread is one row for a run of catches. Its chip counts them: the
+           versions of one package, or the names that behave like it. */
+        .thread-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-mid); font-family: var(--mono); font-size: 11px; font-weight: 400; line-height: 1.7; white-space: nowrap; }
+        .thread-since { display: block; font-size: 11px; font-weight: 400; color: var(--ink-light); }
         .pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; min-height: 52px; padding: 4px 20px; border-top: 1px solid var(--rule); font-size: 13px; }
         .pager a { display: inline-flex; align-items: center; min-height: 44px; color: var(--blue); font-weight: 500; }
         .pager a:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -354,16 +358,14 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 <span class="why-chip crit-{{.Crit}}" title="{{.Full}}">{{.ID}}</span>
 {{- end -}}
 {{- end -}}
-{{- /* A page may say more beside a row's name; Fallout counts siblings. */ -}}
-{{define "rowextra"}}{{end}}
 {{- /* A verdict as a coloured dot before a row's name. Dot is the verdict, or "". */ -}}
 {{define "crit"}}{{with .}}<span class="crit {{.}}" title="{{.}}"><span class="sr-only">{{.}}: </span></span>{{end}}{{end}}
-{{- /* One row of a list. Dot is a feedRow, or something that embeds one. */ -}}
-{{define "listrow"}}
-                    <li class="row{{if .Fresh}} is-fresh{{end}}">
-                        <span class="row-id">
-                            {{- /* A file with no name goes by its short hash, so every row reads alike. */}}
-                            <span class="row-name">{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{template "rowextra" .}}</span>
+{{- /* The parts of a row, shared by a list's rows and a thread's. Dot is a
+       feedRow, or something that embeds one. rowname is the link to the file's
+       page and its one status mark; a file with no name goes by its short
+       hash, so every row reads alike. */ -}}
+{{define "rowname"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .NameParts}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{end}}
+{{define "rowhashes"}}
                             {{- if .Artifacts}}
                             <span class="row-hashes">{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}</span>
                             {{- else}}
@@ -372,13 +374,21 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                                 {{with .Users}}<span class="installs">{{.}} installs</span>{{end}}
                             </span>
                             {{- end}}
-                        </span>
-                        <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
-                        <span class="row-desc">
+{{end}}
+{{define "rowdesc"}}
                             {{- with .Misses}}<span class="misses"><span class="sr-only">Missed Fallout: </span>{{range .}}<span class="miss">{{.}}</span>{{end}}</span>{{end -}}
                             {{- with .Why}}<span class="why">{{.}}</span>{{else}}{{with .Blurb}}<span class="why">{{.}}</span>{{end}}{{end -}}
                             {{- range .FallbackTraits}}{{template "why-chip" .}}{{end -}}
+{{end}}
+{{- /* One row of a list. Dot is a feedRow, or something that embeds one. */ -}}
+{{define "listrow"}}
+                    <li class="row{{if .Fresh}} is-fresh{{end}}">
+                        <span class="row-id">
+                            <span class="row-name">{{template "rowname" .}}</span>
+                            {{- template "rowhashes" .}}
                         </span>
+                        <span class="row-eco">{{with .Badge}}<span class="eco-badge eco-{{ecoColor .}}">{{.}}</span>{{end}}</span>
+                        <span class="row-desc">{{template "rowdesc" .}}</span>
                         <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
                     </li>
 {{end}}
