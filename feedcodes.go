@@ -35,7 +35,7 @@ var feedCodeByName = map[string]string{
 	"manifest":          "MF",
 	"opensourcemalware": "OM",
 	"osm":               "OM",
-	"ossf":              "OF",
+	"ossf":              "PR",
 	"osv":               "OV",
 	"rl":                "RL",
 	"rogueauthority":    "RA",

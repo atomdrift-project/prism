@@ -48,7 +48,7 @@ func TestSightedBy(t *testing.T) {
 	}
 }
 
-// The periscope names its feeds by code, never by name.
+// The periscope names its feeds by code on hover only, never by name.
 func TestRowRendersSightedBy(t *testing.T) {
 	r := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "evil", time.Hour)
 	r.Corroborated, r.SightedAt = true, r.AnalyzedAt.Add(-time.Hour)
@@ -58,10 +58,11 @@ func TestRowRendersSightedBy(t *testing.T) {
 	if err := uploadTemplateForTest(t).Execute(&b, data); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`title="Sighted by external threat feeds: AK, OM"`, `<span class="sighted-by">AK, OM</span>`} {
-		if !strings.Contains(b.String(), want) {
-			t.Errorf("row missing %q", want)
-		}
+	if want := `title="Sighted by external threat feeds: AK, OM"`; !strings.Contains(b.String(), want) {
+		t.Errorf("row missing %q", want)
+	}
+	if strings.Contains(b.String(), "sighted-by") {
+		t.Error("row lists feed codes beside the periscope")
 	}
 	if strings.Contains(b.String(), "aikido") {
 		t.Error("row names a feed")

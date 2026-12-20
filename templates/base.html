@@ -198,7 +198,6 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         /* A long version gives way before the codes do; past five or so they are
            cut short, and the title has them all. */
         .sighted { flex: none; display: inline-flex; align-items: center; gap: 4px; }
-        .sighted-by { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: #4a6b0f; font-size: 11px; font-weight: 500; white-space: nowrap; }
         .row-hashes { grid-area: h; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
         .row-hash { min-width: 0; display: flex; align-items: baseline; gap: 10px; }
         .file-sha { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-light); font-family: var(--mono); font-size: 9px; font-weight: 400; line-height: 13px; text-align: left; overflow-wrap: anywhere; }
@@ -304,7 +303,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             </form>
 {{end}}
 {{- /* The periscope and the codes of the feeds that sighted the file. Dot is a feedRow. */ -}}
-{{define "sighted"}}{{$by := .SightedBy}}<span class="sighted" title="Sighted by {{if $by}}external threat feeds: {{$by}}{{else}}an external threat feed{{end}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg>{{with $by}}<span class="sighted-by">{{.}}</span>{{end}}</span>{{end}}
+{{define "sighted"}}{{$by := .SightedBy}}<span class="sighted" title="Sighted by {{if $by}}external threat feeds: {{$by}}{{else}}an external threat feed{{end}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg></span>{{end}}
 {{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}<span class="first-badge" title="{{.FirstSeenTip}}">1st<span class="sr-only"> seen here</span></span>{{end}}
 {{- /* A review's ruling beside a row's name: a green check for confirmed verdicts. Dot is a feedRow. */ -}}
