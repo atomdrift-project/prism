@@ -54,6 +54,8 @@ func TestResultTemplateParses(t *testing.T) {
 			want: []string{
 				"Provenance", "registry.npmjs.org", "No evidence locations",
 				`class="verdict "`, `<h1>x.exe</h1>`,
+				// The PURL stands alone, with no label and no space around it to copy.
+				`<div><a class="whole" href="/npm/@acme-platform-internal/telemetry-collector-runtime" title="All versions" draggable="false">npm/@acme-platform-internal/telemetry-collector-runtime@4.17.21-beta.3</a></div>`,
 			},
 		},
 		// A hostile archive without per-line context: the verdict carries its
@@ -272,7 +274,10 @@ func singleFileData() resultData {
 		PURL:            "pkg:npm/lodash@4.17.21",
 		PURLIndexURL:    "/npm/lodash",
 		Level:           new(-1), // benign sentinel: badge must be hidden, not crash
-		ShortProv: []ProvenanceGroup{{Title: "Provenance", Rows: []ProvenanceRow{
+		ShortProv: []ProvenanceGroup{{Title: "Package", Rows: []ProvenanceRow{
+			{Value: "npm/@acme-platform-internal/telemetry-collector-runtime@4.17.21-beta.3", Href: "/npm/@acme-platform-internal/telemetry-collector-runtime", Mono: true},
+			{Label: "Ecosystem", Value: "npm"},
+		}}, {Title: "Provenance", Rows: []ProvenanceRow{
 			{Label: "Collected by", Value: "registry.npmjs.org", Href: "https://registry.npmjs.org/lodash", Mono: true, External: true},
 			{Label: "Size", Value: "1.2 KB, PE"},
 		}}},

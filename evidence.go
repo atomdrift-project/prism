@@ -54,7 +54,8 @@ var railHidden = map[string]bool{"Domain": true, "URL": true, "First analyzed": 
 
 // shortProvenance is the rail's record: the Package and Provenance groups,
 // without the identity the header shows or the rows in railHidden, and with
-// the file's size, when known, closing the Provenance block.
+// the file's size, when known, closing the Provenance block. The PURL loses its
+// label and its pkg: scheme: npm/lodash@4.17.21 under "Package" names itself.
 func shortProvenance(groups []ProvenanceGroup, size string) []ProvenanceGroup {
 	if !slices.ContainsFunc(groups, func(g ProvenanceGroup) bool { return g.Title == "Provenance" }) {
 		groups = append(slices.Clip(groups), ProvenanceGroup{Title: "Provenance"})
@@ -66,9 +67,13 @@ func shortProvenance(groups []ProvenanceGroup, size string) []ProvenanceGroup {
 		}
 		var rows []ProvenanceRow
 		for _, r := range g.Rows {
-			if !railHidden[r.Label] {
-				rows = append(rows, r)
+			if railHidden[r.Label] {
+				continue
 			}
+			if r.Label == "PURL" {
+				r.Label, r.Value = "", strings.TrimPrefix(r.Value, "pkg:")
+			}
+			rows = append(rows, r)
 		}
 		if g.Title == "Provenance" && size != "" {
 			rows = append(rows, ProvenanceRow{Label: "Size", Value: size})
