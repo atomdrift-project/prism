@@ -452,6 +452,9 @@ type packageView struct {
 	// Files counts the rows shown and the hostile ones among them.
 	Files    string
 	Versions []pill
+	// Theoretical is set when nothing shows that any of the files shown was
+	// ever published (publicationKnown).
+	Theoretical bool
 }
 
 // newPackageView describes the package at base. all holds every file of the
@@ -478,6 +481,10 @@ func newPackageView(base, version string, all, shown []feedRow) *packageView {
 	default:
 		v.Files = strconv.Itoa(len(shown)) + ", " + strconv.Itoa(hostile) + " hostile"
 	}
+
+	v.Theoretical = len(shown) > 0 && !slices.ContainsFunc(shown, func(r feedRow) bool {
+		return publicationKnown(r.URLHost, !r.Published.IsZero())
+	})
 
 	counts := make(map[string]int, versionPills)
 	for i := range all {

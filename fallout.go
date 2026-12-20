@@ -752,6 +752,15 @@ var malwareSites = []string{
 	"vx-underground.org",
 }
 
+// publicationKnown reports whether anything we hold shows that a release was
+// published: a registry's record of it, or a fetch from some URL. A malware
+// download site is no evidence, since it serves whatever it was sent. Without
+// either the PURL is theoretical: hopper names a wheel from its filename
+// alone, so a simulation nobody ever published can carry one.
+func publicationKnown(urlHost string, onRecord bool) bool {
+	return onRecord || urlHost != "" && !hostUnder(urlHost, malwareSites)
+}
+
 // falloutQualifies gates a hostile catch into the log. Beyond the hostile
 // verdict (which the blend may reach on ML weight alone), the log shows a
 // catch only when a review ruled it bad, or when the LLM interpretation pass

@@ -18,6 +18,7 @@
         .facts { display: flex; flex-wrap: wrap; gap: 10px 40px; margin: 0; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
         .facts div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .facts dd { margin: 0; overflow-wrap: anywhere; }
+        .facts .warn { font-size: 12.5px; color: var(--suspicious); }
         .facts .mono { font-family: var(--mono); font-size: 13px; }
     </style>
 </head>
@@ -40,7 +41,7 @@
         </div>
         {{with .Package}}
         <dl class="facts" aria-label="Provenance">
-            <div><dt class="label">PURL</dt><dd class="mono">{{if .Registry}}<a class="link" href="{{.Registry}}" rel="noopener">{{.PURL}}</a>{{else}}{{.PURL}}{{end}}</dd></div>
+            <div><dt class="label">PURL</dt><dd class="mono">{{if .Registry}}<a class="link" href="{{.Registry}}" rel="noopener">{{.PURL}}</a>{{else}}{{.PURL}}{{end}}</dd>{{if .Theoretical}}<dd class="warn">Theoretical PURL: we have no record that these files were published.</dd>{{end}}</div>
             {{if .Registry}}<div><dt class="label">Registry</dt><dd><a class="link" href="{{.Registry}}" rel="noopener">{{.RegistryLabel}}</a></dd></div>{{end}}
             {{with .Downloads}}<div><dt class="label">Downloads</dt><dd>{{.}}</dd></div>{{end}}
             {{with .Files}}<div><dt class="label">Files</dt><dd>{{.}}</dd></div>{{end}}

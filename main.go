@@ -4990,11 +4990,13 @@ func sourceDisplay(sourceURL, domain string) (href, label string) {
 // ProvenanceRow is one label→value fact in the Provenance tab. Href, when
 // set, renders the value as a link (External adds target/rel for off-site
 // URLs); Mono selects the monospace face for hashes and versions. A row with
-// an empty Value is dropped before its group is rendered.
+// an empty Value is dropped before its group is rendered. Note is a warning
+// about the value, shown under it.
 type ProvenanceRow struct {
 	Label    string
 	Value    string
 	Href     string
+	Note     string
 	Mono     bool
 	External bool
 }
@@ -5195,6 +5197,10 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 	if allVersions != "" {
 		versions = "See all"
 	}
+	purlNote := ""
+	if !publicationKnown(hostOfURL(res.SourceURL), res.Registry != registryInfo{} || res.OriginalURL != "") {
+		purlNote = "Theoretical PURL: we have no record that this file was published."
+	}
 
 	groups := []ProvenanceGroup{
 		{Title: "Identity", Rows: []ProvenanceRow{
@@ -5205,7 +5211,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Version", Value: res.Version, Mono: true},
 		}},
 		{Title: "Package", Rows: append([]ProvenanceRow{
-			{Label: "PURL", Value: purlDisplay(res), Href: registryURL(res.PURLBase, res.Version), Mono: true, External: true},
+			{Label: "PURL", Value: purlDisplay(res), Href: registryURL(res.PURLBase, res.Version), Note: purlNote, Mono: true, External: true},
 			{Label: "Versions", Value: versions, Href: allVersions},
 			{Label: "Ecosystem", Value: res.Ecosystem, Href: ecosystemURL(res.Ecosystem)},
 		}, res.Registry.rows()...)},

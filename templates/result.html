@@ -116,6 +116,7 @@
            and selected whole, so it always copies as one unbroken string. */
         .prov .whole { min-width: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
         .prov a.whole { color: var(--blue); }
+        .prov-note { margin: 0; padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: 12.5px; line-height: 1.45; color: var(--suspicious); }
         .registry-desc { margin: 0; font-size: 14px; color: var(--ink-light); font-style: italic; max-width: 60ch; }
         .parents { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; font-size: 13px; }
         .parents a { min-height: 24px; line-height: 24px; color: var(--blue); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -427,7 +428,7 @@
             <div class="rail-block">
                 <h2 class="rail-title">{{.Title}}</h2>
                 <div class="prov">
-                    {{range .Rows}}<div>{{if not .Label}}{{if .Href}}<a class="whole" href="{{.Href}}" title="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}} draggable="false">{{.Value}}</a>{{else}}<span class="whole">{{.Value}}</span>{{end}}{{else}}<span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}" title="{{.Value}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{.Value}}">{{.Value}}</span>{{end}}{{end}}</div>{{end}}
+                    {{range .Rows}}<div>{{if not .Label}}{{if .Href}}<a class="whole" href="{{.Href}}" title="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}} draggable="false">{{.Value}}</a>{{else}}<span class="whole">{{.Value}}</span>{{end}}{{else}}<span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}" title="{{.Value}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{.Value}}">{{.Value}}</span>{{end}}{{end}}</div>{{with .Note}}<p class="prov-note">{{.}}</p>{{end}}{{end}}
                 </div>
             </div>
             {{end}}
