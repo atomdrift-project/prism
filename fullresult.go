@@ -183,7 +183,6 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 	// line's index, the artifact's 0. A container is walked once, so a body
 	// that nests a file inside itself cannot loop.
 	var members []store.Member
-	opinions := map[int64]map[string]store.Opinion{}
 	reports := map[string][]byte{}
 	depth := make([]int, len(files))
 	walked := make([]bool, len(files))
@@ -207,8 +206,8 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 			digest, _ := hex.DecodeString(f.SHA256) //nolint:errcheck // validated by parseFullResult
 			members = append(members, store.Member{
 				Path: c.Paths[k], Type: f.Type, SHA256: digest, ID: int64(child), Parent: int64(p), Size: f.Size, Depth: depth[p] + 1,
+				Opinions: fullOpinions(f, at, head.Scan),
 			})
-			opinions[int64(child)] = fullOpinions(f, at, head.Scan)
 			if f.report != nil {
 				reports[f.SHA256] = f.report
 			}
@@ -227,7 +226,7 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 	if _, _, calibrated := opinionFPR(atom); calibrated {
 		displayClass = &class
 	}
-	env, mol, err := buildEnvelope(&sample, level, displayClass, art.report, filename, members, truncated, opinions)
+	env, mol, err := buildEnvelope(&sample, level, displayClass, art.report, filename, members, truncated)
 	if err != nil {
 		return storedResult{}, fmt.Errorf("full result envelope: %w", err)
 	}

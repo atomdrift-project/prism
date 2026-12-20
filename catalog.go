@@ -68,6 +68,7 @@ func openHopperStore(ctx context.Context, dsn, schema string) (*store.Store, *pg
 	params["default_transaction_read_only"] = "on"
 	params["jit"] = "off"
 	cfg.MaxConns = hopperPoolConns
+	cfg.ConnConfig.Tracer = queryTracer{}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hopper store: %w", err)
@@ -100,16 +101,29 @@ var errNotAnalyzed = errors.New("not analyzed yet")
 
 // catalogResult reads what the detail page renders for exact bytes: the file,
 // the verdict hopper's lookup serves for it, atomscan's report, and the
-// archive's members as stubs.
+// archive's members as stubs. At most three statements: the file, what raises
+// it, and its members, the last two only of a file that has any. What the
+// page shows beside the result comes with the first, so it is cached here.
 func catalogResult(ctx context.Context, st *store.Store, sha string) (storedResult, error) {
 	digest, err := hex.DecodeString(sha)
 	if err != nil || len(digest) != 32 {
 		return storedResult{}, fmt.Errorf("sample %q: %w", sha, store.ErrNotFound)
 	}
-	s, err := st.Sample(ctx, digest)
+	f, err := st.File(ctx, digest, filedReportType)
 	if err != nil {
 		return storedResult{}, err
 	}
+	rememberClaims(ctx, sha, f)
+	if reportCache != nil {
+		filed := cachedReport{Found: f.Filed != nil}
+		if filed.Found {
+			filed.Report = *f.Filed
+		}
+		if err := reportCache.SetTTL(ctx, sha, filed, auxCacheTTL); err != nil {
+			logger.Debug("report cache update failed", "sha256", sha, "error", err)
+		}
+	}
+	s := f.Sample
 	atom, judged := s.Opinions["atomscan"]
 	if !judged {
 		return storedResult{Filename: catalogFilename(artifactFilename(s.Provenance), s.Name, s.Version, s.URL, s.Location), CreatedAt: s.CreatedAt},
@@ -119,26 +133,17 @@ func catalogResult(ctx context.Context, st *store.Store, sha string) (storedResu
 	// holds or points at can tighten it. Best-effort here: a failed lookup
 	// leaves the page with atomscan's own reading, which it states.
 	var raised *hopper.LookupRecord
-	if rec, err := hopper.LookupStore(ctx, st, sha, "", ""); err == nil {
+	if rec, err := hopper.LookupFile(ctx, st, f); err == nil {
 		raised = rec
 	} else {
 		logger.Warn("lookup for the detail page failed; showing atomscan's own verdict", "sha256", sha, "error", err)
 	}
-	reports, err := st.Reports(ctx, []int64{s.ID})
-	if err != nil {
-		return storedResult{}, err
-	}
-	members, truncated, err := st.Members(ctx, s.ID, maxMemberStubs)
-	if err != nil {
-		return storedResult{}, err
-	}
-	ids := make([]int64, len(members))
-	for i := range members {
-		ids[i] = members[i].ID
-	}
-	opinions, err := st.Opinions(ctx, ids)
-	if err != nil {
-		return storedResult{}, err
+	var members []store.Member
+	var truncated bool
+	if f.Holds {
+		if members, truncated, err = st.Members(ctx, s.ID, maxMemberStubs); err != nil {
+			return storedResult{}, err
+		}
 	}
 	filename := catalogFilename(artifactFilename(s.Provenance), s.Name, s.Version, s.URL, s.Location)
 	level := verdictLevel(atom, raised)
@@ -156,7 +161,7 @@ func catalogResult(ctx context.Context, st *store.Store, sha string) (storedResu
 		}
 		displayClass = &class
 	}
-	env, mol, err := buildEnvelope(s, level, displayClass, reports[s.ID], filename, members, truncated, opinions)
+	env, mol, err := buildEnvelope(s, level, displayClass, f.Report, filename, members, truncated)
 	if err != nil {
 		return storedResult{}, err
 	}
@@ -334,7 +339,7 @@ var placementKeys = []string{"id", "pid", "depth", "dp", "path", "sha", "size", 
 // rewritten to the list's ids; ml and llm restate atomscan's jurors in the
 // shape the page reads them. It returns the report's molecule as well.
 func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report []byte, filename string, members []store.Member,
-	truncated bool, opinions map[int64]map[string]store.Opinion,
+	truncated bool,
 ) (env []byte, mol string, err error) {
 	root := map[string]json.RawMessage{}
 	if len(report) > 0 && json.Unmarshal(report, &root) != nil {
@@ -389,7 +394,7 @@ func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report [
 		set(stub, "size", m.Size)
 		set(stub, "type", m.Type)
 		set(stub, "sid", m.ID)
-		set(stub, "risk", memberRisk(opinions[m.ID]))
+		set(stub, "risk", memberRisk(m.Opinions))
 		files = append(files, stub)
 		if _, seen := entryOf[m.ID]; !seen {
 			entryOf[m.ID], paths[m.ID] = id, full
@@ -397,9 +402,9 @@ func buildEnvelope(sample *store.Sample, level *int, displayClass *int, report [
 		if _, seen := idOf[mhex]; !seen {
 			idOf[mhex] = id
 		}
-		member := memberLevel(opinions[m.ID])
-		ml = append(ml, mlFile{ID: id, L: member, Prob: prob(opinions[m.ID]["ml"])})
-		atom := opinions[m.ID]["atomscan"]
+		member := memberLevel(m.Opinions)
+		ml = append(ml, mlFile{ID: id, L: member, Prob: prob(m.Opinions["ml"])})
+		atom := m.Opinions["atomscan"]
 		memberDefault, _, calibrated := opinionFPR(atom)
 		_, assigned := assignedOpinionClass(atom, member)
 		if calibrated {
@@ -717,6 +722,19 @@ func rulingSays(label, identity, description string) string {
 	return description
 }
 
+// servedClass is the class a feed row is shown at: the one a review settled,
+// else atomscan's.
+func servedClass(r *store.FeedRow) string {
+	switch r.Reviewed {
+	case hopper.ReviewGood:
+		return "benign"
+	case hopper.ReviewBad:
+		return "hostile"
+	default:
+		return r.Class
+	}
+}
+
 // feedRowFromStore maps one row of the store's feed onto prism's. A review's
 // class takes precedence over atomscan's, as on the detail page
 // (hopper.LookupReview), and drops the scanners' confidence. Its line is the
@@ -727,15 +745,8 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 	if r.DescribedBy == store.DescribedByRuling {
 		why = rulingSays(r.Label, r.Identity, r.Description)
 	}
-	class, reviewed := r.Class, true
-	switch r.Reviewed {
-	case hopper.ReviewGood:
-		class = "benign"
-	case hopper.ReviewBad:
-		class = "hostile"
-	default:
-		reviewed = false
-	}
+	class := servedClass(r)
+	reviewed := r.Reviewed == hopper.ReviewGood || r.Reviewed == hopper.ReviewBad
 	switch {
 	case reviewed:
 		if why == "" {
@@ -939,56 +950,6 @@ func catalogFeed(ctx context.Context, st *store.Store, q *store.FeedQuery) ([]st
 
 // feedSearchTimeout bounds a substring search of the feed.
 const feedSearchTimeout = 3 * time.Second
-
-// catalogFeedInWindow reads a feed query, paging when it carries a window. An
-// unwindowed query is one page: the row cap is the whole point of the index
-// feed, which shows the newest rows and pages in memory. A windowed one is a
-// period the caller means to see all of, so it walks the window down — each
-// page asking for what is left below the oldest row it has seen — until the
-// window empties, the page cap is reached, or a page adds nothing new. Ties on
-// the boundary instant are why the next bound is inclusive of the last row and
-// why rows are deduped by digest: re-reading one row beats losing the ones
-// beside it. truncated reports that the page cap stopped it.
-func catalogFeedInWindow(ctx context.Context, st *store.Store, q *store.FeedQuery) (rows []store.FeedRow, truncated bool, err error) {
-	if q.Since.IsZero() && q.Until.IsZero() {
-		rows, err = catalogFeed(ctx, st, q)
-		return rows, false, err
-	}
-	q.Limit = feedWindowPageSize
-	seen := make(map[string]bool, feedWindowPageSize)
-	deadline := time.Now().Add(feedWindowBudget)
-	for n := range feedWindowPages {
-		pctx, cancel := context.WithDeadline(ctx, deadline)
-		page, err := catalogFeed(pctx, st, q)
-		cancel()
-		if err != nil {
-			// The budget, not the caller, cut the walk short: the newest pages
-			// are already read, and a week shown short beats no week at all.
-			if len(rows) > 0 && pctx.Err() != nil && ctx.Err() == nil {
-				logger.Warn("feed window: budget spent, keeping the pages read",
-					"pages", n, "rows", len(rows), "budget", feedWindowBudget,
-					"oldest", q.Until, "since", q.Since)
-				return rows, true, nil
-			}
-			return nil, false, err
-		}
-		added := 0
-		for i := range page {
-			key := string(page[i].SHA256)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			rows = append(rows, page[i])
-			added++
-		}
-		if len(page) < q.Limit || added == 0 {
-			return rows, false, nil
-		}
-		q.Until = page[len(page)-1].CreatedAt.Add(time.Microsecond)
-	}
-	return rows, true, nil
-}
 
 // resolvePackageSearch returns the candidate package identities some sample
 // is filed under. Resolve before applying verdict/version filters so an

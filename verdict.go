@@ -44,9 +44,12 @@ func verdictKey(rec *hopper.LookupRecord) string {
 // rebuilt is served it rather than starting another rebuild.
 func currentVerdict(ctx context.Context, sha string, res *storedResult, reqLogger *slog.Logger) {
 	key, err := verdictCache.FetchTTL(ctx, sha, verdictTTL, func(lctx context.Context) (string, error) {
-		rec, err := lookupRecord(lctx, sha)
+		rec, f, err := lookupFile(lctx, sha, true)
 		if err != nil && !errors.Is(err, hopper.ErrNotFound) {
 			return "", err
+		}
+		if f != nil {
+			rememberClaims(lctx, sha, f)
 		}
 		return verdictKey(rec), nil
 	})

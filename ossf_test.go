@@ -119,6 +119,11 @@ func TestOSSFAction(t *testing.T) {
 		{"pull request turned down", pull("2"), nil, "Report"},
 		{"pull request merged", pull("3"), nil, "Reported"},
 		{"no purl", nil, func(r *storedResult, _ *resultData) { r.PURLBase = "" }, ""},
+		{"a type OSSF does not take", nil, func(r *storedResult, _ *resultData) { r.PURLBase = "pkg:wordpress/evil" }, "Report: Incompatible PURL (wordpress)"},
+		{"a type OSSF does not take, weak level", nil, func(r *storedResult, d *resultData) {
+			r.PURLBase, d.Level = "pkg:wordpress/evil", &loose
+		}, ""},
+		{"a name OSSF does not take", nil, func(r *storedResult, _ *resultData) { r.PURLBase = "pkg:npm/bad%20name" }, ""},
 		{"no version", nil, func(r *storedResult, _ *resultData) { r.Version = "" }, ""},
 		{"not hostile", nil, func(_ *storedResult, d *resultData) { d.RiskLevel = "suspicious" }, ""},
 		{"interpreter disagrees", nil, func(_ *storedResult, d *resultData) { d.LLMGrade = "suspicious" }, ""},
@@ -138,6 +143,10 @@ func TestOSSFAction(t *testing.T) {
 			got = a.Label
 			if a.Exists != (got != "Report") {
 				t.Errorf("%s: exists = %v for %q", tt.name, a.Exists, got)
+			}
+			// No address: the item is greyed, and says why.
+			if a.URL == "" {
+				got += ": " + a.Title
 			}
 		}
 		if got != tt.want {
@@ -223,7 +232,7 @@ func TestBuildOSSFReport(t *testing.T) {
 	res := &storedResult{PURLBase: "pkg:pypi/asyn-scan", Version: "1.4.0"}
 	pkg, _ := osvPackageOf(res.PURLBase)
 	now := time.Date(2026, 12, 15, 7, 24, 17, 0, time.UTC)
-	rep, err := buildOSSFReport(asynScanSHA, "Downloads and unpickles remote payload", res, pkg, evidenceOf(asynScanFiles(t), nil), true, now)
+	rep, err := buildOSSFReport(asynScanSHA, "Downloads and unpickles remote payload", res, pkg, evidenceOf(asynScanFiles(t), nil), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +250,9 @@ func TestBuildOSSFReport(t *testing.T) {
 	}
 	if want := "asyn-scan 1.4.0: Downloads and unpickles remote payload. Archive SHA-256: " + asynScanSHA + "."; doc["details"] != want {
 		t.Errorf("details = %q, want %q", doc["details"], want)
+	}
+	if !strings.Contains(rep.JSON, `"type": "FINDER"`) {
+		t.Error("Atomdrift is not credited as the finder")
 	}
 	if strings.Contains(rep.JSON, "pypi.org") {
 		t.Error("the report links the registry, which OSSF asks reports not to")
@@ -265,15 +277,12 @@ func TestBuildOSSFReport(t *testing.T) {
 // A file's path is the attacker's to choose, and the description is Markdown.
 func TestOSSFReportBodyEscapesPaths(t *testing.T) {
 	iocs := osvIOCs{Files: []osvFile{{Paths: []string{"a`\n# owned | @org/team"}, Digests: map[string]string{"sha256": asynScanSHA}}}}
-	rep, err := buildOSSFReport(asynScanSHA, "", &storedResult{Version: "1"}, osvPackage{"npm", "x"}, iocs, false, time.Unix(0, 0))
+	rep, err := buildOSSFReport(asynScanSHA, "", &storedResult{Version: "1"}, osvPackage{"npm", "x"}, iocs, time.Unix(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(rep.Body, "- `a# owned  @org/team` (SHA-256") {
 		t.Errorf("path not contained:\n%s", rep.Body)
-	}
-	if !strings.Contains(rep.JSON, `"type": "ANALYST"`) {
-		t.Error("credited as finder of what others reported first")
 	}
 }
 
@@ -361,6 +370,10 @@ func TestOSSFButtonRenders(t *testing.T) {
 		{
 			&ossfAction{Label: "Report pending", URL: ossfRepo + "/pull/1", Title: "Wait", Exists: true},
 			`<a class="report-btn is-reported" href="` + ossfRepo + `/pull/1" target="_blank" rel="noopener noreferrer"><b>Report pending</b><span>Wait</span></a>`,
+		},
+		{
+			&ossfAction{Label: "Report", Title: "Incompatible PURL (wordpress)"},
+			`<span class="report-btn is-disabled"><b>Report</b><span>Incompatible PURL (wordpress)</span></span>`,
 		},
 		{nil, ""},
 	} {

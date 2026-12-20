@@ -433,18 +433,10 @@ func lookupReleaseSiblingsFromHopper(ctx context.Context, purlBase, version stri
 			loc = &store.Location{Path: r.Path}
 		}
 		filename := catalogFilename(r.Filename, r.Name, r.Version, r.URL, loc)
-		class := r.Class
-		switch r.Reviewed {
-		case hopper.ReviewGood:
-			class = "benign"
-		case hopper.ReviewBad:
-			class = "hostile"
-		default:
-		}
 		out = append(out, releaseArtifact{
 			SHA256:   sha,
 			Filename: filename,
-			Crit:     verdictCrit(class, r.Label == hopper.ReviewDualUse),
+			Crit:     verdictCrit(servedClass(r), r.Label == hopper.ReviewDualUse),
 		})
 	}
 	return out

@@ -273,9 +273,9 @@ func TestCatalogFeed(t *testing.T) {
 	if err != nil || !slices.Equal(names, []string{"pkg:npm/evil"}) {
 		t.Fatalf("package search %q %v", names, err)
 	}
-	rows, truncated, err := catalogFeedInWindow(ctx, st, &store.FeedQuery{Names: names, TopLevel: true, Limit: 10})
-	if err != nil || truncated || len(rows) != 1 {
-		t.Fatalf("feed %+v %v %v", rows, truncated, err)
+	rows, err := catalogFeed(ctx, st, &store.FeedQuery{Names: names, TopLevel: true, Limit: 10})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("feed %+v %v", rows, err)
 	}
 	row := feedRowFromStore(&rows[0], time.Now())
 	if row.SHA256 != pkg || row.Classification != "hostile" || row.Filename != "evil-1.0.0.tgz" || row.Ecosystem != "javascript" ||
@@ -284,7 +284,7 @@ func TestCatalogFeed(t *testing.T) {
 		row.RegistryTitle != "Evil" || row.Downloads != 42 || len(row.TopTraits) != 1 {
 		t.Errorf("feed row %+v", row)
 	}
-	windowed, _, err := catalogFeedInWindow(ctx, st, &store.FeedQuery{Since: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour)})
+	windowed, err := catalogFeed(ctx, st, &store.FeedQuery{Limit: 10, Since: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour)})
 	if err != nil || len(windowed) != 1 {
 		t.Errorf("windowed feed %d rows, %v", len(windowed), err)
 	}
@@ -682,6 +682,47 @@ func TestCountAccusers(t *testing.T) {
 	}
 }
 
+// The second page of a feed read brings cited files the query did not ask for:
+// Malware admits those something accuses, Fallout leaves its grade to judge,
+// and a read without one passes through.
+func TestAdmitCited(t *testing.T) {
+	level := 3
+	file := func(b byte, label, class string) store.FeedRow {
+		return store.FeedRow{SHA256: bytes.Repeat([]byte{b}, 32), Label: label, Class: class, FiresAt: &level, Cited: true}
+	}
+	rows := []store.FeedRow{
+		file(1, "bad", "hostile"),     // the query's own
+		file(2, "", "suspicious"),     // accused
+		file(3, "", "suspicious"),     // cited, but by nothing that accuses it
+		file(4, "good", "suspicious"), // accused, and cleared
+	}
+	accused := map[string]rowSighting{}
+	for _, i := range []int{1, 3} {
+		accused[string(rows[i].SHA256)] = rowSighting{accusers: 1}
+	}
+	also := &store.FeedAlso{Cited: true}
+	for _, tc := range []struct {
+		name     string
+		query    store.FeedQuery
+		args     feedQueryArgs
+		kept     []byte
+		admitted int
+	}{
+		{"malware", store.FeedQuery{Label: "bad", Classes: []string{"hostile"}, Also: also}, feedQueryArgs{sighted: true}, []byte{1, 2}, 1},
+		{"fallout", store.FeedQuery{Classes: []string{"hostile"}, Also: also}, feedQueryArgs{accusers: true}, []byte{1, 2, 3, 4}, 3},
+		{"no second page", store.FeedQuery{Classes: []string{"hostile"}}, feedQueryArgs{}, []byte{1, 2, 3, 4}, 0},
+	} {
+		kept, admitted := admitCited(slices.Clone(rows), &tc.query, &tc.args, accused)
+		var got []byte
+		for i := range kept {
+			got = append(got, kept[i].SHA256[0])
+		}
+		if !bytes.Equal(got, tc.kept) || len(admitted) != tc.admitted {
+			t.Errorf("%s: kept %v and admitted %d, want %v and %d", tc.name, got, len(admitted), tc.kept, tc.admitted)
+		}
+	}
+}
+
 func TestSummarizeSightingsEarliest(t *testing.T) {
 	sha := bytes.Repeat([]byte{0xab}, 32)
 	digest := hex.EncodeToString(sha)
@@ -841,6 +882,54 @@ func TestRegistryRows(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("rows %v, want %v", got, want)
+	}
+}
+
+// A file page is read in three statements at most, and what it shows beside
+// the result comes with them: nothing more is asked for it.
+func TestCatalogResultStatements(t *testing.T) {
+	w := newTestStore(t)
+	pkg, script := evilPackage(t, w)
+	prevClaims, prevReports := claimsCache, reportCache
+	claimsCache = openNullCache[[]hopper.Sighting]("claims test cache")
+	reportCache = openNullCache[cachedReport]("report test cache")
+	t.Cleanup(func() { claimsCache, reportCache = prevClaims, prevReports })
+	addSightings(t, w, []hopper.Sighting{{
+		Source: "osv", Subject: "pkg:npm/evil", Affected: hopper.AllVersions, Claim: hopper.ClaimMalicious, URL: "https://osv.dev/vulnerability/MAL-1",
+	}})
+	if err := w.FileReport(t.Context(), store.TriageReport{
+		Type: filedReportType, Provider: "test", Content: "it is bad", SHA256: digest("package bytes"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	st := hopperStore.Load()
+	for _, tc := range []struct {
+		name, sha string
+		most      int
+	}{{"an archive", pkg, 3}, {"a file that holds nothing", script, 2}} {
+		ctx, log := withQueryLog(t.Context())
+		if _, err := catalogResult(ctx, st, tc.sha); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if n, statements := log.read(); n == 0 || n > tc.most {
+			t.Errorf("%s took %d statements, want 1 to %d: %v", tc.name, n, tc.most, statements)
+		}
+	}
+
+	ctx, log := withQueryLog(t.Context())
+	claims, ok, err := claimsCache.Get(ctx, pkg)
+	if err != nil || !ok || len(claims) != 1 || claims[0].Source != "osv" {
+		t.Errorf("claims kept %+v %v %v, want the ledger's one", claims, ok, err)
+	}
+	if rep, ok := latestReport(ctx, pkg, logger); !ok || rep.Content != "it is bad" {
+		t.Errorf("report kept %+v %v", rep, ok)
+	}
+	if _, ok := latestReport(ctx, script, logger); ok {
+		t.Error("a file without a report has one")
+	}
+	if n, statements := log.read(); n != 0 {
+		t.Errorf("claims and reports cost %d more statements: %v", n, statements)
 	}
 }
 

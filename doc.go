@@ -17,6 +17,7 @@
 //     would let arbitrary ?q= values fill the disk tier)
 //   - contentCache       cachedContent (per-SHA file body for inline source view)
 //   - reportCache        cachedReport (per-SHA AI report)
+//   - claimsCache        []hopper.Sighting (per-SHA ledger claims)
 //   - parentArchiveCache cachedParents (per-SHA "found in N archives" list)
 //
 // Use TieredCache.Fetch / FetchTTL with a loader closure. Fido's Fetch

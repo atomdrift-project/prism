@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -90,7 +91,11 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 		}})
 		return
 	}
-	rec, atom, err := lookupWithOpinion(r.Context(), sha, true, false)
+	rec, f, err := lookupFile(r.Context(), sha, false)
+	var atom store.Opinion
+	if f != nil && rec != nil && rec.State == hopper.StateAnalyzed && rec.EngineVersion != nil {
+		atom = f.Opinions["atomscan"] // it states the policy the level is read at
+	}
 	a := answerAtPolicy(sha, rec, err, atom, policy)
 	level := slog.LevelDebug
 	if err != nil {
@@ -179,65 +184,53 @@ func hostileLikelihood(firesAt *int, defaultFPR int, reviewed *hopper.LookupRevi
 	return &v
 }
 
-// lookupRecord reads the record hopper's /v1/lookup serves for sha for
-// best-effort cached-verdict checks. It fast-fails when dbBreaker is open
-// without tripping or probing the shared breaker on its tight lookupTimeout.
-// hopper.ErrNotFound means nothing is known.
-func lookupRecord(ctx context.Context, sha string) (*hopper.LookupRecord, error) {
-	rec, _, err := lookupWithOpinion(ctx, sha, false, true)
-	return rec, err
-}
-
-func lookupWithOpinion(ctx context.Context, sha string, withOpinion, bestEffort bool) (*hopper.LookupRecord, store.Opinion, error) {
-	var atom store.Opinion
+// lookupFile reads the record hopper's /v1/lookup serves for sha, and the file
+// it is about: nil when hopper does not hold the bytes, and only the ledger
+// can speak of them. A best-effort caller, checking a cached verdict,
+// fast-fails when dbBreaker is open without tripping or probing the shared
+// breaker on its tight lookupTimeout. hopper.ErrNotFound means nothing is
+// known.
+func lookupFile(ctx context.Context, sha string, bestEffort bool) (*hopper.LookupRecord, *store.File, error) {
 	st := hopperStore.Load()
 	if st == nil {
-		return nil, atom, errors.New("hopper db not connected")
+		return nil, nil, errors.New("hopper db not connected")
 	}
-	var allowErr error
+	digest, err := hex.DecodeString(sha)
+	if err != nil {
+		return nil, nil, fmt.Errorf("lookup %q: %w", sha, err)
+	}
+	allow := dbBreaker.allow
 	if bestEffort {
-		allowErr = dbBreaker.allowBestEffort()
-	} else {
-		allowErr = dbBreaker.allow()
+		allow = dbBreaker.allowBestEffort
 	}
-	if allowErr != nil {
+	if err := allow(); err != nil {
 		recordDep(ctx, "hopper-db", "sha-lookup", "rejected", time.Time{})
-		return nil, atom, allowErr
+		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	start := time.Now()
-	rec, err := hopper.LookupStore(ctx, st, sha, "", "")
-	if err == nil && withOpinion && rec.State == hopper.StateAnalyzed && rec.EngineVersion != nil {
-		atom, err = lookupAtomscanOpinion(ctx, st, sha)
+	var rec *hopper.LookupRecord
+	f, err := st.File(ctx, digest, filedReportType)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		rec, err = hopper.LookupLedger(ctx, st, sha, "", "")
+	case err == nil:
+		rec, err = hopper.LookupFile(ctx, st, f)
+	default:
 	}
 	if err != nil && !errors.Is(err, hopper.ErrNotFound) {
 		if !bestEffort {
 			dbFailed(err)
 		}
 		recordDep(ctx, "hopper-db", "sha-lookup", "error", start)
-		return nil, atom, err
+		return nil, nil, err
 	}
 	if !bestEffort {
 		dbBreaker.success()
 	}
 	recordDep(ctx, "hopper-db", "sha-lookup", "ok", start)
-	return rec, atom, err
-}
-
-// The pinned Hopper client returns the lookup verdict but not the FPR policy.
-// Read the policy from the same schema through its public store API.
-func lookupAtomscanOpinion(ctx context.Context, st *store.Store, sha string) (store.Opinion, error) {
-	digest, err := hex.DecodeString(sha)
-	if err != nil {
-		return store.Opinion{}, err
-	}
-	row, err := st.BySHA256(ctx, digest)
-	if err != nil {
-		return store.Opinion{}, err
-	}
-	all, err := st.Opinions(ctx, []int64{row.ID})
-	return all[row.ID]["atomscan"], err
+	return rec, f, err
 }
 
 // answerAtPolicy turns hopper's record into beamline's answer, the way scan and

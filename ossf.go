@@ -200,7 +200,8 @@ func ossfAccusers(claims []hopper.Sighting, version string) int {
 
 // ossfAction is the report item in the actions menu on a file's page: the offer to report it,
 // or the report it already has. Title is the line under Label saying what a
-// click does.
+// click does. URL is empty when OSSF would take no report: the item is shown
+// greyed, and Title says why.
 type ossfAction struct {
 	Label  string
 	URL    string
@@ -215,9 +216,22 @@ type ossfAction struct {
 // A pull request prism has not looked up reads as open until the lookup this
 // starts comes back; the page never waits for GitHub.
 func ossfActionFor(ctx context.Context, sha string, res *storedResult, data *resultData, claims []hopper.Sighting) *ossfAction {
-	pkg, ok := osvPackageOf(res.PURLBase)
-	if !ok || res.Version == "" || data.RiskLevel != "hostile" {
+	if res.Version == "" || data.RiskLevel != "hostile" {
 		return nil
+	}
+	reviewedBad := res.Reviewed != nil && res.Reviewed.Label == hopper.ReviewBad
+	worthy := falloutQualifies(data.LLMInterpretation, data.LLMGrade, reviewedBad) &&
+		falloutGraded(data.RiskLevel, data.Level, res.Label == hopper.ReviewBad, ossfAccusers(claims, res.Version), sensDefault)
+	pkg, ok := osvPackageOf(res.PURLBase)
+	if !ok {
+		// A package worth reporting, of a type OSSF has no place for: say so
+		// where the offer would be, so nobody wonders where it went.
+		rest, isPURL := strings.CutPrefix(res.PURLBase, "pkg:")
+		typ, _, _ := strings.Cut(rest, "/")
+		if _, taken := osvEcosystems[typ]; !worthy || !isPURL || taken {
+			return nil
+		}
+		return &ossfAction{Label: "Report", Title: "Incompatible PURL (" + typ + ")"}
 	}
 	st := ossfStandingOf(claims, pkg, res.Version)
 	if st.Filed {
@@ -252,9 +266,7 @@ func ossfActionFor(ctx context.Context, sha string, res *storedResult, data *res
 			return &ossfAction{Label: "Report pending", URL: pull, Title: "View the open pull request", Exists: true}
 		}
 	}
-	reviewedBad := res.Reviewed != nil && res.Reviewed.Label == hopper.ReviewBad
-	if !falloutQualifies(data.LLMInterpretation, data.LLMGrade, reviewedBad) ||
-		!falloutGraded(data.RiskLevel, data.Level, res.Label == hopper.ReviewBad, ossfAccusers(claims, res.Version), sensDefault) {
+	if !worthy {
 		return nil
 	}
 	return &ossfAction{Label: "Report", URL: "/file/" + sha + "/ossf", Title: "Open a pull request at OSSF"}
@@ -647,10 +659,9 @@ func (r *ossfReport) handoff() (link string, prefilled bool) {
 }
 
 // buildOSSFReport writes the report on the release res describes. description
-// is the one line we have on what it does; first says nobody else accused it
-// before us.
+// is the one line we have on what it does.
 func buildOSSFReport(
-	sha, description string, res *storedResult, pkg osvPackage, iocs osvIOCs, first bool, now time.Time,
+	sha, description string, res *storedResult, pkg osvPackage, iocs osvIOCs, now time.Time,
 ) (*ossfReport, error) {
 	version := pkg.osvVersion(res.Version)
 	what := defang(strings.TrimRight(strings.Join(strings.Fields(description), " "), ". "))
@@ -659,10 +670,6 @@ func buildOSSFReport(
 	}
 	page := sha256API + sha
 	stamp := now.UTC().Format(time.RFC3339)
-	credit := osvCredit{Name: "Atomdrift", Type: "FINDER", Contact: []string{"https://atomdrift.org"}}
-	if !first {
-		credit.Type = "ANALYST"
-	}
 	osv := osvReport{
 		SchemaVersion: "1.7.4",
 		Published:     stamp,
@@ -678,7 +685,7 @@ func buildOSSFReport(
 			}}},
 		}},
 		References: []osvReference{{Type: "REPORT", URL: page}},
-		Credits:    []osvCredit{credit},
+		Credits:    []osvCredit{{Name: "Atomdrift", Type: "FINDER", Contact: []string{"https://atomdrift.org"}}},
 	}
 	if len(iocs.Domains)+len(iocs.IPs)+len(iocs.URLs)+len(iocs.Files) > 0 {
 		osv.Specific = &osvSpecific{IOCs: iocs}
@@ -768,7 +775,7 @@ func handleOSSFReport(w http.ResponseWriter, r *http.Request) {
 	data := prepareResultData(res.Filename, sha, &res)
 	action := ossfActionFor(ctx, sha, &res, &data, claims)
 	switch {
-	case action == nil:
+	case action == nil || action.URL == "":
 		renderError(w, r, http.StatusNotFound, errorData{Title: "No report", Message: "OSSF does not take it, or we are not sure of it."})
 		return
 	case action.Exists:
@@ -787,8 +794,7 @@ func handleOSSFReport(w http.ResponseWriter, r *http.Request) {
 	}
 	markContainers(raw.Files)
 	iocs := evidenceOf(raw.Files, []string{res.Registry.Homepage, res.Registry.Repository})
-	report, err := buildOSSFReport(sha, cmp.Or(data.Summary, data.MetaDesc), &res, pkg, iocs,
-		ossfAccusers(claims, res.Version) == 0, time.Now())
+	report, err := buildOSSFReport(sha, cmp.Or(data.Summary, data.MetaDesc), &res, pkg, iocs, time.Now())
 	if err != nil {
 		log.Error("ossf report failed", "error", err)
 		renderError(w, r, http.StatusInternalServerError, errorData{Title: "No report", Message: "Could not write the report."})

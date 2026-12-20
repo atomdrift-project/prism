@@ -21,7 +21,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"math"
 	"mime"
 	"mime/multipart"
@@ -102,7 +101,10 @@ var (
 	cache             *fido.TieredCache[string, storedResult]
 	// verdictCache holds each page's current verdictKey for verdictTTL.
 	verdictCache *fido.TieredCache[string, string]
-	feedCache    *fido.TieredCache[string, cachedFeedSnapshot]
+	// claimsCache holds what the ledger says about each page's file
+	// (claimsAbout) for verdictTTL: a new claim shows without a rescan.
+	claimsCache *fido.TieredCache[string, []hopper.Sighting]
+	feedCache   *fido.TieredCache[string, cachedFeedSnapshot]
 	// feedStaleCache holds the last-known-good snapshot per feed key with a long
 	// TTL (feedStaleTTL), separate from feedCache's 30-min working entries. It is
 	// the graceful-degradation fallback: when a live feed query fails (hopper-db
@@ -2444,6 +2446,9 @@ func main() {
 	// verdictCache is always memory-only: a key is one lookup to rebuild, and
 	// one kept across a restart could only be staler.
 	verdictCache = openNullCache[string]("verdict cache")
+	// claimsCache is as fresh as the verdict the claims went into, and is
+	// memory-only with it.
+	claimsCache = openNullCache[[]hopper.Sighting]("claims cache")
 	// siblingsCache is memory-only for the same reason: one indexed lookup on
 	// samples_release rebuilds it, and toggling between artifacts hits memory.
 	siblingsCache = openNullCache[cachedSiblings]("purl-siblings cache")
@@ -2955,15 +2960,18 @@ func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sr := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		ctx, queries := withQueryLog(r.Context())
+		r = r.WithContext(ctx)
 		next.ServeHTTP(sr, r)
 		duration := time.Since(start)
+		n, stmts := queries.read()
 
 		// Health checks and static assets at debug to reduce noise.
 		level := slog.LevelInfo
 		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/_/health" || r.URL.Path == "/_/metrik" || r.URL.Path == "/favicon.ico" {
 			level = slog.LevelDebug
 		}
-		logger.Log(r.Context(), level, "http",
+		logger.Log(ctx, level, "http",
 			"method", r.Method,
 			"host", r.Host,
 			"path", r.URL.RequestURI(),
@@ -2971,7 +2979,11 @@ func requestLogger(next http.Handler) http.Handler {
 			"ms", duration.Milliseconds(),
 			"bytes", sr.bytes,
 			"ip", clientIP(r),
+			"db_queries", n,
 		)
+		if n > queryBudget {
+			logger.Warn("page over its query budget", "path", r.URL.Path, "db_queries", n, "budget", queryBudget, "statements", stmts)
+		}
 	})
 }
 
@@ -3103,19 +3115,10 @@ const (
 	feedLimit    = feedPageSize * feedPages
 )
 
-// feedWindowPageSize / feedWindowPages bound a windowed read (see
-// feedSamplesInWindow). The page size is hopper's own per-query ceiling, so a
-// period costs as few round trips as it can; the page count puts a ceiling on
-// the whole read — at the 2026 hostile rate a week is around eight pages, so
-// sixteen leaves room for a doubling before a view has to admit it is showing
-// less than the period it names.
-const (
-	feedWindowPageSize = 1000
-	feedWindowPages    = 16
-	// feedWindowBudget bounds the walk well inside feedRebuildTimeout. When
-	// it runs out, the pages read so far stand as a truncated snapshot.
-	feedWindowBudget = feedRebuildTimeout / 2
-)
+// feedWindowLimit bounds a windowed read, which is a period the caller means
+// to see all of rather than a page of rows. Past it, a view admits it is
+// showing less than the period it names.
+const feedWindowLimit = store.MaxFeedLimit
 
 // An ecosystem or source is offered in a filter menu once feedFacetMinFiles
 // new files arrived under it within feedFacetWindow: the names in active use.
@@ -3133,8 +3136,8 @@ const (
 type feedQueryArgs struct {
 	// since / until bound the query to a half-open created_at window,
 	// [since, until). The fallout log's calendar weeks are the only caller:
-	// its page is a period rather than a page of rows, so it pages the whole
-	// window in (see loadFeedRowsFromHopper) instead of letting feedLimit
+	// its page is a period rather than a page of rows, so it reads the whole
+	// window (see loadFeedRowsFromHopper) instead of letting feedLimit
 	// decide how far back the page reaches. Zero means unbounded, which every
 	// other view is.
 	since time.Time
@@ -3176,7 +3179,7 @@ type feedQueryArgs struct {
 	// sighted widens label with the files a threat feed names and atomscan
 	// calls suspicious or hostile, whatever their label short of good: a
 	// fresh payload from a malware feed is known malware before anyone gets
-	// round to labeling it (see loadSightedRows).
+	// round to labeling it (see admitCited).
 	sighted bool
 	// feedsOnly restricts the stream to samples cited by external sources,
 	// independently of the sample's label or analysis verdict.
@@ -3493,40 +3496,10 @@ type feedFetch struct {
 	truncated  bool
 }
 
-func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch, error) {
-	st := hopperStore.Load()
-	if st == nil {
-		return feedFetch{}, errors.New("hopper not connected")
-	}
-	// Gate the feed behind the shared hopper-db breaker so a degraded
-	// hopper sheds these queries fast instead of every request queueing a
-	// full rebuild (the 2026-06-18 outage). This is the same breaker that
-	// guards the per-sample lookups in fetchFromHopper.
-	if berr := dbBreaker.allow(); berr != nil {
-		recordDep(ctx, "hopper-db", "feed", "rejected", time.Time{})
-		return feedFetch{}, fmt.Errorf("hopper-db feed: %w", berr)
-	}
-	// Bound the DB-query phase independently of the caller: a slow hopper
-	// round-trip must not pin a request goroutine (or precache tick), and a
-	// timeout becomes a breaker failure that trips it for later callers.
-	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
-	defer cancel()
-	feedStart := time.Now()
-	// fail records a feed-query fault on both the breaker and the metric.
-	fail := func(err error) {
-		dbFailed(err)
-		recordDep(ctx, "hopper-db", "feed", "error", feedStart)
-	}
-	// The ecosystem/source filter options don't depend on the query filters,
-	// so they come from the global cache and are reused across every feed key
-	// rather than re-scanned on each rebuild.
-	dropdowns, err := feedDropdownOptions(ctx)
-	if err != nil {
-		fail(err)
-		return feedFetch{}, err
-	}
-
-	q := store.FeedQuery{
+// feedQueryFor is the read args ask for, before its package search is
+// resolved and its window widens the page.
+func feedQueryFor(args *feedQueryArgs) store.FeedQuery {
+	query := store.FeedQuery{
 		Search:      args.search,
 		Name:        store.NameOf(args.purlBase),
 		Version:     args.purlVersion,
@@ -3547,77 +3520,122 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		Until: args.until,
 	}
 	if args.traceable {
-		q.Traceable, q.UntracedHosts = true, malwareSites
+		query.Traceable, query.UntracedHosts = true, malwareSites
 	}
 	// Each filter is a facet hopper files files under, so it reads only its
 	// own files rather than walking the feed for them.
 	if args.ecosystem != "" {
-		q.Facets = append(q.Facets, "eco:"+args.ecosystem)
+		query.Facets = append(query.Facets, "eco:"+args.ecosystem)
 	}
 	if args.source != "" {
-		q.Facets = append(q.Facets, "source:"+args.source)
+		query.Facets = append(query.Facets, "source:"+args.source)
 	}
 	if args.feed != "" {
-		q.Facets = append(q.Facets, "feed:"+args.feed)
+		query.Facets = append(query.Facets, "feed:"+args.feed)
 	}
 	if args.purlBase == "" {
-		q.Name = ""
+		query.Name = ""
 	}
 	if classes, ok := criticalityClasses(args.criticality); ok {
-		q.Classes = classNames(classes)
+		query.Classes = classNames(classes)
 	}
 	// A hostile row leads with its rationale or its trait, never with who
 	// made it (rowBlurb), so a hostile-only view spares hopper the claims
 	// probe on every row of its long, cold walk.
-	q.Identity = !slices.Equal(q.Classes, []string{"hostile"})
-	purls, err := resolvePackageSearch(ctx, st, packageSearchPURLs(q.Search, dropdowns.Ecosystems, dropdowns.Sources))
+	query.Identity = !slices.Equal(query.Classes, []string{"hostile"})
+	// A threat feed's citation admits files the query itself would not: to
+	// Malware by the claim, to Fallout for the grade to judge. They come as a
+	// second page of the same read.
+	switch {
+	case args.sighted:
+		query.Also = &store.FeedAlso{Cited: true, Classes: classNames(sightedClasses)}
+	case args.accusers:
+		query.Also = &store.FeedAlso{Cited: true, Classes: classNames([]int{1})}
+	default:
+	}
+	return query
+}
+
+func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch, error) {
+	st := hopperStore.Load()
+	if st == nil {
+		return feedFetch{}, errors.New("hopper not connected")
+	}
+	// Gate the feed behind the shared hopper-db breaker so a degraded
+	// hopper sheds these queries fast instead of every request queueing a
+	// full rebuild (the 2026-06-18 outage). This is the same breaker that
+	// guards the per-sample lookups in fetchFromHopper.
+	if berr := dbBreaker.allow(); berr != nil {
+		recordDep(ctx, "hopper-db", "feed", "rejected", time.Time{})
+		return feedFetch{}, fmt.Errorf("hopper-db feed: %w", berr)
+	}
+	// Bound the DB-query phase independently of the caller: a slow hopper
+	// round-trip must not pin a request goroutine (or precache tick), and a
+	// timeout becomes a breaker failure that trips it for later callers.
+	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
+	defer cancel()
+	ctx, queries := withQueryLog(ctx)
+	feedStart := time.Now()
+	// fail records a feed-query fault on both the breaker and the metric.
+	fail := func(err error) {
+		dbFailed(err)
+		recordDep(ctx, "hopper-db", "feed", "error", feedStart)
+	}
+	// The ecosystem/source filter options don't depend on the query filters,
+	// so they come from the global cache and are reused across every feed key
+	// rather than re-scanned on each rebuild.
+	dropdowns, err := feedDropdownOptions(ctx)
+	if err != nil {
+		fail(err)
+		return feedFetch{}, err
+	}
+
+	query := feedQueryFor(args)
+	purls, err := resolvePackageSearch(ctx, st, packageSearchPURLs(query.Search, dropdowns.Ecosystems, dropdowns.Sources))
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
 	}
 	if len(purls) > 0 {
-		q.Search, q.Names = "", purls
+		query.Search, query.Names = "", purls
 	}
-	base := q // catalogFeedInWindow pages a windowed q in place
-	unwindowed := base.Since.IsZero() && base.Until.IsZero()
-	rows, truncated, err := catalogFeedInWindow(ctx, st, &q)
+	windowed := !query.Since.IsZero() || !query.Until.IsZero()
+	if windowed {
+		query.Limit = feedWindowLimit
+	}
+	rows, err := catalogFeed(ctx, st, &query)
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
 	}
-	// admitted holds the rows let in at a class the criticality filter below
-	// would otherwise drop: by the sightings ledger, or for the grade to judge.
-	admitted := map[string]bool{}
-	var sightings map[string]rowSighting
-	if args.sighted {
-		extra, extraSightings, extraTruncated, err := loadSightedRows(ctx, st, &base)
-		if err != nil {
-			fail(err)
-			return feedFetch{}, err
+	truncated := windowed && len(rows) >= feedWindowLimit
+	cited := rows
+	if query.Also == nil {
+		// Only "1st" is at stake, which only a hostile row can win.
+		cited = nil
+		for i := range rows {
+			if rows[i].Cited && servedClass(&rows[i]) == "hostile" {
+				cited = append(cited, rows[i])
+			}
 		}
-		// The merge keeps only the newest feedLimit rows, and sightings far
-		// outnumber labelled files among the newest. A sighting no sensitivity
-		// admits would fill the page and push out the labelled files behind it
-		// (2026-12-15: 5 of 500 rows survived the filter), so only the ones
-		// the loosest setting admits join.
-		extra = slices.DeleteFunc(extra, func(r store.FeedRow) bool {
-			return !sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt)
-		})
-		for i := range extra {
-			admitted[string(extra[i].SHA256)] = true
-		}
-		rows = mergeFeedRows(rows, extra, unwindowed)
-		truncated = truncated || extraTruncated
-		sightings = extraSightings
-		logger.Debug("feed: sighted rows merged", "sighted", len(extra), "rows", len(rows))
 	}
-	rows, sightings, truncated, err = loadFeedSightings(ctx, st, args, &base, rows, admitted, sightings, truncated, unwindowed)
+	sightings, err := sightingSummaries(ctx, st, cited)
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
+	}
+	rows, admitted := admitCited(rows, &query, args, sightings)
+	if !windowed && len(rows) > feedLimit {
+		rows = rows[:feedLimit]
 	}
 	dbBreaker.success()
 	recordDep(ctx, "hopper-db", "feed", "ok", feedStart)
+	if n, stmts := queries.read(); n > queryBudget {
+		logger.Warn("feed over its query budget", "key", feedCacheKey(args), "db_queries", n,
+			"budget", queryBudget, "rows", len(rows), "ms", time.Since(feedStart).Milliseconds(), "statements", stmts)
+	} else {
+		logger.Debug("feed read", "key", feedCacheKey(args), "db_queries", n, "rows", len(rows), "ms", time.Since(feedStart).Milliseconds())
+	}
 
 	out := feedFetch{
 		rows:       make([]feedRow, 0, len(rows)),
@@ -3696,98 +3714,38 @@ func sortCachedFeedSamples(rows []cachedFeedSample) {
 // agrees it is not benign.
 var sightedClasses = []int{1, 2}
 
-// loadFeedSightings merges cited suspicious rows when args.accusers is set and
-// populates sighting summaries (accuser counts and earliest sighting times) for
-// the feed rows.
-func loadFeedSightings(
-	ctx context.Context, st *store.Store, args *feedQueryArgs, base *store.FeedQuery,
-	rows []store.FeedRow, admitted map[string]bool, existing map[string]rowSighting,
-	truncated, unwindowed bool,
-) (merged []store.FeedRow, summaries map[string]rowSighting, outTruncated bool, err error) {
-	if !args.accusers {
-		summaries, err = fillHostileSightings(ctx, st, rows, existing)
-		return rows, summaries, truncated, err
+// admitCited keeps the rows q itself selects, and of those only its second
+// page brought (FeedQuery.Also) the ones a citation admits. admitted holds
+// the latter, by raw sha256: their class is not one the view asks for.
+//
+// Fallout takes every one: its grade judges them. Malware takes those a
+// malicious or suspicious claim names. Cited alone is not enough: an advisory
+// that calls a release vulnerable cites it too, and a legitimate package with
+// a CVE is not malware. A file hopper labels good stays out whatever names
+// it, as does one no sensitivity admits: sightings far outnumber labelled
+// files among the newest, and would push the labelled ones off the page
+// (2026-12-15: 5 of 500 rows survived the filter).
+func admitCited(
+	rows []store.FeedRow, q *store.FeedQuery, args *feedQueryArgs, sightings map[string]rowSighting,
+) (kept []store.FeedRow, admitted map[string]bool) {
+	if q.Also == nil {
+		return rows, nil
 	}
-	cq := *base
-	cq.Cited, cq.Classes = true, classNames([]int{1})
-	extra, extraTruncated, err := catalogFeedInWindow(ctx, st, &cq)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	for i := range extra {
-		admitted[string(extra[i].SHA256)] = true
-	}
-	merged = mergeFeedRows(rows, extra, unwindowed)
-	summaries, err = sightingSummaries(ctx, st, merged)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	logger.Debug("feed: accusers counted", "cited_suspicious", len(extra), "accused", len(summaries), "rows", len(merged))
-	return merged, summaries, truncated || extraTruncated, nil
-}
-
-// fillHostileSightings queries earliest sighting times for cited hostile rows
-// not already present in existing, so Malware and Firehose can also award
-// "1st" when our analysis preceded external feeds.
-func fillHostileSightings(
-	ctx context.Context, st *store.Store, rows []store.FeedRow, existing map[string]rowSighting,
-) (map[string]rowSighting, error) {
-	var need []store.FeedRow
-	for i := range rows {
-		r := &rows[i]
-		if !r.Cited || (r.Class != "hostile" && r.Reviewed != hopper.ReviewBad) {
-			continue
-		}
-		if _, ok := existing[string(r.SHA256)]; ok {
-			continue
-		}
-		need = append(need, *r)
-	}
-	if len(need) == 0 {
-		return existing, nil
-	}
-	more, err := sightingSummaries(ctx, st, need)
-	if err != nil {
-		return nil, err
-	}
-	if existing == nil {
-		return more, nil
-	}
-	maps.Copy(existing, more)
-	return existing, nil
-}
-
-// loadSightedRows reads the files base selects, minus its label filter, that
-// the sightings ledger cites at sightedClasses and that a malicious or
-// suspicious claim names. Cited alone is not enough: an advisory that calls a
-// release vulnerable cites it too, and a legitimate package with a CVE is not
-// malware. A file hopper labels good stays out whatever names it.
-func loadSightedRows(
-	ctx context.Context, st *store.Store, base *store.FeedQuery,
-) (kept []store.FeedRow, summaries map[string]rowSighting, truncated bool, err error) {
-	q := *base
-	q.Label, q.Cited, q.Classes = "", true, classNames(sightedClasses)
-	rows, truncated, err := catalogFeedInWindow(ctx, st, &q)
-	if err != nil || len(rows) == 0 {
-		return nil, nil, truncated, err
-	}
-	summaries, err = sightingSummaries(ctx, st, rows)
-	if err != nil {
-		return nil, nil, truncated, err
-	}
+	admitted = map[string]bool{}
 	kept = slices.DeleteFunc(rows, func(r store.FeedRow) bool {
-		return r.Label == "good" || summaries[string(r.SHA256)].accusers == 0
+		if (q.Label == "" || r.Label == q.Label) && slices.Contains(q.Classes, servedClass(&r)) {
+			return false
+		}
+		if args.sighted && (r.Label == hopper.ReviewGood || sightings[string(r.SHA256)].accusers == 0 ||
+			!sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt)) {
+			return true
+		}
+		admitted[string(r.SHA256)] = true
+		return false
 	})
-	return kept, summaries, truncated, nil
+	logger.Debug("feed: cited rows admitted", "admitted", len(admitted), "rows", len(kept))
+	return kept, admitted
 }
-
-// sightingBatch is how many subjects one ledger read asks about. hopper caps
-// a read at ledgerRowCap rows, so a batch stays well under it even when a
-// release is cited a dozen times over.
-const (
-	sightingBatch = 200
-	ledgerRowCap  = 4096 // hopper store's ledgerRows
-)
 
 // rowSighting summarizes the accusing sightings for one row: how many distinct
 // sources accused it and the earliest accusing timestamp among them.
@@ -3812,22 +3770,9 @@ func sightingSummaries(ctx context.Context, st *store.Store, rows []store.FeedRo
 		}
 	}
 	slices.Sort(subjects)
-	subjects = slices.Compact(subjects)
-	ledger := make(map[string][]store.Sighting, len(subjects))
-	for batch := range slices.Chunk(subjects, sightingBatch) {
-		got, err := st.Sightings(ctx, batch)
-		if err != nil {
-			return nil, err
-		}
-		n := 0
-		for subject, claims := range got {
-			ledger[subject] = claims
-			n += len(claims)
-		}
-		if n >= ledgerRowCap {
-			logger.Warn("sightings: ledger read hit its row cap; counts may be short",
-				"subjects", len(batch), "rows", n)
-		}
+	ledger, err := st.Sightings(ctx, slices.Compact(subjects))
+	if err != nil {
+		return nil, err
 	}
 	return summarizeSightings(rows, ledger), nil
 }
@@ -3914,20 +3859,6 @@ func accuses(g *store.Sighting, version string) bool {
 		}
 	}
 	return false
-}
-
-// mergeFeedRows unions two feed reads newest first, the way hopper orders one:
-// by sample id, descending, each file once. An unwindowed read is a single
-// page, so capped trims the union back to that page; a windowed read keeps
-// every row, as each read already did.
-func mergeFeedRows(a, b []store.FeedRow, capped bool) []store.FeedRow {
-	out := slices.Concat(a, b)
-	slices.SortStableFunc(out, func(x, y store.FeedRow) int { return cmp.Compare(y.ID, x.ID) })
-	out = slices.CompactFunc(out, func(x, y store.FeedRow) bool { return x.ID == y.ID })
-	if capped && len(out) > feedLimit {
-		out = out[:feedLimit]
-	}
-	return out
 }
 
 func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
@@ -5157,9 +5088,9 @@ func citationDisplayName(source string) string {
 
 // claimsAbout reads what hopper's sightings ledger holds about a file: the
 // claims naming its bytes, then those naming its package, whichever release
-// they are about. One small indexed read per detail render, so a claim that
-// arrived since the last analysis shows without waiting for a rescan. Without
-// a database there are none.
+// they are about. The detail page reads them through claimsCache; a report to
+// OSSF asks again, since what others have said decides whether it is made.
+// Without a database there are none.
 func claimsAbout(ctx context.Context, sha, purlBase string) ([]hopper.Sighting, error) {
 	st := hopperStore.Load()
 	if st == nil {
@@ -5178,6 +5109,17 @@ func claimsAbout(ctx context.Context, sha, purlBase string) ([]hopper.Sighting, 
 		claims = append(claims, m[subject]...)
 	}
 	return claims, nil
+}
+
+// rememberClaims keeps the claims that came with f for the page about it, as
+// claimsAbout would read them.
+func rememberClaims(ctx context.Context, sha string, f *store.File) {
+	if claimsCache == nil {
+		return
+	}
+	if err := claimsCache.SetTTL(ctx, sha, hopper.SightingsOfStore(f.Sightings), verdictTTL); err != nil {
+		logger.Debug("claims cache update failed", "sha256", sha, "error", err)
+	}
 }
 
 // detectedBy returns one chip per distinct nameable source among claims that
@@ -6347,7 +6289,9 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	)
 	prepStart := time.Now()
 	data := prepareResultData(res.Filename, sha, &res)
-	if claims, err := claimsAbout(ctx, sha, res.PURLBase); err != nil {
+	if claims, err := claimsCache.FetchTTL(ctx, sha, verdictTTL, func(lctx context.Context) ([]hopper.Sighting, error) {
+		return claimsAbout(lctx, sha, res.PURLBase)
+	}); err != nil {
 		reqLogger.Warn("sightings lookup failed", "error", err)
 	} else {
 		data.DetectedBy, data.MoreSources = detectedBy(claims, res.Version)
@@ -6758,6 +6702,10 @@ func membersKey(sha string) string {
 // of archives; showing all of them would dominate the page.
 const maxParentArchives = 10
 
+// filedReportType is the kind of filed report the detail page shows: a
+// reverse-engineering one.
+const filedReportType = "re"
+
 // latestReport returns the most recent reverse-engineering report for
 // sha (or zero-valued + false when none exists). Cached via reportCache
 // with auxCacheTTL and fido's built-in singleflight, so concurrent page
@@ -6771,7 +6719,7 @@ func latestReport(ctx context.Context, sha string, log *slog.Logger) (store.File
 		return store.FiledReport{}, false
 	}
 	cached, err := reportCache.FetchTTL(ctx, sha, auxCacheTTL, func(lctx context.Context) (cachedReport, error) {
-		rep, ferr := st.LatestReport(lctx, digest, "re")
+		rep, ferr := st.LatestReport(lctx, digest, filedReportType)
 		if ferr != nil {
 			if errors.Is(ferr, store.ErrNotFound) {
 				return cachedReport{Found: false}, nil

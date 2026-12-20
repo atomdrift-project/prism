@@ -141,7 +141,9 @@
         .menu-items b { font-weight: 500; }
         .menu-items span { font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); }
         .menu-items > .is-reported b, .menu-items > :disabled b { color: var(--ink-soft); }
-        .menu-items > :disabled { cursor: default; }
+        .menu-items > .is-disabled b, .menu-items > .is-disabled span { color: var(--ink-light); }
+        .menu-items > .is-disabled, .menu-items > :disabled { cursor: default; }
+        .menu-items > .is-disabled:hover { background: none; }
         /* What the menu's last action came to; the menu has closed by then. */
         .action-note { margin: 0; font-size: 13px; color: var(--ink-mid); }
         .action-note:empty { display: none; }
@@ -367,7 +369,7 @@
                             <summary aria-label="More actions" title="More actions"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg></summary>
                             <div class="menu-items">
                                 {{if .RefreshAllowed}}<button type="button" class="refresh-btn" data-sha="{{.SHA256}}" data-csrf="{{.CSRFToken}}" data-analyzed-at="{{.AnalyzedAtMillis}}" aria-label="Rescan analysis. Shortcut: r" aria-keyshortcuts="r"><b>Rescan</b><span>Analyze again with current rules</span></button>{{end}}
-                                {{with .OSSF}}<a class="report-btn{{if .Exists}} is-reported{{end}}" href="{{.URL}}"{{if .Exists}} target="_blank" rel="noopener noreferrer"{{else}} rel="nofollow"{{end}}><b>{{.Label}}</b><span>{{.Title}}</span></a>{{end}}
+                                {{with .OSSF}}{{if .URL}}<a class="report-btn{{if .Exists}} is-reported{{end}}" href="{{.URL}}"{{if .Exists}} target="_blank" rel="noopener noreferrer"{{else}} rel="nofollow"{{end}}><b>{{.Label}}</b><span>{{.Title}}</span></a>{{else}}<span class="report-btn is-disabled"><b>{{.Label}}</b><span>{{.Title}}</span></span>{{end}}{{end}}
                                 {{if $canAppeal}}<button type="button" id="appeal-btn" data-sha="{{.SHA256}}" data-csrf="{{.AppealToken}}" aria-haspopup="dialog"><b>Appeal</b><span>Flag as a false positive</span></button>{{end}}
                             </div>
                         </details>
