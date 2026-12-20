@@ -552,38 +552,3 @@ func purlWithVersion(base, version string) string {
 func purlPageURL(base, version string) string {
 	return purlIndexURL(purlWithVersion(base, version))
 }
-
-// registryURL is the package's own page on its registry, or "" for a PURL
-// type this table does not know or a coordinate carrying qualifiers, which
-// name some other registry than the default.
-func registryURL(base, version string) string {
-	rest, ok := strings.CutPrefix(purlDisplayString(base), "pkg:")
-	if !ok || strings.ContainsAny(rest, "?#") {
-		return ""
-	}
-	typ, name, ok := strings.Cut(rest, "/")
-	if !ok || name == "" {
-		return ""
-	}
-	var root, pin string // pin joins the name to a version
-	switch typ {
-	case "npm":
-		root, pin = "https://www.npmjs.com/package/", "/v/"
-	case "pypi":
-		root, pin = "https://pypi.org/project/", "/"
-	case "gem":
-		root, pin = "https://rubygems.org/gems/", "/versions/"
-	case "cargo":
-		root, pin = "https://crates.io/crates/", "/"
-	case "golang":
-		root, pin = "https://pkg.go.dev/", "@"
-	case "nuget":
-		root, pin = "https://www.nuget.org/packages/", "/"
-	default:
-		return ""
-	}
-	if version == "" {
-		return root + name
-	}
-	return root + name + pin + version
-}

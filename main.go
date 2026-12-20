@@ -5191,6 +5191,11 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 		canonical = res.CanonicalSHA256
 	}
 
+	versions, allVersions := "", purlIndexURL(res.PURLBase)
+	if allVersions != "" {
+		versions = "See all"
+	}
+
 	groups := []ProvenanceGroup{
 		{Title: "Identity", Rows: []ProvenanceRow{
 			{Label: "SHA-256", Value: sha256Hex, Mono: true},
@@ -5200,7 +5205,8 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Version", Value: res.Version, Mono: true},
 		}},
 		{Title: "Package", Rows: append([]ProvenanceRow{
-			{Label: "PURL", Value: purlDisplay(res), Href: purlIndexURL(res.PURLBase), Mono: true},
+			{Label: "PURL", Value: purlDisplay(res), Href: registryURL(res.PURLBase, res.Version), Mono: true, External: true},
+			{Label: "Versions", Value: versions, Href: allVersions},
 			{Label: "Ecosystem", Value: res.Ecosystem, Href: ecosystemURL(res.Ecosystem)},
 		}, res.Registry.rows()...)},
 		{Title: "Provenance", Rows: []ProvenanceRow{

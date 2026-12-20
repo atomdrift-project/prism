@@ -30,11 +30,49 @@ func TestRegistryURL(t *testing.T) {
 		{"pkg:gem/rails", "7.1.0", "https://rubygems.org/gems/rails/versions/7.1.0"},
 		// A qualifier names some other registry than the default one.
 		{"pkg:npm/lodash?repository_url=https://example.test", "1.0.0", ""},
-		{"pkg:chrome/abcdefgh", "1.0", ""},
+		{"pkg:jsr/%40std/async", "1.0.0", "https://jsr.io/@std/async@1.0.0"},
+		{"pkg:cran/ggplot2", "3.5.0", "https://cran.r-project.org/package=ggplot2"}, // no page for a release
+		{"pkg:golang/github.com/docker/docker", "v28.0.0%2Bincompatible", "https://pkg.go.dev/github.com/docker/docker@v28.0.0%2Bincompatible"},
+		{"pkg:golang/github.com/docker/docker", "v28.0.0+incompatible", "https://pkg.go.dev/github.com/docker/docker@v28.0.0%2Bincompatible"},
+		{"pkg:maven/com.google.guava/guava", "33.0.0-jre", "https://central.sonatype.com/artifact/com.google.guava/guava/33.0.0-jre"},
+		{"pkg:deb/debian/git", "1:2.47.1-1", "https://packages.debian.org/git"},
+		{"pkg:alpm/aur/yay", "12.4.2-1", "https://aur.archlinux.org/packages/yay"},
+		{"pkg:freebsd/vim", "", "https://ports.freebsd.org/cgi/ports.cgi?query=vim&stype=name"},
+		{"pkg:freebsd/games/zoom", "", "https://www.freshports.org/games/zoom"},
+		{"pkg:brew/netlify-cli", "1.0", "https://formulae.brew.sh/formula/netlify-cli"},
+		{"pkg:brew/homebrew/cask/firefox", "1.0", "https://formulae.brew.sh/cask/firefox"},
+		{"pkg:brew/someone/tap/tool", "1.0", ""},
+		{"pkg:winget/Microsoft.PowerToys", "0.96.0", "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/PowerToys/0.96.0"},
+		{"pkg:github/actions/checkout", "v4.1.0", "https://github.com/actions/checkout/tree/v4.1.0"},
+		{"pkg:vscode-extension/ms-python/python", "1.0", "https://marketplace.visualstudio.com/items?itemName=ms-python.python"},
+		{"pkg:vscode-extension/redhat/java?repository_url=https://open-vsx.org", "1.30.0", "https://open-vsx.org/extension/redhat/java/1.30.0"},
+		{"pkg:vscode-extension/a/b?repository_url=https://example.test", "1.0", ""},
+		{"pkg:oci/nginx?repository_url=docker.io%2Flibrary%2Fnginx", "", "https://hub.docker.com/_/nginx"},
+		{"pkg:oci/grafana?repository_url=docker.io/grafana/grafana", "", "https://hub.docker.com/r/grafana/grafana"},
+		{"pkg:oci/uv?repository_url=ghcr.io/astral-sh/uv", "", "https://ghcr.io/astral-sh/uv"},
+		{"pkg:oci/x?repository_url=registry.example.test/x", "", ""},
+		{"pkg:unheard-of/thing", "1.0", ""},
 		{"not-a-purl", "", ""},
 	} {
 		if got := registryURL(tt.base, tt.version); got != tt.want {
 			t.Errorf("registryURL(%q, %q) = %q, want %q", tt.base, tt.version, got, tt.want)
+		}
+	}
+}
+
+// Every store /purl lists has a page to link to.
+func TestRegistryURLCoversStores(t *testing.T) {
+	for _, f := range purlFamilies {
+		for _, e := range f.Ecosystems {
+			for _, s := range e.Stores {
+				for _, ex := range s.Examples {
+					_, base, _ := normalizePURL(string(ex))
+					got := registryURL(base, "")
+					if !strings.HasPrefix(got, "https://") || strings.ContainsAny(got, "{}") {
+						t.Errorf("registryURL(%q) = %q, want the page at %s", base, got, s.Name)
+					}
+				}
+			}
 		}
 	}
 }
@@ -237,7 +275,7 @@ func TestPackagePageRenders(t *testing.T) {
 		}
 		body := rr.Body.String()
 		for _, want := range []string{
-			`<dd class="mono">pkg:pypi/cryptography@48.0.0</dd>`,
+			`<dd class="mono"><a class="link" href="https://pypi.org/project/cryptography/48.0.0" rel="noopener">pkg:pypi/cryptography@48.0.0</a></dd>`,
 			`href="https://pypi.org/project/cryptography/48.0.0"`,
 			"No database.", // nothing is connected in this test
 		} {

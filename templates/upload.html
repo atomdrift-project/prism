@@ -40,7 +40,7 @@
         </div>
         {{with .Package}}
         <dl class="facts" aria-label="Provenance">
-            <div><dt class="label">PURL</dt><dd class="mono">{{.PURL}}</dd></div>
+            <div><dt class="label">PURL</dt><dd class="mono">{{if .Registry}}<a class="link" href="{{.Registry}}" rel="noopener">{{.PURL}}</a>{{else}}{{.PURL}}{{end}}</dd></div>
             {{if .Registry}}<div><dt class="label">Registry</dt><dd><a class="link" href="{{.Registry}}" rel="noopener">{{.RegistryLabel}}</a></dd></div>{{end}}
             {{with .Downloads}}<div><dt class="label">Downloads</dt><dd>{{.}}</dd></div>{{end}}
             {{with .Files}}<div><dt class="label">Files</dt><dd>{{.}}</dd></div>{{end}}
