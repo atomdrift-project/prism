@@ -152,8 +152,8 @@ func parseFalloutWeek(raw string, now time.Time) (falloutWeek, error) {
 // padding is why the window is derived from the Date read in UTC rather than
 // from Start/End, which are the reader's own instants. A file hopper labels
 // good stays out whatever atomscan says: someone has looked and cleared it.
-// Hopper keeps only what falloutTraceable admits, so the week's pages are
-// not spent on corpus files the log would drop.
+// Hopper makes a coarse cut of what falloutTraceable admits, so the week's
+// pages are not spent on corpus files the log would drop.
 func (w falloutWeek) snapshotArgs() feedQueryArgs {
 	day, err := time.ParseInLocation(falloutWeekLayout, w.Date, time.UTC)
 	if err != nil {
@@ -720,15 +720,17 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 }
 
 // falloutTraceable reports a catch someone else can trace to a supply chain:
-// a package with a PURL, or a file fetched from one of the registries,
-// mirrors or vendor sites forager collects from (sourceSites). A sighting alone does not
-// count: the sightings ledger also cites reconstructions, so it is too noisy
-// to vouch for anything in the wild. Neither does any other URL: a malware
-// download site is where a collector picked the file up by hash, and a bare
-// IP or a dropper's host (URLhaus) is where a botnet serves its payload, not
-// where anyone published a package.
+// a package with a PURL that was fetched from some URL, or a file fetched from
+// one of the registries, mirrors or vendor sites forager collects from
+// (sourceSites). A PURL alone does not count: hopper names an uploaded wheel
+// from its filename, so a simulation nobody ever published can carry one. Nor
+// does a sighting alone: the sightings ledger also cites reconstructions, so
+// it is too noisy to vouch for anything in the wild. Nor does any other URL
+// without a PURL: a malware download site is where a collector picked the file
+// up by hash, and a bare IP or a dropper's host (URLhaus) is where a botnet
+// serves its payload, not where anyone published a package.
 func falloutTraceable(purlBase, urlHost string) bool {
-	return purlBase != "" || hostUnder(urlHost, sourceSites)
+	return purlBase != "" && urlHost != "" || hostUnder(urlHost, sourceSites)
 }
 
 // malwareSites are the malware download sites: the corpora forager pulls

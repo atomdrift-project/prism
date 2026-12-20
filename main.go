@@ -1034,8 +1034,8 @@ type feedRow struct {
 	// discovery from a commodity-malware corpus (see malwareCorpusFeeds).
 	Feed string
 	// URLHost is the host hopper fetched the sample from, empty when it was
-	// only ever uploaded. The fallout log wants a PURL or a URL on one of
-	// forager's registries (falloutTraceable).
+	// only ever uploaded. The fallout log wants one, and a PURL beside it
+	// unless it is one of forager's registries (falloutTraceable).
 	URLHost string
 	// Sources are where hopper says its bytes came from ("npm", "openvsx",
 	// "virusshare"), what ?source= matches; Feeds the feeds that reported it

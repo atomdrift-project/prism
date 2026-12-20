@@ -247,22 +247,28 @@ func TestFalloutVerificationFilter(t *testing.T) {
 	}
 }
 
-// A PURL or a URL is what puts a catch in the log. A sighting alone does not:
-// the ledger also cites reconstructions.
-func TestFalloutNeedsAPURLOrURL(t *testing.T) {
+// A download URL is what puts a catch in the log. A PURL alone does not: hopper
+// gave the simulated solana_rpc_helpers-0.3.2-py3-none-any.whl (504f4c97…) one
+// from its filename. Nor does a sighting alone: the ledger also cites
+// reconstructions.
+func TestFalloutNeedsAURL(t *testing.T) {
 	fetched := hostileRow(shaN(1), "npm", "javascript", "O1(C)", "fetched", time.Hour)
 	pkg := hostileRow(shaN(2), "npm", "javascript", "O1(C)", "pkg", time.Hour)
-	pkg.URLHost = ""
+	pkg.URLHost = "cdn.example.com" // no source site, but the PURL names the package
 	pkg.PURLBase = "pkg:npm/pkg"
+	simulated := hostileRow(shaN(5), "python", "whl", "O1(C)", "solana-rpc-helpers", time.Hour)
+	simulated.URLHost = ""
+	simulated.PURLBase = "pkg:pypi/solana-rpc-helpers"
+	simulated.LabelBad, simulated.ReviewedBad, simulated.Corroborated = true, true, true
 	upload := hostileRow(shaN(3), "", "elf", "O1(C)", "upload", time.Hour)
 	upload.URLHost = ""
 	sighted := hostileRow(shaN(4), "", "elf", "O1(C)", "sighted", time.Hour)
 	sighted.URLHost = ""
 	sighted.Corroborated = true
 
-	got := falloutRowsInWindow([]feedRow{fetched, pkg, upload, sighted}, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny, sensDefault)
+	got := falloutRowsInWindow([]feedRow{fetched, pkg, simulated, upload, sighted}, falloutWeekOf(falloutTestNow, falloutTestNow), falloutAny, sensDefault)
 	if len(got) != 2 || got[0].SHA256 != fetched.SHA256 || got[1].SHA256 != pkg.SHA256 {
-		t.Fatalf("rows = %+v, want the fetched and PURL-bearing catches only", got)
+		t.Fatalf("rows = %+v, want only the two catches with a URL", got)
 	}
 }
 

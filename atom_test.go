@@ -277,7 +277,7 @@ func TestRecentFallout(t *testing.T) {
 		snap := cachedFeedSnapshot{GeneratedAt: time.Now()}
 		for i := range n {
 			snap.Rows = append(snap.Rows, cachedFeedSample{
-				SHA256: shaN(byte(i)), PURLBase: "pkg:npm/x", Classification: "hostile", LabelBad: true, ReviewedBad: true,
+				SHA256: shaN(byte(i)), PURLBase: "pkg:npm/x", URLHost: "registry.npmjs.org", Classification: "hostile", LabelBad: true, ReviewedBad: true,
 				Why: "steals tokens", LLMGrade: "hostile", CreatedAt: newest.Add(-time.Duration(i) * time.Second),
 			})
 		}
