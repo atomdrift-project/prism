@@ -498,7 +498,7 @@ func buildInlineTopTraits(
 	renderedBySHA map[string]string,
 	renderedByPath map[string]string,
 ) []topTrait {
-	tcands := headlineTraits(files)
+	tcands := headlineTraits(files, newTraitRanker(files), maxTopTraits)
 	top := make([]topTrait, len(tcands))
 	for i, c := range tcands {
 		top[i] = topTrait{

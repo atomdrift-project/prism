@@ -9290,8 +9290,9 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		data.FilesShownLimit = maxFilesShown
 	}
 	// Social-preview fallback: with no LLM rationale, the strongest trait's
-	// description is the next-best one-line answer to "why is this here".
-	if data.MetaDesc == "" && len(data.TopTraits) > 0 {
+	// description is the next-best one-line answer to "why is this here". A
+	// notable trait answers nothing.
+	if data.MetaDesc == "" && len(data.TopTraits) > 0 && data.TopTraits[0].Crit != "notable" {
 		data.MetaDesc = data.TopTraits[0].Desc
 	}
 	if srcCh, hexCh := contentLocCh(data.FileViews); srcCh > 0 || hexCh > 0 {

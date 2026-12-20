@@ -33,14 +33,11 @@ func resultBadges(top []topTrait, files []cleaveFile) []topTrait {
 		return len(out) == maxBadges
 	}
 	for _, t := range top {
-		if t.Crit != "hostile" && t.Crit != "suspicious" && t.Crit != "notable" {
-			continue
-		}
 		if add(t.Desc, t.Crit) {
 			return out
 		}
 	}
-	for _, c := range headlineTraitsAtLeast(files, minNotableCrit, maxBadges) {
+	for _, c := range headlineTraits(files, newTraitRanker(files), maxBadges) {
 		if add(c.desc, critIntToString(c.crit)) {
 			return out
 		}

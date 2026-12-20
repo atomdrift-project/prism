@@ -35,14 +35,10 @@ const minFileCrit = 3
 // shown regardless.
 const minContentCrit = 2
 
-// maxWindowsPerFile caps the context windows shown for a single file — its
-// strongest, in file order. maxFilesShown caps how many files render at all;
-// the rest (lower criticality) are omitted with a note, so a large archive
-// stays legible instead of rendering hundreds of windows.
-const (
-	maxWindowsPerFile = 5
-	maxFilesShown     = 5
-)
+// maxFilesShown caps how many files render at all; the rest (lower
+// criticality) are omitted with a note, so a large archive stays legible
+// instead of rendering hundreds of windows.
+const maxFilesShown = 5
 
 // maxMemberFetch bounds how many archive members the detail page pulls from
 // hopper. Above maxFilesShown to leave room for the members a cross-file
@@ -53,50 +49,21 @@ const maxMemberFetch = 12
 
 // maxEvidenceBlocks caps the whole page, not just one file. Five regions is
 // what a reader actually reads; a five-file archive allowed five each turned
-// the evidence list into a scroll. The five kept are the highest-scoring
-// across every file (windowScore), so a strong region in the third member
-// outranks a weak one in the first.
+// the evidence list into a scroll. The five kept are the strongest across
+// every file (pickRegions), so a strong region in the third member outranks a
+// weak one in the first.
 const maxEvidenceBlocks = 5
 
-// windowScore ranks a region for both the per-file cap and the page-wide one:
-// the selected composite legs dominate, ordered by criticality×confidence,
-// then first-party traits and severity. Ordering by one number keeps the two
-// caps agreeing on what "strongest" means.
-func windowScore(lw *labeledWindow, wanted map[string]bool, priority map[string]float64) int {
-	head := lw.headNote(wanted)
-	rank := 0
-	if score, ok := priority[head.ID]; ok {
-		// Keep the five atomic legs of the headline composites ahead of other
-		// behaviours, then preserve their confidence×criticality order.
-		rank += 10000 + int(score*1000)
-	} else if wanted[head.ID] {
-		rank += 2000
-	}
-	if !traitIsVendor(head.ID) {
-		rank += 100
-	}
-	score := rank*8 + lw.Crit*100
-	// A quarter step each way, so even together these only order regions
-	// that tie on everything else. A metadata note backing no headline
-	// finding (a README's headings, an import) is the weakest thing a region
-	// can show; cleave's interpret view gives one no window at all.
-	if traitIsTelling(head.ID) {
-		score += 25
-	} else if strings.HasPrefix(head.ID, "metadata/") && !wanted[head.ID] {
-		score -= 25
-	}
-	return score
-}
-
 // tellingPrefixes are the parts of the taxonomy malware leans on: objectives,
-// known families, process execution, networking, eval and decoding. Regions
-// they head get a minor lift so that, among otherwise equal regions, the
-// first ones a reader sees are where the malware is rather than a README's
-// headings. Keep in step with cleave's window prior (src/output/select.rs),
-// which ranks the windows of atomscan's interpret prompt.
+// known malware and its kin, process execution, networking, eval and decoding.
+// Between traits otherwise equal they say more about a sample than an
+// architecture string does. The rest of well-known/ names ordinary software.
 var tellingPrefixes = []string{
 	"objectives/",
-	"well-known/",
+	"well-known/cheats/",
+	"well-known/dual-use/",
+	"well-known/malware/",
+	"well-known/unwanted/",
 	"micro-behaviors/process/",
 	"micro-behaviors/communications/",
 	"micro-behaviors/network/",
@@ -169,68 +136,6 @@ type fileData struct {
 	maxCrit int
 }
 
-// capEvidenceBlocks trims the whole page to maxEvidenceBlocks regions, keeping
-// the highest-scoring across every file and leaving each file's survivors in
-// file order. Returns how many it dropped, for the "results limited" note.
-func capEvidenceBlocks(datas []fileData, wanted map[string]bool, priority map[string]float64) int {
-	total := 0
-	for d := range datas {
-		total += len(datas[d].lws)
-	}
-
-	type ref struct{ file, win, score int }
-	refs := make([]ref, 0, total)
-	for d := range datas {
-		for w := range datas[d].lws {
-			refs = append(refs, ref{d, w, windowScore(&datas[d].lws[w], wanted, priority)})
-		}
-	}
-	slices.SortStableFunc(refs, func(a, b ref) int { return cmp.Compare(b.score, a.score) })
-	// capWindows already keeps one region per behaviour within a file, but the
-	// page is assembled across files and a trait that fired in five members
-	// took all five slots — five copies of one sentence, and no room for the
-	// eval() call or the webshell signature sitting in the same bytes. A third
-	// region of a trait teaches nothing the first two did not, so the rest of
-	// the budget goes to traits not yet seen.
-	keep := make([]map[int]bool, len(datas))
-	seen := make(map[string]int, maxEvidenceBlocks)
-	taken := 0
-	for pass := range 2 {
-		for _, r := range refs {
-			if taken == maxEvidenceBlocks {
-				break
-			}
-			head := datas[r.file].lws[r.win].headNote(wanted).ID
-			// First pass takes one region per trait, so every distinct trait
-			// on the page is represented before any is repeated; the second
-			// allows a single repeat, which is where a trait that really did
-			// fire in several places earns its second showing.
-			if seen[head] > pass {
-				continue
-			}
-			if keep[r.file] == nil {
-				keep[r.file] = make(map[int]bool)
-			}
-			if keep[r.file][r.win] {
-				continue
-			}
-			keep[r.file][r.win] = true
-			seen[head]++
-			taken++
-		}
-	}
-	for d := range datas {
-		kept := make([]labeledWindow, 0, len(keep[d]))
-		for w := range datas[d].lws {
-			if keep[d][w] {
-				kept = append(kept, datas[d].lws[w])
-			}
-		}
-		datas[d].lws = kept
-	}
-	return total - taken
-}
-
 // hasAnyRichContext reports whether any file in the report carries decoded
 // per-line or hex context windows.
 func hasAnyRichContext(files []cleaveFile) bool {
@@ -261,7 +166,8 @@ func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted)
 	// Pick the headline traits up front and force-render the files they point at,
 	// so every top-trait location resolves to a real, clickable section instead of
 	// dangling past the file cap.
-	tcands := headlineTraits(files)
+	ranker := newTraitRanker(files)
+	tcands := headlineTraits(files, ranker, maxTopTraits)
 	wanted, priority := headlineAtomicPriority(tcands, maxPriorityTraits)
 	headline := make(map[string]int, len(tcands)) // trait id → chip position, from 1
 	for i, c := range tcands {
@@ -281,7 +187,7 @@ func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted)
 		file := &files[i]
 
 		fd := fileData{file: file}
-		for _, lw := range labeledWindowsWithPriority(file, priority) {
+		for _, lw := range labeledWindowsWithPriority(file, priority, ranker) {
 			fd.lws = append(fd.lws, lw)
 			if lw.Crit > fd.maxCrit {
 				fd.maxCrit = lw.Crit
@@ -332,9 +238,7 @@ func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted)
 
 	// Show the top maxFilesShown files (by criticality); the rest are omitted
 	// with a note tallying the files and the results (windows + composites) they
-	// held. Cap each shown file to its strongest maxWindowsPerFile windows.
-	// Record which files render first so composite member links only point at
-	// sections that exist.
+	// held.
 	var omitted contentOmitted
 	if len(datas) > maxFilesShown {
 		for _, fd := range datas[maxFilesShown:] {
@@ -343,10 +247,7 @@ func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted)
 		}
 		datas = datas[:maxFilesShown]
 	}
-	for d := range datas {
-		datas[d].lws = capWindows(datas[d].lws, wanted, priority)
-	}
-	omitted.Results += capEvidenceBlocks(datas, wanted, priority)
+	omitted.Results += pickRegions(datas, tcands, ranker, wanted)
 	datas = slices.DeleteFunc(datas, func(fd fileData) bool { return len(fd.lws) == 0 })
 	// Recorded after both caps: a composite's member trail must only link files
 	// that still have a section to land on.
@@ -366,7 +267,7 @@ func buildFileViews(files []cleaveFile) ([]fileView, []topTrait, contentOmitted)
 			Anchor:   "file-" + fd.file.SHA256,
 			Crit:     critIntToString(fd.maxCrit),
 		}
-		titles := regionTitles(fd.lws, wanted, priority, headline)
+		titles := regionTitles(fd.lws, wanted, headline)
 		for i, lw := range fd.lws {
 			w := fileWindow{Blocks: []contextBlock{foldContext(lw.Block)}, Range: windowRange(lw.Block)}
 			if title := titles[i]; title.ID != "" {
@@ -422,59 +323,6 @@ const maxTopTraits = 3
 // headline composites. Evidence itself has the same five-region cap, so this
 // gives each promoted trait a chance to claim a region before ordinary traits.
 const maxPriorityTraits = 5
-
-// headlineTraits picks the sample's most significant traits — highest
-// crit×confidence, suspicious or above — across every file, atomic and composite
-// alike, deduped by trait ID and capped at maxTopTraits. Offset-0 noise is
-// excluded, matching the content view. Links are resolved later (traitSources).
-func headlineTraits(files []cleaveFile) []topCand {
-	return headlineTraitsAtLeast(files, minSuspiciousCrit, maxTopTraits)
-}
-
-// headlineTraitsAtLeast is the shared ranking path for the content headline
-// and the compact header trait chips. The content view stays at suspicious+
-// while the header can also name notable traits when that is all the scan
-// found.
-func headlineTraitsAtLeast(files []cleaveFile, minCrit, limit int) []topCand {
-	type scored struct {
-		topCand
-
-		score float64
-	}
-	best := make(map[string]scored)
-	for i := range files {
-		for j := range files[i].Findings {
-			f := &files[i].Findings[j]
-			if f.Crit < minCrit || isOffsetZeroNoise(f) {
-				continue
-			}
-			score := float64(f.Crit) * f.Conf
-			if e, ok := best[f.ID]; ok && e.score >= score {
-				continue
-			}
-			desc := f.Desc
-			if desc == "" {
-				desc = traitDisplayID(f.ID)
-			}
-			best[f.ID] = scored{topCand{f: f, host: &files[i], desc: desc, crit: f.Crit}, score}
-		}
-	}
-	all := make([]scored, 0, len(best))
-	for _, s := range best {
-		all = append(all, s)
-	}
-	slices.SortStableFunc(all, func(a, b scored) int {
-		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.desc, b.desc))
-	})
-	if limit > 0 && len(all) > limit {
-		all = all[:limit]
-	}
-	out := make([]topCand, len(all))
-	for i, s := range all {
-		out[i] = s.topCand
-	}
-	return out
-}
 
 // traitTargetIDs lists the file IDs a top trait points at — every leg of a
 // composite/inherited finding, or the host for a native one — so buildFileViews
@@ -739,43 +587,6 @@ func legAtRow(s compactSource, row *contextRow) bool {
 	return false
 }
 
-// capWindows keeps a file's strongest maxWindowsPerFile windows but renders them
-// in file order, so the most important context survives the cap while the view
-// still reads top-to-bottom by offset.
-func capWindows(lws []labeledWindow, wanted map[string]bool, priority map[string]float64) []labeledWindow {
-	// One region per behaviour. A composite that fired on eight scattered
-	// matches used to produce eight regions carrying one identical sentence;
-	// the reader learns nothing from the second. Keep the strongest window for
-	// each heading and let the rest go.
-	kept := make([]labeledWindow, 0, len(lws))
-	best := make(map[string]int, len(lws))
-	for i := range lws {
-		head := lws[i].headNote(wanted)
-		at, seen := best[head.ID]
-		if !seen {
-			best[head.ID] = len(kept)
-			kept = append(kept, lws[i])
-			continue
-		}
-		if windowScore(&lws[i], wanted, priority) > windowScore(&kept[at], wanted, priority) {
-			kept[at] = lws[i]
-		}
-	}
-	lws = kept
-	if len(lws) <= maxWindowsPerFile {
-		slices.SortStableFunc(lws, func(a, b labeledWindow) int { return cmp.Compare(a.Start, b.Start) })
-		return lws
-	}
-	// Rank what survives by whether it backs a headline trait, then by
-	// severity, so the regions shown are the evidence for the verdict above.
-	slices.SortStableFunc(lws, func(a, b labeledWindow) int {
-		return cmp.Compare(windowScore(&b, wanted, priority), windowScore(&a, wanted, priority))
-	})
-	lws = lws[:maxWindowsPerFile]
-	slices.SortStableFunc(lws, func(a, b labeledWindow) int { return cmp.Compare(a.Start, b.Start) })
-	return lws
-}
-
 // traitIsVendor reports whether a trait is an imported third-party signature
 // rather than one of our own behaviour rules. A vendor rule is an attribution —
 // "SigBase thinks this is Cobalt Strike" — and its match is a string set, not a
@@ -839,24 +650,30 @@ func (lw *labeledWindow) headNote(wanted map[string]bool) ctxNoteRef {
 // composite whose evidence it holds: the conclusion a headline chip states, so
 // the chips and the regions read alike, with the matches that back it noted on
 // their rows. A composite covers every region its legs touch, so each titles
-// only one: regions choose in score order (ties in file order), headline
+// only one: regions choose in the order they were picked, headline
 // composites first in the order their chips show (headline maps an id to its
 // chip position, from 1), then the most severe. A region left with no
 // unclaimed composite, or none at least notable and as severe as its strongest
-// match, keeps that match (headNote) as its title.
-func regionTitles(lws []labeledWindow, wanted map[string]bool, priority map[string]float64, headline map[string]int) []ctxNoteRef {
+// match, keeps that match (headNote) as its title. A region standing for a
+// cross-file chip (Lead) takes that chip's name.
+func regionTitles(lws []labeledWindow, wanted map[string]bool, headline map[string]int) []ctxNoteRef {
 	order := make([]int, len(lws))
 	for i := range order {
 		order[i] = i
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
-		return cmp.Compare(windowScore(&lws[b], wanted, priority), windowScore(&lws[a], wanted, priority))
+		return cmp.Compare(lws[a].Pick, lws[b].Pick)
 	})
 	titles := make([]ctxNoteRef, len(lws))
 	claimed := make(map[string]bool, len(lws))
 	for _, i := range order {
 		titles[i] = lws[i].headNote(wanted)
 		floor := max(titles[i].Crit, minNotableCrit)
+		if lead := lws[i].Lead; lead != nil && lead.Crit >= floor && !claimed[lead.ID] {
+			titles[i] = *lead
+			claimed[lead.ID] = true
+			continue
+		}
 		var best *ctxNoteRef
 		for j := range lws[i].Notes {
 			n := &lws[i].Notes[j]

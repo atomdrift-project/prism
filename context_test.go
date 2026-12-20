@@ -263,7 +263,7 @@ func TestRegionTitlesClaimComposites(t *testing.T) {
 	}
 	headline := map[string]int{ssh.ID: 1, unit.ID: 2}
 	var got []string
-	for _, title := range regionTitles(lws, nil, nil, headline) {
+	for _, title := range regionTitles(lws, nil, headline) {
 		got = append(got, title.Desc)
 	}
 	if want := []string{"SSH key", "systemd unit", "appends", "exec"}; !slices.Equal(got, want) {
@@ -286,10 +286,14 @@ func TestTellingTraitsBreakTies(t *testing.T) {
 	if got := exec.headNote(nil).ID; got != "micro-behaviors/process/create::exec-command" {
 		t.Errorf("exec region titled %q, want its process note", got)
 	}
-	if windowScore(&exec, nil, nil) <= windowScore(&headings, nil, nil) {
+	outranks := func(a, b *labeledWindow) bool {
+		ra, rb := newRegion(a, 0, nil, nil), newRegion(b, 0, nil, nil)
+		return ra.tier > rb.tier || ra.tier == rb.tier && ra.gain(nil) > rb.gain(nil)
+	}
+	if !outranks(&exec, &headings) {
 		t.Error("a process region does not outrank a Markdown one of equal severity")
 	}
-	if windowScore(&hostile, nil, nil) <= windowScore(&exec, nil, nil) {
+	if !outranks(&hostile, &exec) {
 		t.Error("the taxonomy lift and the metadata drop together outranked a higher severity")
 	}
 	if traitIsTelling("metadata/encoded-payload/base64") {

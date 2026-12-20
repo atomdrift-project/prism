@@ -420,7 +420,7 @@ func TestHeadlineCompositeLegsPrioritizeEvidence(t *testing.T) {
 }
 
 // One trait firing across many members used to take every slot on the page:
-// capWindows dedupes within a file, but the evidence list is assembled across
+// regions were deduped within a file, but the evidence list is assembled across
 // files, so five members each contributed the same sentence and there was no
 // room left for the other behaviours in those same bytes.
 func TestEvidenceRegionsDoNotRepeatOneTrait(t *testing.T) {

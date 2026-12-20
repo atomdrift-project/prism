@@ -214,6 +214,7 @@ type ctxNoteRef struct {
 	ID   string
 	Desc string
 	Crit int
+	Conf float64
 	// Atomic is true for a plain matcher and false for a composite rule (one
 	// with Uses). A composite fires wherever any of its legs do, so titling a
 	// region with it repeats the same sentence down the page; the atomic that
@@ -225,10 +226,24 @@ type ctxNoteRef struct {
 // content-centric unit the File tab renders: show the content once, label it
 // with every trait whose note lands inside.
 type labeledWindow struct {
+	// Lead is the cross-file chip this window stands for, if any: the chip has
+	// no bytes of its own, so one of its legs shows it.
+	Lead  *ctxNoteRef
 	Notes []ctxNoteRef
 	Block contextBlock
 	Start int64 // first window offset, for file-order placement
 	Crit  int   // strongest note severity in the window
+	Bytes int   // size of the content shown
+	Pick  int   // order pickRegions chose it in, from 1; 0 means not shown
+}
+
+// groupBytes is how much content a window group holds.
+func groupBytes(group []contextWindow) int {
+	n := 0
+	for i := range group {
+		n += len(group[i].Data)
+	}
+	return n
 }
 
 // labeledWindows renders a file's context windows once each, every note lit, and
@@ -236,14 +251,14 @@ type labeledWindow struct {
 // Windows that carry no note are dropped — pure surrounding context belongs to a
 // neighboring matched window, not on its own. Returns nil without rich context.
 func labeledWindows(file *cleaveFile) []labeledWindow {
-	return labeledWindowsWithPriority(file, nil)
+	return labeledWindowsWithPriority(file, nil, nil)
 }
 
 // labeledWindowsWithPriority is the Content-tab path with optional evidence
 // priorities supplied by the headline composites. Promoted atomic legs are
 // guaranteed a written annotation when they occur in this file, so the reader
 // can tell why those regions were selected instead of seeing only their color.
-func labeledWindowsWithPriority(file *cleaveFile, priority map[string]float64) []labeledWindow {
+func labeledWindowsWithPriority(file *cleaveFile, priority map[string]float64, ranker traitRanker) []labeledWindow {
 	if !hasRichContext(file) {
 		return nil
 	}
@@ -252,7 +267,7 @@ func labeledWindowsWithPriority(file *cleaveFile, priority map[string]float64) [
 	// Written descriptions are capped to the file's strongest few traits so the
 	// context trait column stays scannable — every trait still highlights its
 	// span (that path is separate), only the top ones carry a note.
-	descByID := topDescByIDPrioritized(findingsByID, maxAnnotatedTraits, priority)
+	descByID := topDescByIDPrioritized(findingsByID, maxAnnotatedTraits, priority, file.ID, ranker)
 	var out []labeledWindow
 	for _, g := range groupCtxWindows(file.Ctx, file.FileType) {
 		notes := windowNotes(g, findingsByID)
@@ -263,7 +278,7 @@ func labeledWindowsWithPriority(file *cleaveFile, priority map[string]float64) [
 		if !ok {
 			continue
 		}
-		out = append(out, labeledWindow{Notes: notes, Block: block, Start: g[0].Offset, Crit: notes[0].Crit})
+		out = append(out, labeledWindow{Notes: notes, Block: block, Start: g[0].Offset, Crit: notes[0].Crit, Bytes: groupBytes(g)})
 	}
 	return out
 }
@@ -291,7 +306,7 @@ func unlabeledWindows(file *cleaveFile) []labeledWindow {
 			continue
 		}
 		if f.Crit > crit || (f.Crit == crit && f.ID < lead.ID) {
-			lead, crit = ctxNoteRef{ID: f.ID, Desc: f.Desc, Crit: f.Crit}, f.Crit
+			lead, crit = ctxNoteRef{ID: f.ID, Desc: f.Desc, Crit: f.Crit, Conf: f.Conf}, f.Crit
 		}
 	}
 	if lead.ID == "" {
@@ -303,7 +318,7 @@ func unlabeledWindows(file *cleaveFile) []labeledWindow {
 		if !ok {
 			continue
 		}
-		out = append(out, labeledWindow{Notes: []ctxNoteRef{lead}, Block: block, Start: g[0].Offset, Crit: crit})
+		out = append(out, labeledWindow{Notes: []ctxNoteRef{lead}, Block: block, Start: g[0].Offset, Crit: crit, Bytes: groupBytes(g)})
 	}
 	return out
 }
@@ -314,18 +329,19 @@ func unlabeledWindows(file *cleaveFile) []labeledWindow {
 // scannable instead of repeating a description down every line.
 const maxAnnotatedTraits = 5
 
-// topDescByID returns descriptions for the strongest n findings — by
-// criticality×confidence, then id for a stable order — and drops the rest. The
+// topDescByID returns descriptions for the strongest n findings — by the page's
+// ranking (traitRanker), then id for a stable order — and drops the rest. The
 // dropped traits still highlight; they just carry no written note.
 func topDescByID(findings map[string]*finding, n int) map[string]string {
-	return topDescByIDPrioritized(findings, n, nil)
+	return topDescByIDPrioritized(findings, n, nil, 0, nil)
 }
 
-func topDescByIDPrioritized(findings map[string]*finding, n int, priority map[string]float64) map[string]string {
+func topDescByIDPrioritized(
+	findings map[string]*finding, n int, priority map[string]float64, file int, ranker traitRanker,
+) map[string]string {
 	type ranked struct {
 		id, desc string
-		crit     int
-		conf     float64
+		standing standing
 		priority float64
 		promoted bool
 	}
@@ -334,7 +350,10 @@ func topDescByIDPrioritized(findings map[string]*finding, n int, priority map[st
 		// No-Desc traits still count toward the top-N — rowAnnos falls back to
 		// the short trait id for their label, so they must be in the set.
 		promotedScore, promoted := priority[id]
-		items = append(items, ranked{id: id, desc: f.Desc, crit: f.Crit, conf: f.Conf, priority: promotedScore, promoted: promoted})
+		items = append(items, ranked{
+			id: id, desc: f.Desc, priority: promotedScore, promoted: promoted,
+			standing: ranker.standing(file, id, f.Crit, f.Conf),
+		})
 	}
 	slices.SortFunc(items, func(a, b ranked) int {
 		if a.promoted != b.promoted {
@@ -347,7 +366,8 @@ func topDescByIDPrioritized(findings map[string]*finding, n int, priority map[st
 			return cmp.Compare(b.priority, a.priority)
 		}
 		return cmp.Or(
-			cmp.Compare(float64(b.crit)*b.conf, float64(a.crit)*a.conf),
+			cmp.Compare(b.standing.tier, a.standing.tier),
+			cmp.Compare(b.standing.weight, a.standing.weight),
 			cmp.Compare(a.id, b.id),
 		)
 	})
@@ -383,7 +403,7 @@ func windowNotes(group []contextWindow, findings map[string]*finding) []ctxNoteR
 					ref, ok := byID[id]
 					if !ok {
 						order = append(order, id)
-						byID[id] = &ctxNoteRef{ID: id, Desc: f.Desc, Crit: f.Crit, Atomic: len(f.Uses) == 0}
+						byID[id] = &ctxNoteRef{ID: id, Desc: f.Desc, Crit: f.Crit, Conf: f.Conf, Atomic: len(f.Uses) == 0}
 					} else {
 						if f.Crit > ref.Crit {
 							ref.Crit = f.Crit
