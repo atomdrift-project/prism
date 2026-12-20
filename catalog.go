@@ -659,18 +659,19 @@ func artifactFilename(provenance json.RawMessage) string {
 	return p.Artifact.Filename
 }
 
-// catalogFilename is the name a file is shown under: the one it arrived
-// under (arrived), else the last element of where it is held or was fetched
-// from, else its release.
+// catalogFilename is the name a file is shown and downloaded under: the one it
+// arrived under (arrived), else the last element of where it is held or was
+// fetched from, else its release. A name that is only the end of its URL is
+// filled out from the rest of it (urlFilename).
 func catalogFilename(arrived, name, version, rawURL string, loc *store.Location) string {
 	if arrived != "" {
-		return arrived
+		return urlFilename(arrived, rawURL)
 	}
 	if loc != nil && loc.Path != "" {
-		return path.Base(loc.Path)
+		return urlFilename(path.Base(loc.Path), rawURL)
 	}
 	if u, err := url.Parse(rawURL); err == nil && u.Path != "" && u.Path != "/" {
-		return path.Base(u.Path)
+		return urlFilename(path.Base(u.Path), rawURL)
 	}
 	if pkg := purlPackageName(name, nil); pkg != "" {
 		return strings.TrimSuffix(pkg+"@"+version, "@")

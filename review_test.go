@@ -16,7 +16,7 @@ func TestFalloutMisses(t *testing.T) {
 	}{
 		{"clears every bar", func(*feedRow) {}, nil},
 		{"L7 alone", func(r *feedRow) { r.FiresAt = new(7) }, []string{"L7 alone"}},
-		{"L8 with one accuser", func(r *feedRow) { r.FiresAt, r.Accusers = new(8), 1 }, []string{"L8, 1 accuser"}},
+		{"L8 with one accuser", func(r *feedRow) { r.FiresAt, r.Accusers = new(8), []string{"osm"} }, []string{"L8, 1 sighting [OM]"}},
 		{"no level", func(r *feedRow) { r.FiresAt = nil }, []string{"no level"}},
 		{"benign sentinel", func(r *feedRow) { r.FiresAt = new(-1) }, []string{"no level"}},
 		{"benign class", func(r *feedRow) { r.Classification = "benign" }, []string{"benign"}},

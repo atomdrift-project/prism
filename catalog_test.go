@@ -649,11 +649,11 @@ func TestCatalogFPRPolicy(t *testing.T) {
 	}
 }
 
-// TestCountAccusers checks that a fallout catch's accusers are distinct
+// TestRowAccusers checks that a fallout catch's accusers are distinct
 // sources: a source counts once however many claims it files, about the digest
 // or the release, and a claim that accuses nothing (a vulnerability, another
 // release) counts not at all.
-func TestCountAccusers(t *testing.T) {
+func TestRowAccusers(t *testing.T) {
 	sha := bytes.Repeat([]byte{0xab}, 32)
 	digest := hex.EncodeToString(sha)
 	rows := []store.FeedRow{
@@ -673,9 +673,9 @@ func TestCountAccusers(t *testing.T) {
 		},
 		"pkg:npm/quiet": {{Subject: "pkg:npm/quiet", Source: "aikido", Claim: "malicious"}},
 	}
-	got := countAccusers(rows, ledger)
-	if n := got[string(sha)]; n != 3 {
-		t.Errorf("accusers = %d, want 3 (aikido, osm, socket)", n)
+	got := summarizeSightings(rows, ledger)
+	if by, want := got[string(sha)].accusers, []string{"aikido", "osm", "socket"}; !slices.Equal(by, want) {
+		t.Errorf("accusers = %q, want %q", by, want)
 	}
 	if len(got) != 1 {
 		t.Errorf("counted %d rows, want only the cited one", len(got))
@@ -698,7 +698,7 @@ func TestAdmitCited(t *testing.T) {
 	}
 	accused := map[string]rowSighting{}
 	for _, i := range []int{1, 3} {
-		accused[string(rows[i].SHA256)] = rowSighting{accusers: 1}
+		accused[string(rows[i].SHA256)] = rowSighting{accusers: []string{"osm"}}
 	}
 	also := &store.FeedAlso{Cited: true}
 	for _, tc := range []struct {
@@ -743,8 +743,8 @@ func TestSummarizeSightingsEarliest(t *testing.T) {
 		},
 	}
 	got := summarizeSightings(rows, ledger)[string(sha)]
-	if got.accusers != 3 {
-		t.Errorf("accusers = %d, want 3", got.accusers)
+	if len(got.accusers) != 3 {
+		t.Errorf("accusers = %q, want 3", got.accusers)
 	}
 	if want := t0.Add(30 * time.Minute); !got.earliest.Equal(want) {
 		t.Errorf("earliest = %v, want %v", got.earliest, want)

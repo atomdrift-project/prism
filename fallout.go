@@ -194,7 +194,7 @@ func (w falloutWeek) label() string {
 // every other week carries its date, and the reader's filters ride along so a
 // link out of the strip or the week nav keeps the view they are looking at.
 func falloutURL(week string, f listFilter, verified string, sens sensitivity) string {
-	q := make(url.Values, 7)
+	q := make(url.Values, 8)
 	if week != "" {
 		q.Set("week", week)
 	}
@@ -205,6 +205,9 @@ func falloutURL(week string, f listFilter, verified string, sens sensitivity) st
 	}
 	if f.first {
 		q.Set("first", "1")
+	}
+	if f.unreported {
+		q.Set("unreported", "1")
 	}
 	if verified != "" {
 		q.Set("verified", verified)
@@ -460,6 +463,8 @@ type falloutPageData struct {
 	// SelectedShape is the ?mol= filter, and AllShapesURL the view without it.
 	SelectedShape string
 	AllShapesURL  string
+	// ReportedURL is the view without the ?unreported= filter.
+	ReportedURL string
 	// CanonicalURL is the view's one address, the week aside.
 	CanonicalURL  string
 	Verified      string
@@ -482,10 +487,12 @@ type falloutPageData struct {
 	// WeeklyCount is every catch the page admits, ShownCount those its
 	// ecosystem, marketplace and first-seen choices leave in view, and
 	// FirstCount those of WeeklyCount seen here first.
-	WeeklyCount  int
-	ShownCount   int
-	FirstCount   int
-	FirstOnly    bool
+	WeeklyCount int
+	ShownCount  int
+	FirstCount  int
+	FirstOnly   bool
+	// Unreported says the page leaves out what OSV or OSSF has a report of.
+	Unreported   bool
 	HasHopper    bool
 	CurrentWeek  bool
 	FeedDegraded bool
@@ -544,6 +551,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		Verified:       verifiedRaw,
 		Filtered:       f != listFilter{} || verified != falloutAny || sens != sensDefault,
 		FirstOnly:      f.first,
+		Unreported:     f.unreported,
 		HasHopper:      hopperStore.Load() != nil,
 		Chrome:         newChrome(r, "fallout"),
 		CurrentWeek:    week.Current,
@@ -703,7 +711,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	seen := make(map[string]bool)
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
-		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, row.Accusers, sensDefault) &&
+		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, len(row.Accusers), sensDefault) &&
 			week.holds(row.CreatedAt) && !falloutOld(row.Published, row.CreatedAt) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
@@ -922,17 +930,16 @@ type falloutView struct {
 // the one that turns the first-seen filter on or off. link is the page's
 // address for a filter.
 func (d *falloutPageData) linkFilters(f listFilter, link func(listFilter) string) {
-	for _, drop := range []struct {
-		url  *string
-		keep listFilter
-	}{
-		{&d.AllSectorsURL, listFilter{source: f.source, feed: f.feed, shape: f.shape, first: f.first}},
-		{&d.AllSourcesURL, listFilter{eco: f.eco, feed: f.feed, shape: f.shape, first: f.first}},
-		{&d.AllFeedsURL, listFilter{eco: f.eco, source: f.source, shape: f.shape, first: f.first}},
-		{&d.AllShapesURL, listFilter{eco: f.eco, source: f.source, feed: f.feed, first: f.first}},
-	} {
-		*drop.url = link(drop.keep)
+	without := func(drop func(*listFilter)) string {
+		keep := f
+		drop(&keep)
+		return link(keep)
 	}
+	d.AllSectorsURL = without(func(f *listFilter) { f.eco = "" })
+	d.AllSourcesURL = without(func(f *listFilter) { f.source = "" })
+	d.AllFeedsURL = without(func(f *listFilter) { f.feed = "" })
+	d.AllShapesURL = without(func(f *listFilter) { f.shape = "" })
+	d.ReportedURL = without(func(f *listFilter) { f.unreported = false })
 	f.first = !f.first
 	d.FirstURL = link(f)
 }
@@ -1007,6 +1014,10 @@ func buildLogView(shown []feedRow, f listFilter, now time.Time) falloutView {
 	} else {
 		shown = foldReleaseRows(shown)
 		pool = shown
+	}
+	// After the fold: a report about one file of a release is about them all.
+	if f.unreported {
+		pool = slices.DeleteFunc(slices.Clone(pool), func(r feedRow) bool { return r.Reported })
 	}
 
 	view := falloutView{
@@ -1099,14 +1110,14 @@ func (w falloutWeek) holds(t time.Time) bool {
 // reasons.
 func falloutMisses(r *feedRow, sens sensitivity) []string {
 	var misses []string
-	if !falloutGraded(r.Classification, r.FiresAt, r.LabelBad, r.Accusers, sens) {
+	if !falloutGraded(r.Classification, r.FiresAt, r.LabelBad, len(r.Accusers), sens) {
 		switch {
 		case r.Classification != "hostile" && r.Classification != "suspicious":
 			misses = append(misses, cmp.Or(r.Classification, "unrated"))
 		case r.FiresAt == nil || *r.FiresAt < 0:
 			misses = append(misses, "no level")
-		case r.Accusers == 1:
-			misses = append(misses, fmt.Sprintf("L%d, 1 accuser", *r.FiresAt))
+		case len(r.Accusers) == 1:
+			misses = append(misses, fmt.Sprintf("L%d, 1 sighting [%s]", *r.FiresAt, feedCodes(r.Accusers)))
 		default:
 			misses = append(misses, fmt.Sprintf("L%d alone", *r.FiresAt))
 		}

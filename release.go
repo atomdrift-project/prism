@@ -125,6 +125,7 @@ func foldReleaseGroup(group []feedRow) feedRow {
 	rep := group[best]
 	rep.Sources = slices.Clone(rep.Sources)
 	rep.Feeds = slices.Clone(rep.Feeds)
+	rep.Accusers = slices.Clone(rep.Accusers)
 	var extraShapes []string
 	firstAt := rep.AnalyzedAt
 	for i := range group {
@@ -153,8 +154,13 @@ func foldReleaseGroup(group []feedRow) feedRow {
 			rep.Downloads = r.Downloads
 			rep.Users = r.Users
 		}
-		if r.Accusers > rep.Accusers {
-			rep.Accusers = r.Accusers
+		if r.Reported {
+			rep.Reported = true
+		}
+		for _, source := range r.Accusers {
+			if !slices.Contains(rep.Accusers, source) {
+				rep.Accusers = append(rep.Accusers, source)
+			}
 		}
 		if r.Shape != "" && r.Shape != rep.Shape && !slices.Contains(extraShapes, r.Shape) {
 			extraShapes = append(extraShapes, r.Shape)
@@ -172,6 +178,7 @@ func foldReleaseGroup(group []feedRow) feedRow {
 	}
 	slices.Sort(rep.Sources)
 	slices.Sort(rep.Feeds)
+	slices.Sort(rep.Accusers)
 	slices.Sort(extraShapes)
 	rep.foldedShapes = extraShapes
 	rep.FirstAt = firstAt

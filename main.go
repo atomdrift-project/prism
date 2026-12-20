@@ -1042,6 +1042,11 @@ type feedRow struct {
 	// ("aikido", "osv"), what ?feed= matches.
 	Sources []string
 	Feeds   []string
+	// Accusers are the distinct ledger sources whose malicious or suspicious
+	// claim names the file or its release (see accuses), sorted. A view that
+	// reads no cited rows beside its own (FeedQuery.Also) has them for its
+	// hostile rows alone.
+	Accusers []string
 	// Misses are the Fallout bars a Review row fails (falloutMisses); nil on
 	// every other list.
 	Misses []string
@@ -1102,9 +1107,13 @@ type feedRow struct {
 	Conf         int
 	// Corroborated marks a sample an external threat feed, scanner, blog, or
 	// advisory has cited (hopper's sightings ledger, via samples.corroborated) —
-	// the per-row "✓" mark. The citing sources stay off the feed page; the
-	// detail page names only open databases and blogs (DetectedBy).
+	// the per-row periscope. Lists name the citing feeds by code (SightedBy);
+	// the detail page names only open databases and blogs (DetectedBy).
 	Corroborated bool
+	// Reported marks a release a malware report covers, published by OSV or
+	// proposed to OSSF, what ?unreported=1 leaves out. A CVE does not count:
+	// it is no report of malware.
+	Reported bool
 	// ShowVerdict labels the row with its verdict, for a list that mixes them.
 	ShowVerdict bool
 	// DualUse is hopper's dual-use review label.
@@ -1117,11 +1126,7 @@ type feedRow struct {
 	// LabelBad marks a file hopper labels bad, by a review or a pool.
 	LabelBad bool
 	// Fresh marks a row analyzed within freshAge: its time reads in ink.
-	Fresh bool
-	// Accusers counts the distinct sources whose malicious or suspicious claim
-	// names the file or its release (see accuses). Only a view that asks for
-	// it reads it (feedQueryArgs.accusers); it is zero everywhere else.
-	Accusers    int
+	Fresh       bool
 	Downloads   int64
 	HostileT    float64
 	SuspiciousT float64
@@ -1637,6 +1642,7 @@ type cachedFeedSample struct {
 	Ecosystem string
 	Sources   []string // see feedRow.Sources
 	Feeds     []string // see feedRow.Feeds
+	Accusers  []string // see feedRow
 	// Package/Version are hopper's registry attribution; Headline and SubID
 	// derive from them at render time (feedRowsFromSnapshot).
 	Package  string
@@ -1659,11 +1665,11 @@ type cachedFeedSample struct {
 	TopTraits    []feedTrait
 	Conf         int
 	Corroborated bool
+	Reported     bool // see feedRow
 	DualUse      bool // see feedRow
 	ReviewedBad  bool // see feedRow
 	ReviewedGood bool // see feedRow
 	LabelBad     bool // see feedRow
-	Accusers     int  // see feedRow
 	Downloads    int64
 	Probability  float64
 	SuspiciousT  float64
@@ -3189,8 +3195,8 @@ type feedQueryArgs struct {
 	// hostile catch of a week, most of them corpus files it would drop anyway.
 	traceable bool
 	// accusers reads the cited suspicious files beside the classes criticality
-	// names, and counts every cited row's accusing sources (feedRow.Accusers):
-	// what the fallout log's grade (falloutGraded) needs.
+	// names: their accusing sources (feedRow.Accusers) can make them the
+	// fallout log's grade (falloutGraded).
 	accusers bool
 }
 
@@ -3215,7 +3221,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v20:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	return "feed-v21:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -3658,10 +3664,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		// churn) the shared per-SHA result cache.
 		row := feedRowFromStore(&rows[i], now)
 		if s, ok := sightings[string(rows[i].SHA256)]; ok {
-			if args.accusers {
-				row.Accusers = s.accusers
-			}
-			row.SightedAt = s.earliest
+			row.Accusers, row.Reported, row.SightedAt = s.accusers, s.reported, s.earliest
 		}
 		// Belt-and-suspenders check that the row's class falls into the
 		// requested set even after hopper's SQL filter. The criticality
@@ -3736,7 +3739,7 @@ func admitCited(
 		if (q.Label == "" || r.Label == q.Label) && slices.Contains(q.Classes, servedClass(&r)) {
 			return false
 		}
-		if args.sighted && (r.Label == hopper.ReviewGood || sightings[string(r.SHA256)].accusers == 0 ||
+		if args.sighted && (r.Label == hopper.ReviewGood || len(sightings[string(r.SHA256)].accusers) == 0 ||
 			!sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt)) {
 			return true
 		}
@@ -3747,17 +3750,18 @@ func admitCited(
 	return kept, admitted
 }
 
-// rowSighting summarizes the accusing sightings for one row: how many distinct
-// sources accused it and the earliest accusing timestamp among them.
+// rowSighting summarizes the sightings of one row: the distinct sources that
+// accuse it, sorted, the earliest accusing timestamp among them, and whether
+// a malware report at OSV or OSSF covers it (reportsRelease).
 type rowSighting struct {
 	earliest time.Time
-	accusers int
+	accusers []string
+	reported bool
 }
 
 // sightingSummaries queries the sightings ledger for every cited row and
-// returns its accusing source count and earliest accusing timestamp, keyed by
-// raw sha256. An uncited row has no ledger rows to read; a row no claim
-// accuses has no entry.
+// returns what they say of it, keyed by raw sha256. An uncited row has no
+// ledger rows to read; a row they say nothing against has no entry.
 func sightingSummaries(ctx context.Context, st *store.Store, rows []store.FeedRow) (map[string]rowSighting, error) {
 	subjects := make([]string, 0, 2*len(rows))
 	for i := range rows {
@@ -3792,9 +3796,8 @@ func sightingTime(g *store.Sighting) time.Time {
 	}
 }
 
-// summarizeSightings computes, for each cited row, the distinct accusing
-// sources and earliest accusing timestamp among ledger claims, keyed by raw
-// sha256. ledger is keyed by subject, as Store.Sightings returns it.
+// summarizeSightings sums up the ledger's claims about each cited row, keyed
+// by raw sha256. ledger is keyed by subject, as Store.Sightings returns it.
 func summarizeSightings(rows []store.FeedRow, ledger map[string][]store.Sighting) map[string]rowSighting {
 	out := make(map[string]rowSighting)
 	for i := range rows {
@@ -3802,16 +3805,16 @@ func summarizeSightings(rows []store.FeedRow, ledger map[string][]store.Sighting
 		if !r.Cited {
 			continue
 		}
-		var by []string
-		var earliest time.Time
+		var s rowSighting
 		consider := func(claims []store.Sighting, version string) {
 			for j := range claims {
+				s.reported = s.reported || reportsRelease(&claims[j], version)
 				if !accuses(&claims[j], version) {
 					continue
 				}
-				by = append(by, claims[j].Source)
-				if t := sightingTime(&claims[j]); !t.IsZero() && (earliest.IsZero() || t.Before(earliest)) {
-					earliest = t
+				s.accusers = append(s.accusers, claims[j].Source)
+				if t := sightingTime(&claims[j]); !t.IsZero() && (s.earliest.IsZero() || t.Before(s.earliest)) {
+					s.earliest = t
 				}
 			}
 		}
@@ -3819,23 +3822,28 @@ func summarizeSightings(rows []store.FeedRow, ledger map[string][]store.Sighting
 		if strings.HasPrefix(r.Name, "pkg:") {
 			consider(ledger[r.Name], r.Version)
 		}
-		slices.Sort(by)
-		if n := len(slices.Compact(by)); n > 0 {
-			out[string(r.SHA256)] = rowSighting{earliest: earliest, accusers: n}
+		if len(s.accusers) > 0 || s.reported {
+			slices.Sort(s.accusers)
+			s.accusers = slices.Compact(s.accusers)
+			out[string(r.SHA256)] = s
 		}
 	}
 	return out
 }
 
-// countAccusers counts, for each cited row, the distinct sources among ledger
-// whose claim accuses its file or its release, keyed by raw sha256.
-func countAccusers(rows []store.FeedRow, ledger map[string][]store.Sighting) map[string]int {
-	summaries := summarizeSightings(rows, ledger)
-	counts := make(map[string]int, len(summaries))
-	for k, s := range summaries {
-		counts[k] = s.accusers
+// reportsRelease reports whether g is a malware report covering the release at
+// version: one OSV publishes, or a pull request proposing one to OSSF, whose
+// reports OSV publishes. The ledger does not say when a pull request was
+// turned down, so that release stays reported. Unlike accuses it takes a range
+// as covering every release, as the detail page does (Sighting.Covers): a
+// release that may be reported is not one to call unreported. OSV spells Go's
+// versions without their "v".
+func reportsRelease(g *store.Sighting, version string) bool {
+	if g.Source != "osv" && g.Source != "ossf" || g.Claim == string(hopper.ClaimVulnerable) {
+		return false
 	}
-	return counts
+	c := hopper.Sighting{Subject: g.Subject, Affected: g.Affected}
+	return c.Covers(version) || c.Covers(strings.TrimPrefix(version, "v"))
 }
 
 // accuses reports whether g is a malicious or suspicious claim naming the
@@ -3895,6 +3903,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			TopTraits:      sample.TopTraits,
 			LLMGrade:       sample.LLMGrade,
 			Corroborated:   sample.Corroborated,
+			Reported:       sample.Reported,
 			DualUse:        sample.DualUse,
 			ReviewedBad:    sample.ReviewedBad,
 			ReviewedGood:   sample.ReviewedGood,
@@ -4299,6 +4308,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			TopTraits:      row.TopTraits,
 			LLMGrade:       row.LLMGrade,
 			Corroborated:   row.Corroborated,
+			Reported:       row.Reported,
 			DualUse:        row.DualUse,
 			ReviewedBad:    row.ReviewedBad,
 			ReviewedGood:   row.ReviewedGood,
@@ -5673,6 +5683,9 @@ type listFilter struct {
 	// first is ?first=1: only what was seen here first (FirstSeenHere). The
 	// logs read it; the firehose, which pages through the database, does not.
 	first bool
+	// unreported is ?unreported=1: only releases no malware report at OSV or
+	// OSSF covers (feedRow.Reported). The logs read it, as they do first.
+	unreported bool
 }
 
 // listFilters reads the filters every list page takes, canonical: an alias
@@ -5684,11 +5697,12 @@ type listFilter struct {
 func listFilters(w http.ResponseWriter, r *http.Request, path string) (f listFilter, ok bool) {
 	q := r.URL.Query()
 	f = listFilter{
-		eco:    canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem"))),
-		source: pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain"))),
-		feed:   pkgparse.SightingFeed(q.Get("feed")),
-		shape:  shapeFromQuery(q),
-		first:  q.Get("first") == "1",
+		eco:        canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem"))),
+		source:     pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain"))),
+		feed:       pkgparse.SightingFeed(q.Get("feed")),
+		shape:      shapeFromQuery(q),
+		first:      q.Get("first") == "1",
+		unreported: q.Get("unreported") == "1",
 	}
 	if !q.Has("ecosystem") && !q.Has("domain") && !q.Has("m") && !q.Has("formula") &&
 		q.Get("eco") == f.eco && q.Get("source") == f.source && q.Get("feed") == f.feed && q.Get("mol") == f.shape {
@@ -7622,7 +7636,11 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 		return
 	}
 
-	filename := sanitizeDownloadFilename(res.Filename, sha)
+	filename := res.Filename
+	if res.Package != "" {
+		filename = versionedFilename(filename, res.Version)
+	}
+	filename = sanitizeDownloadFilename(filename, sha)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
 		"filename": filename,

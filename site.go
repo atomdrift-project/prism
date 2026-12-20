@@ -266,6 +266,7 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 		SelectedFeed:   f.feed,
 		SelectedShape:  f.shape,
 		FirstOnly:      f.first,
+		Unreported:     f.unreported,
 		HasHopper:      hopperStore.Load() != nil,
 		Chrome:         newChrome(r, malwareList),
 		// One page, always the newest: there is no other week to name.
@@ -429,6 +430,9 @@ func listURL(path string, f listFilter, feedsOnly bool, week string, sens sensit
 	}
 	if f.first {
 		q.Set("first", "1")
+	}
+	if f.unreported {
+		q.Set("unreported", "1")
 	}
 	if feedsOnly {
 		q.Set("feeds", "1")

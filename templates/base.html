@@ -195,6 +195,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-ver { flex: 0 999 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); white-space: nowrap; }
         .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
         .first-badge { flex: none; display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; white-space: nowrap; }
+        /* A long version gives way before the codes do; past five or so they are
+           cut short, and the title has them all. */
+        .sighted { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+        .sighted-by { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: #4a6b0f; font-size: 11px; font-weight: 500; white-space: nowrap; }
         .row-hashes { grid-area: h; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
         .row-hash { min-width: 0; display: flex; align-items: baseline; gap: 10px; }
         .file-sha { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-light); font-family: var(--mono); font-size: 9px; font-weight: 400; line-height: 13px; text-align: left; overflow-wrap: anywhere; }
@@ -255,6 +259,8 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
            under the name, and the hash wraps before it is cut. */
         @media (max-width: 760px) {
             .row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "t n e" ". d d" ". h h"; }
+            /* Name, codes and thread chip do not fit one line. */
+            .row-name:has(> .sighted ~ .thread-chip) { flex-wrap: wrap; row-gap: 2px; }
             .bar-side { margin-left: 0; }
         }
 {{end}}
@@ -297,7 +303,8 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                 <input type="search" name="q" id="search-input" value="{{.Query}}" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" aria-label="Search: sha256 or purl, filename or filter" />
             </form>
 {{end}}
-{{define "sighted"}}<svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><title>Sighted by an external threat feed</title><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg>{{end}}
+{{- /* The periscope and the codes of the feeds that sighted the file. Dot is a feedRow. */ -}}
+{{define "sighted"}}{{$by := .SightedBy}}<span class="sighted" title="Sighted by {{if $by}}external threat feeds: {{$by}}{{else}}an external threat feed{{end}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg>{{with $by}}<span class="sighted-by">{{.}}</span>{{end}}</span>{{end}}
 {{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}<span class="first-badge" title="{{.FirstSeenTip}}">1st<span class="sr-only"> seen here</span></span>{{end}}
 {{- /* A review's ruling beside a row's name: a green check for confirmed verdicts. Dot is a feedRow. */ -}}
@@ -305,7 +312,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{- /* One status mark beside a row's name, in priority order: first seen here,
        confirmed verdict (green check), else sighted by an external feed. Each
        says what it is in its title. */ -}}
-{{define "rowmark"}}{{if .FirstSeenHere}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted"}}{{end}}{{end}}
+{{define "rowmark"}}{{if .FirstSeenHere}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted" .}}{{end}}{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}
