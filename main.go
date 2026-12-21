@@ -973,6 +973,10 @@ type storedResult struct {
 	// provenance and for results cached before the fields existed.
 	FeedURL     string
 	OriginalURL string
+	// FeedFacts is what a malware corpus (URLhaus, MalwareBazaar, tria.ge)
+	// said about the sample, read from its feed record; zero for other
+	// samples and for results cached before the field existed.
+	FeedFacts feedFacts
 	// PURLBase is hopper's version-less canonical Package URL (e.g.
 	// "pkg:npm/lodash"); empty for uploads and ecosystems without a defined
 	// PURL type. The full versioned PURL shown in the hero is this plus
@@ -5216,6 +5220,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 		purlNote = "Theoretical PURL: we have no record that this file was published."
 	}
 
+	sourceURL := browsableURL(res.SourceURL, sha256Hex)
 	groups := []ProvenanceGroup{
 		{Title: "Identity", Rows: []ProvenanceRow{
 			{Label: "SHA-256", Value: sha256Hex, Mono: true},
@@ -5233,9 +5238,9 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Collected by", Value: res.Source},
 			// The feed that prompted hopper to fetch it, as ?feed= spells it,
 			// linked to its report.
-			{Label: "Via", Value: cmp.Or(pkgparse.SightingFeed(res.Feed), res.Feed), Href: res.FeedURL, External: true},
+			{Label: "Via", Value: cmp.Or(pkgparse.SightingFeed(res.Feed), res.Feed), Href: browsableURL(res.FeedURL, sha256Hex), External: true},
 			{Label: "Domain", Value: res.SourceDomain},
-			{Label: "URL", Value: res.SourceURL, Href: res.SourceURL, Mono: true, External: true},
+			{Label: "URL", Value: sourceURL, Href: sourceURL, Mono: true, External: true},
 			{Label: "Original", Value: webAddress(res.OriginalURL), Href: res.OriginalURL, External: true},
 			{Label: "First seen", Value: ts(res.CreatedAt)},
 			{Label: "First analyzed", Value: ts(res.FirstAnalyzedAt)},
@@ -5245,6 +5250,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Labelled by", Value: res.LabelSource},
 			{Label: "Traits", Value: res.TraitsVersion, Mono: true},
 		}},
+		{Title: res.FeedFacts.Title, Rows: res.FeedFacts.Rows},
 	}
 
 	out := groups[:0]
@@ -9030,7 +9036,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		data.AnalyzedAtMillis = analyzedAt.UnixMilli()
 		data.RefreshAllowed = time.Since(analyzedAt) >= refreshCooldown
 	}
-	data.SourceURL, data.SourceLabel = sourceDisplay(res.SourceURL, res.SourceDomain)
+	data.SourceURL, data.SourceLabel = sourceDisplay(browsableURL(res.SourceURL, sha256Hex), res.SourceDomain)
 	data.PURL = purlDisplay(res)
 	data.PURLIndexURL = purlIndexURL(res.PURLBase)
 	// The raw filename feeds the headline (data.Filename is pre-escaped and

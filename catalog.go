@@ -619,6 +619,7 @@ func storedResultFromSample(s *store.Sample, filename string, env []byte) stored
 	res.RegistryTitle, res.RegistryDesc = res.Registry.Title, res.Registry.Description
 	res.RegistryDownloads = int64(res.Registry.DownloadsTotal)
 	res.FeedURL, res.OriginalURL = webURL(prov.Feed.URL), webURL(prov.Fetch.OriginalURL)
+	res.FeedFacts = readFeedFacts(prov.Feed.Format, prov.Feed.Raw)
 	return res
 }
 

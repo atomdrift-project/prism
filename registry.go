@@ -49,11 +49,14 @@ type registryInfo struct {
 }
 
 // provenanceFacts is what the page reads from a provenance sidecar: the
-// registry's record of the release, the report that prompted the fetch, and
-// where the bytes were first published when they were recovered elsewhere.
+// registry's record of the release, the report that prompted the fetch and
+// the feed's own document about the sample, and where the bytes were first
+// published when they were recovered elsewhere.
 type provenanceFacts struct {
 	Feed struct {
-		URL string `json:"url"`
+		URL    string          `json:"url"`
+		Format string          `json:"format"`
+		Raw    json.RawMessage `json:"raw"`
 	} `json:"feed"`
 	Fetch struct {
 		OriginalURL string `json:"original_url"`
@@ -262,4 +265,49 @@ func webAddress(raw string) string {
 		return ""
 	}
 	return u.Host + strings.TrimRight(u.Path, "/")
+}
+
+// browsableURL turns an API URL that answers only to a key (a download, or a
+// feed record's source) into the page a reader can open about the same
+// sample. sha256 is the sample's digest, which hopper attaches the URL to (it
+// reads the URL from the sidecar beside these very bytes). Any other URL is
+// returned as is. Sidecars forager writes now name the pages themselves; this
+// keeps the links of older ones working.
+//
+//   - tria.ge serves an analysis under /api/v0/samples/{id}/ (the sample, its
+//     summary); its report is https://tria.ge/{id}.
+//   - URLhaus serves a payload at urlhaus-api.abuse.ch/v1/download/{sha256}/
+//     and its record at /v1/payload/, which names no digest; it has no page per
+//     payload, but its search lists the URLs that served it.
+//   - MalwareBazaar serves every sample from the one endpoint
+//     mb-api.abuse.ch/api/v1/, so the digest comes from sha256; its page is
+//     bazaar.abuse.ch/sample/{sha256}/.
+func browsableURL(raw, sha256 string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	switch u.Host {
+	case "tria.ge":
+		rest, isAPI := strings.CutPrefix(u.Path, "/api/v0/samples/")
+		id, _, _ := strings.Cut(rest, "/")
+		if isAPI && id != "" {
+			return "https://tria.ge/" + url.PathEscape(id)
+		}
+	case "urlhaus-api.abuse.ch":
+		path := strings.TrimSuffix(u.Path, "/")
+		sha, ok := strings.CutPrefix(path, "/v1/download/")
+		if path == "/v1/payload" {
+			sha, ok = sha256, true
+		}
+		if sha = strings.ToLower(sha); ok && validSHA256(sha) {
+			return "https://urlhaus.abuse.ch/browse.php?search=" + sha
+		}
+	case "mb-api.abuse.ch":
+		if sha256 = strings.ToLower(sha256); validSHA256(sha256) {
+			return "https://bazaar.abuse.ch/sample/" + sha256 + "/"
+		}
+	default:
+	}
+	return raw
 }
