@@ -979,3 +979,19 @@ func TestFeedRowFromStoreUsesCutoff(t *testing.T) {
 		t.Errorf("Conf = %d, want 80 (at cutoff 500)", row.Conf)
 	}
 }
+
+// TestReason checks a row's line of why: begun with a capital unless its
+// first word is spelled its own way, and empty, not U+FFFD, when there is none.
+func TestReason(t *testing.T) {
+	for _, tt := range []struct{ why, blurb, want string }{
+		{"", "", ""},
+		{"steals tokens", "", "Steals tokens"},
+		{"", "iOS stealer", "iOS stealer"},
+		{"npm.pkg drops a binary", "", "npm.pkg drops a binary"},
+		{"éclair loader", "", "Éclair loader"},
+	} {
+		if got := (feedRow{Why: tt.why, Blurb: tt.blurb}).Reason(); got != tt.want {
+			t.Errorf("Reason(%q, %q) = %q, want %q", tt.why, tt.blurb, got, tt.want)
+		}
+	}
+}

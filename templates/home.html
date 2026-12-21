@@ -1,13 +1,14 @@
-{{- /* One preview row, in the grammar of the lists it previews: when, name,
-       status mark, a thread's chip, where from, why, and the whole hash. A
-       thread's chip leads to the thread on its own log. Dot is a falloutRow. */ -}}
+{{- /* One preview row, in the grammar of the lists it previews, narrowed to
+       a column: the name line holds only name, version, mark and tag; a 1st
+       leads the reason, and a thread's count follows its hash, leading to the
+       thread on its own log. Dot is a falloutRow. */ -}}
 {{define "homerow"}}
                 <li class="row{{if .Fresh}} is-fresh{{end}}">
                     <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
-                    <span class="row-name">{{template "rowname" .}}{{if .Chip}}<a class="thread-chip" href="{{.ChipURL}}" title="{{.ChipTitle}}">{{.Chip}}</a>{{else if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}</span>
-                    <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span>
+                    <span class="row-name">{{template "rowlink" .}}{{if not .FirstSeenHere}}{{template "rowmark" .}}{{end}}</span>
+                    <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{if .FirstSeenHere}}{{template "firstseen" .}}{{end}}{{template "rowdesc" .}}</span>
                     <span class="row-eco">{{template "rowbadge" .}}</span>
-                    <span class="row-hashes"><span class="row-hash"><button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button></span></span>
+                    <span class="row-hashes"><span class="row-hash"><button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{if .Chip}}<a class="file-chip-more" href="{{.ChipURL}}" title="{{.ChipTitle}}">{{.Chip}}</a>{{else if .Artifacts}}<span class="file-chip-more">{{len .Artifacts}} files</span>{{end}}</span></span>
                 </li>
 {{end}}
 <!DOCTYPE html>
@@ -62,9 +63,15 @@
         .feed-head .link { font-size: 13px; white-space: nowrap; }
         .feed-head p { min-width: 0; margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
         /* A column is too narrow for a line a row: the reason and the hash
-           sit under the name, as the lists themselves do on a phone. */
-        .previews .row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "t n e" ". d d" ". h h"; column-gap: 14px; }
-        a.thread-chip:hover { border-color: var(--blue); background: #f5f8ff; color: var(--blue); }
+           sit under the name, as the lists themselves do on a phone. The rows
+           share one grid, so the time column is as wide as its widest time
+           ("4m", "Dec 14") and no wider. A version past a few characters (a
+           Go pseudo-version) gives way to the name; a thread's count wraps
+           under the hash before the hash wraps. */
+        .previews .list { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 12px; }
+        .previews .row { grid-column: 1 / -1; grid-template-columns: subgrid; grid-template-areas: "t n e" ". d d" ". h h"; column-gap: 12px; }
+        .previews .row-ver { max-width: 10ch; }
+        .previews .row-hash { flex-wrap: wrap; }
         @media (max-width: 760px) {
             .page { gap: 44px; padding-top: 28px; }
         }

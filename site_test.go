@@ -245,6 +245,12 @@ func TestListRow(t *testing.T) {
 		t.Errorf("a long name must split into a head and a kept tail:\n%s", long)
 	}
 
+	// A Go module goes by its owner and repository; the title keeps the host.
+	mod := render(feedRow{SHA256: testSHARow, Package: "github.com/corvus-gateway/spoor", Version: "v0.1.4"})
+	if !strings.Contains(mod, `title="github.com/corvus-gateway/spoor v0.1.4"><span class="nm">corvus-gateway/spoor</span></a><span class="row-ver">v0.1.4</span>`) {
+		t.Errorf("a Go module must drop its github.com/:\n%s", mod)
+	}
+
 	// A nameless row goes by its short hash, in the same type as a name.
 	nameless := render(feedRow{SHA256: testSHARow, SHA256Short: shortSHA(testSHARow), Filename: testSHARow, Classification: "hostile", Corroborated: true})
 	if !strings.Contains(nameless, `<span class="row-name"><a class="file-link" href="/`+testSHARow+`">`+shortSHA(testSHARow)+`…</a>`) {
@@ -417,9 +423,9 @@ func TestHomePreviews(t *testing.T) {
 		`<p>Recently discovered malware across the Internet.</p>`,
 		`<a class="link" href="/malware">All</a>`,
 		`<a class="file-link" href="/` + strings.Repeat("a", 64) + `"`,
-		// The chip leads to the thread on its log; the row shows its whole hash.
-		`<a class="thread-chip" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
-		`aria-label="Copy ` + strings.Repeat("a", 64) + `">`,
+		// The row shows its whole hash, and the thread's count after it leads
+		// to the thread on its log.
+		`aria-label="Copy ` + strings.Repeat("a", 64) + `">` + strings.Repeat("a", 64) + `</button><a class="file-chip-more" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
 		`title="2026-12-19 04:42 UTC"`,
 		`<div class="empty">Nothing yet.</div>`,
 	} {
@@ -628,6 +634,11 @@ func TestReviewMarks(t *testing.T) {
 				got := b.String()
 				if tc.want != "" && !strings.Contains(got, tc.want) {
 					t.Errorf("%s row: missing %q in\n%s", tc.name, tc.want, got)
+				}
+				// A preview's column is narrow: its 1st leads the reason, leaving
+				// the name line to the name.
+				if def == "homerow" && tc.want == `class="first-badge"` && strings.Index(got, `class="first-badge"`) < strings.Index(got, `<span class="row-desc"`) {
+					t.Errorf("%s row: 1st must lead the reason in\n%s", tc.name, got)
 				}
 				for _, not := range tc.nots {
 					if strings.Contains(got, not) {

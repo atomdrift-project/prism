@@ -180,9 +180,11 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .firsts[aria-current] { color: var(--ink); font-weight: 500; }
         /* The list. A row is a line: when, what, why, where from, and the
            file's whole hash under its name. Nothing wraps; what does not fit
-           gives way to an ellipsis, and the hash never leaves its column. */
+           gives way to an ellipsis, and the hash never leaves its column.
+           The name has half the line: a name is cut in the middle, a reason
+           only at its end, so the reason gives way first. */
         .list { margin: 0; padding: 0; list-style: none; }
-        .row { display: grid; grid-template-columns: 44px minmax(0, max(34%, 372px)) minmax(0, 1fr) auto; grid-template-areas: "t n d e" ". h . ."; align-items: center; column-gap: 16px; row-gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+        .row { display: grid; grid-template-columns: 44px minmax(0, max(50%, 372px)) minmax(0, 1fr) auto; grid-template-areas: "t n d e" ". h . ."; align-items: center; column-gap: 16px; row-gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
         .row-when { grid-area: t; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
         .row.is-fresh > .row-when { color: var(--ink); font-weight: 600; }
         .row-name { grid-area: n; min-width: 0; display: flex; align-items: center; gap: 8px; }
@@ -325,8 +327,9 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
        page's. Dot is a feedRow, or something that embeds one. rowname is the
        link to the file's page, its version in grey beside it, and its one
        status mark; a file with no name goes by its short hash, so every row
-       reads alike. */ -}}
-{{define "rowname"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .Lead}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{with .Ver}}<span class="row-ver">{{.}}</span>{{end}}{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{template "rowmark" .}}{{end}}
+       reads alike. rowlink is rowname without the mark. */ -}}
+{{define "rowname"}}{{template "rowlink" .}}{{template "rowmark" .}}{{end}}
+{{define "rowlink"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .Lead}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{with .Ver}}<span class="row-ver">{{.}}</span>{{end}}{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{end}}
 {{- /* Every hash of the row, whole: one file's copies on a click, a
        release's several each lead to their own page. */ -}}
 {{define "rowhashes"}}
