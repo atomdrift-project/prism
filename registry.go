@@ -62,7 +62,9 @@ type provenanceFacts struct {
 		OriginalURL string `json:"original_url"`
 	} `json:"fetch"`
 	Registry struct {
-		Record registryInfo `json:"record"`
+		Format string          `json:"format"`
+		Raw    json.RawMessage `json:"raw"`
+		Record registryInfo    `json:"record"`
 	} `json:"registry"`
 }
 

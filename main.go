@@ -1365,9 +1365,7 @@ func splitName(name string) nameParts {
 
 // Lead is the row's name without its version, which Ver sets beside it in
 // grey: "lodash" of "lodash 4.17.21". A page's Label, and a file that goes by
-// its filename, are whole names. A Go module drops its "github.com/", which
-// most of them share: the owner and repository are what tell them apart, and
-// the link's title keeps the whole name.
+// its filename, are whole names.
 //
 //nolint:gocritic // value receiver required by html/template, as above
 func (r feedRow) Lead() nameParts {
@@ -1375,8 +1373,13 @@ func (r feedRow) Lead() nameParts {
 	if v := r.Ver(); v != "" {
 		name = strings.TrimSuffix(name, " "+v)
 	}
-	return splitName(strings.TrimPrefix(name, "github.com/"))
+	return splitName(listName(name))
 }
+
+// listName is a name as a list sets it. A Go module drops its "github.com/",
+// which most of them share: the owner and repository are what tell them
+// apart, and the link's title keeps the whole name.
+func listName(name string) string { return strings.TrimPrefix(name, "github.com/") }
 
 // Ver is the version Name ends in, "" when it ends in none.
 //

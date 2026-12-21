@@ -305,23 +305,29 @@ func (r falloutRow) Hashes() int {
 	return n
 }
 
-// threadGroup is one name's catches in a thread, newest first. Name is empty
-// in a thread of one name, which the thread's own row already states, and for
-// a catch with no name, which goes by its short hash. Lone marks a name with
-// one catch and no version: the name is the link, as nothing else tells the
-// catch apart that its whole hash beside it does not.
+// threadGroup is one name's catches in an open thread, its newest version
+// first. Name is what the thread calls it, on the line of its first catch:
+// empty for the thread's own package, which the thread's row already names,
+// and a short hash for a file with no name. Title is the name in full.
+// Linked marks a name with one catch and no version: the name is that
+// catch's link. At and Date are when its newest catch was seen.
 type threadGroup struct {
 	Name    string
+	Title   string
+	Date    string
+	At      time.Time
 	Members []feedRow
-	Lone    bool
+	Linked  bool
 }
 
-// Groups lists a thread's catches as the page sets them out, one a line: a
-// thread of one name as it stands, a thread of lookalikes gathered by name,
-// each name once, at its newest catch, with its versions beside it.
+// Groups lists a thread's catches as the page sets them out, one a line and
+// gathered by name: the thread's own package first, then each lookalike at
+// its newest catch. A member's Label is the version that tells it apart from
+// its name's others, empty when it has none.
 //
 //nolint:gocritic // a value receiver, as on IsThread
 func (r falloutRow) Groups() []threadGroup {
+	own := catchName(&r.feedRow)
 	var groups []threadGroup
 	at := make(map[string]int, len(r.Members))
 	for i := range r.Members {
@@ -331,19 +337,26 @@ func (r falloutRow) Groups() []threadGroup {
 		if !seen {
 			g = len(groups)
 			at[key] = g
-			groups = append(groups, threadGroup{Name: threadMemberName(&m)})
+			group := threadGroup{Date: m.AnalyzedDate, At: m.AnalyzedAt}
+			if name := threadMemberName(&m); key != own && name != "" {
+				group.Name, group.Title = listName(name), name
+			} else if key != own {
+				group.Name, group.Title = m.SHA256Short+"…", m.SHA256
+			}
+			groups = append(groups, group)
 		}
-		// Beside its name, a catch is told apart by its version.
-		m.Label = cmp.Or(memberVersion(&m), m.SHA256Short)
+		m.Label = memberVersion(&m)
 		groups[g].Members = append(groups[g].Members, m)
-	}
-	if len(groups) == 1 {
-		return []threadGroup{{Members: r.Members}}
 	}
 	for i := range groups {
 		g := &groups[i]
-		g.Lone = g.Name != "" && len(g.Members) == 1 && memberVersion(&g.Members[0]) == ""
+		g.Linked = g.Name != "" && len(g.Members) == 1 && g.Members[0].Label == ""
+		// Releases published in one hour are in no order by time; by version
+		// they are. The sort is stable, so catches with no version stay
+		// newest first.
+		slices.SortStableFunc(g.Members, func(a, b feedRow) int { return compareVersions(b.Label, a.Label) })
 	}
+	slices.SortStableFunc(groups, func(a, b threadGroup) int { return cmp.Compare(min(len(a.Name), 1), min(len(b.Name), 1)) })
 	return groups
 }
 

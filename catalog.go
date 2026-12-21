@@ -619,7 +619,13 @@ func storedResultFromSample(s *store.Sample, filename string, env []byte) stored
 	res.RegistryTitle, res.RegistryDesc = res.Registry.Title, res.Registry.Description
 	res.RegistryDownloads = int64(res.Registry.DownloadsTotal)
 	res.FeedURL, res.OriginalURL = webURL(prov.Feed.URL), webURL(prov.Fetch.OriginalURL)
-	res.FeedFacts = readFeedFacts(prov.Feed.Format, prov.Feed.Raw)
+	// A corpus's record of a sample is its registry record when a claim from
+	// elsewhere asked forager for it (the claim is the feed record), and its
+	// feed record when the corpus's own listing found it.
+	res.FeedFacts = readFeedFacts(prov.Registry.Format, prov.Registry.Raw)
+	if res.FeedFacts.Title == "" {
+		res.FeedFacts = readFeedFacts(prov.Feed.Format, prov.Feed.Raw)
+	}
 	return res
 }
 

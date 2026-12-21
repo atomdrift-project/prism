@@ -2,8 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/atomdrift-project/hopper/store"
 )
 
 // rowValues maps each row that has a value to it.
@@ -109,5 +113,24 @@ func TestCapList(t *testing.T) {
 	}
 	if got := capList(items[:2]); got != "a, b" {
 		t.Errorf("capList = %q", got)
+	}
+}
+
+// A sample a claim from elsewhere asked forager for keeps the corpus's record
+// as its registry record; the facts come from there, the "Via" link from the
+// claim. One its corpus's own listing found keeps that record as its feed.
+func TestCorpusFactsFromEitherSlot(t *testing.T) {
+	const triage = `{"format":"triage.v1","url":"https://tria.ge/260729-abcdefghij",` +
+		`"raw":{"summary":{"score":10,"target":"payload.exe"},"overview":{"analysis":{"family":["asyncrat"]}}}}`
+	cited := storedResultFromSample(&store.Sample{Provenance: []byte(`{"feed":{"format":"hopper.sighting.v1",` +
+		`"url":"https://www.virustotal.com/gui/file/x","raw":{"source":"safedep"}},"registry":` + triage + `}`)}, "payload.exe", nil)
+	listed := storedResultFromSample(&store.Sample{Provenance: []byte(`{"feed":` + triage + `}`)}, "payload.exe", nil)
+	for name, res := range map[string]storedResult{"cited": cited, "listed": listed} {
+		if res.FeedFacts.Title != "tria.ge" || !strings.Contains(strings.Join(slices.Collect(maps.Values(rowValues(res.FeedFacts.Rows))), " "), "asyncrat") {
+			t.Errorf("%s: facts = %+v", name, res.FeedFacts)
+		}
+	}
+	if cited.FeedURL != "https://www.virustotal.com/gui/file/x" {
+		t.Errorf("cited: via = %q, want the claim's", cited.FeedURL)
 	}
 }

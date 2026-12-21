@@ -178,13 +178,14 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .firsts::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--toxic); box-shadow: inset 0 0 0 1px var(--toxic-muted); }
         .firsts:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         .firsts[aria-current] { color: var(--ink); font-weight: 500; }
-        /* The list. A row is a line: when, what, why, where from, and the
-           file's whole hash under its name. Nothing wraps; what does not fit
-           gives way to an ellipsis, and the hash never leaves its column.
-           The name has half the line: a name is cut in the middle, a reason
-           only at its end, so the reason gives way first. */
+        /* The list. A row is a line on three edges: when, then two equal
+           halves, what and why, with where it came from at the end of the
+           second and the file's whole hash under its name. Nothing wraps;
+           what does not fit gives way to an ellipsis, and the hash never
+           leaves its half. An open thread sets its catches on the same edges. */
         .list { margin: 0; padding: 0; list-style: none; }
-        .row { display: grid; grid-template-columns: 44px minmax(0, max(50%, 372px)) minmax(0, 1fr) auto; grid-template-areas: "t n d e" ". h . ."; align-items: center; column-gap: 16px; row-gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+        .row { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "t n d" ". h ."; align-items: center; column-gap: 16px; row-gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+        .row-side { grid-area: d; min-width: 0; display: flex; align-items: center; gap: 12px; }
         .row-when { grid-area: t; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
         .row.is-fresh > .row-when { color: var(--ink); font-weight: 600; }
         .row-name { grid-area: n; min-width: 0; display: flex; align-items: center; gap: 8px; }
@@ -196,6 +197,8 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .nm-tail { flex: none; white-space: pre; }
         .row-ver { flex: 0 999 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); white-space: nowrap; }
         .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+        /* Seen here first, said small: the square of the "first discoveries" count. */
+        .first-mark { display: block; width: 8px; height: 8px; border-radius: 2px; background: var(--toxic); box-shadow: inset 0 0 0 1px var(--toxic-muted); }
         .first-badge { flex: none; display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; white-space: nowrap; }
         /* A long version gives way before the codes do; past five or so they are
            cut short, and the title has them all. */
@@ -210,7 +213,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .file-chip-more, .installs { flex: none; font-family: var(--mono); font-size: 9px; line-height: 13px; color: var(--ink-soft); white-space: nowrap; }
         a.file-chip-more { color: var(--blue); }
         a.file-chip-more:hover { text-decoration: underline; text-underline-offset: 2px; }
-        .row-desc { grid-area: d; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; font-size: 13px; color: var(--ink-mid); white-space: nowrap; }
+        .row-desc { grid-area: d; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; font-size: 13px; color: var(--ink-mid); white-space: nowrap; }
         .row:hover > .row-desc { color: var(--ink); }
         .row-desc .why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         /* Traits read as a sentence, not as chips. A linked one is a dependency. */
@@ -223,7 +226,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         /* Where a file came from: its marketplace, in its ecosystem's colour,
            so one ecosystem's marketplaces read as one hue down a list. A
            linked tag narrows the list to what it names. */
-        .row-eco { grid-area: e; min-width: 0; text-align: right; white-space: nowrap; }
+        .row-eco { grid-area: e; flex: none; min-width: 0; text-align: right; white-space: nowrap; }
         .eco-badge { display: inline-block; max-width: 100%; height: 17px; padding: 0 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; font-size: 11.5px; font-weight: 500; line-height: 17px; white-space: nowrap; color: var(--eco, #52525b); background: var(--eco-bg, #f5f5f5); }
         a.eco-badge:hover { color: var(--eco, #52525b); box-shadow: inset 0 0 0 1px currentColor; }
         .eco-red { --eco: #991b1b; --eco-bg: #fdecec; }
@@ -259,6 +262,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
            under the name, and the hash wraps before it is cut. */
         @media (max-width: 760px) {
             .row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "t n e" ". d d" ". h h"; }
+            .row-side { display: contents; }
             /* Name, codes and thread chip do not fit one line. */
             .row-name:has(> .sighted ~ .thread-chip) { flex-wrap: wrap; row-gap: 2px; }
             .bar-side { margin-left: 0; }
@@ -351,8 +355,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                     <li class="row{{if .Fresh}} is-fresh{{end}}">
                         <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
                         <span class="row-name">{{template "rowname" .}}</span>
-                        <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span>
-                        <span class="row-eco">{{template "rowbadge" .}}</span>
+                        <span class="row-side"><span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span><span class="row-eco">{{template "rowbadge" .}}</span></span>
                         {{- template "rowhashes" .}}
                     </li>
 {{end}}
