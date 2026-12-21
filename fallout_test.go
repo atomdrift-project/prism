@@ -141,11 +141,8 @@ func TestBuildFalloutViewThreads(t *testing.T) {
 		t.Errorf("thread exemplar = %q, want the top-downloaded squat-c", thread.Package)
 	}
 	// The row is its exemplar, named without a version; the chip counts the rest.
-	if thread.Name() != "squat-c" || thread.Chip != "+3 lookalikes" {
-		t.Errorf("thread = %q %q, want %q %q", thread.Name(), thread.Chip, "squat-c", "+3 lookalikes")
-	}
-	if thread.Since != "" {
-		t.Errorf("a thread of one day says since %q", thread.Since)
+	if thread.Name() != "squat-c" || thread.Chip != "+3" {
+		t.Errorf("thread = %q %q, want %q %q", thread.Name(), thread.Chip, "squat-c", "+3")
 	}
 	if single := today.Rows[1]; single.Ecosystem != "aur" || single.IsThread() {
 		t.Errorf("second row must be the aur single, got %q (thread=%v)", single.Ecosystem, single.IsThread())
@@ -631,8 +628,8 @@ func TestFalloutThreadHeading(t *testing.T) {
 		mk(3, "gs-uitk-date-utils", "9.999.999", "O(Eu)H(CmDb)", time.Hour),
 	}
 	threads = threadRows(multiPURL, nil, nil, len(multiPURL))
-	if len(threads) != 1 || threads[0].Name() != "gs-uitk-array-utils" || threads[0].Chip != "+2 lookalikes" {
-		t.Fatalf("multi-PURL thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "gs-uitk-array-utils", "+2 lookalikes")
+	if len(threads) != 1 || threads[0].Name() != "gs-uitk-array-utils" || threads[0].Chip != "+2" {
+		t.Fatalf("multi-PURL thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "gs-uitk-array-utils", "+2")
 	}
 	// Among several packages a member keeps its whole name.
 	if got := threads[0].Members[0].Name(); got != "gs-uitk-date-utils 9.999.999" {
@@ -734,9 +731,8 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	rows := []falloutRow{{
 		feedRow:   thread,
 		Members:   []feedRow{thread, member},
-		Chip:      "+22 lookalikes",
+		Chip:      "+22",
 		ChipTitle: "23 catches under 23 names that behave alike",
-		Since:     "since Mon",
 		Hunt:      "/firehose?mol=O%28CCa%29",
 		HeatClass: "heat-2",
 		Ribbon:    "biggest blast radius",
@@ -793,8 +789,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		// linked name, then the chip that counts what it folds. It starts open:
 		// what a reader needs is not kept behind another click.
 		`<details class="thread" open>`,
-		`<span class="thread-chip" title="23 catches under 23 names that behave alike">&#43;22 lookalikes</span>`,
-		`<span class="thread-since">since Mon</span>`,
+		`<span class="thread-chip" title="23 catches under 23 names that behave alike">&#43;22</span>`,
 		// It lists every catch with its whole hash, lookalikes gathered under
 		// their package's name, offers the search for its shape, and copies
 		// the lot.

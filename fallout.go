@@ -272,15 +272,12 @@ type falloutRow struct {
 	Ribbon    string
 	RibbonTip string
 	// Chip counts what a thread folds, beside its name ("9 versions",
-	// "+4 lookalikes"), and ChipTitle spells that out (threadChip).
+	// "+4"), and ChipTitle spells that out (threadChip).
 	Chip      string
 	ChipTitle string
 	// ChipURL is the thread on its own log, for a page that shows the row
 	// without its catches: the home page.
 	ChipURL string
-	// Since names the day a thread began when it is not the day it sits
-	// under: "since Fri".
-	Since string
 	// Hunt is the search for every file of the exemplar's malecule shape,
 	// offered inside an opened thread; empty when it has no shape.
 	Hunt string
@@ -1344,7 +1341,7 @@ func newThread(members []feedRow, heat func(*feedRow) float64) falloutRow {
 	case n > 1:
 		ex = threadExemplar(members, heat)
 		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
-		row.Chip = fmt.Sprintf("+%d %s", n-1, pluralWord(n-1, "lookalike", "lookalikes"))
+		row.Chip = fmt.Sprintf("+%d", n-1)
 		row.ChipTitle = fmt.Sprintf("%d catches under %d names that behave alike", len(members), n)
 	case hasSamePURLVersions(members):
 		row.Chip = plural(len(members), "version", "versions")
@@ -1570,10 +1567,8 @@ func normalizeFalloutIdentity(r *feedRow) {
 }
 
 // decorateFalloutRows applies the presentation layer to a finished day band:
-// identity cleanup, decay classes, trimmed chips, the day a thread began, and
-// the day's ribbons.
+// identity cleanup, decay classes, trimmed chips, and the day's ribbons.
 func decorateFalloutRows(rows []falloutRow, now time.Time) {
-	loc := now.Location()
 	for i := range rows {
 		row := &rows[i]
 		normalizeFalloutIdentity(&row.feedRow)
@@ -1584,19 +1579,6 @@ func decorateFalloutRows(rows []falloutRow, now time.Time) {
 		}
 		if len(row.TopTraits) > 2 {
 			row.TopTraits = row.TopTraits[:2]
-		}
-		if !row.IsThread() {
-			continue
-		}
-		// Members are newest first, so the last is where the thread began. A
-		// weekday names a day of the past week; an older one needs its date.
-		began, newest := row.Members[len(row.Members)-1].AnalyzedAt.In(loc), row.AnalyzedAt.In(loc)
-		switch {
-		case began.Format("2006-01-02") == newest.Format("2006-01-02"):
-		case newest.Sub(began) < 6*24*time.Hour:
-			row.Since = "since " + began.Format("Mon")
-		default:
-			row.Since = "since " + began.Format("Jan 2")
 		}
 	}
 	// Ribbons go to singles only (threads already stand out) and at most one

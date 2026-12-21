@@ -10,7 +10,7 @@
                     <details class="thread" open>
                         <summary class="row{{if .Fresh}} is-fresh{{end}}">
                             <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}</span>
-                            <span class="row-name">{{template "rowname" .}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span>{{with .Since}}<span class="thread-since">{{.}}</span>{{end}}</span>
+                            <span class="row-name">{{template "rowname" .}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span></span>
                             <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span>
                             <span class="row-eco">{{template "rowbadge" .}}</span>
                         </summary>

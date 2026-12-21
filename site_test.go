@@ -393,7 +393,7 @@ func TestHomePreviews(t *testing.T) {
 			SHA256: strings.Repeat("a", 64), Package: "aibcmedia/aibc", Ecosystem: "vscode",
 			Why: "patches another extension's webview", AnalyzedAt: seen, AnalyzedDate: "7h ago",
 		},
-		Chip: "6 versions", ChipTitle: "Versions of vscode/aibcmedia/aibc", Since: "since Thu",
+		Chip: "6 versions", ChipTitle: "Versions of vscode/aibcmedia/aibc",
 		ChipURL: "/fallout#t-" + strings.Repeat("a", 64),
 	}
 	var sb strings.Builder
@@ -419,7 +419,6 @@ func TestHomePreviews(t *testing.T) {
 		`<a class="file-link" href="/` + strings.Repeat("a", 64) + `"`,
 		// The chip leads to the thread on its log; the row shows its whole hash.
 		`<a class="thread-chip" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
-		`<span class="thread-since">since Thu</span>`,
 		`aria-label="Copy ` + strings.Repeat("a", 64) + `">`,
 		`title="2026-12-19 04:42 UTC"`,
 		`<div class="empty">Nothing yet.</div>`,

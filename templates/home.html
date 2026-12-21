@@ -4,7 +4,7 @@
 {{define "homerow"}}
                 <li class="row{{if .Fresh}} is-fresh{{end}}">
                     <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
-                    <span class="row-name">{{template "rowname" .}}{{if .Chip}}<a class="thread-chip" href="{{.ChipURL}}" title="{{.ChipTitle}}">{{.Chip}}</a>{{with .Since}}<span class="thread-since">{{.}}</span>{{end}}{{else if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}</span>
+                    <span class="row-name">{{template "rowname" .}}{{if .Chip}}<a class="thread-chip" href="{{.ChipURL}}" title="{{.ChipTitle}}">{{.Chip}}</a>{{else if .Artifacts}}<span class="siblings">{{len .Artifacts}} files</span>{{end}}</span>
                     <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span>
                     <span class="row-eco">{{template "rowbadge" .}}</span>
                     <span class="row-hashes"><span class="row-hash"><button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button></span></span>

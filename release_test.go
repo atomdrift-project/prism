@@ -226,7 +226,7 @@ func TestFalloutFoldsReleasesAndThreadsSamePackage(t *testing.T) {
 		t.Fatalf("days = %d, want 2", len(view.Days))
 	}
 	// The week is threaded whole: asyn-scan's release today and its three of
-	// yesterday are one thread, under today, that says when it began. A day at
+	// yesterday are one thread, under today. A day at
 	// a time, they were a single today and a wave yesterday.
 	today := view.Days[0]
 	if today.Count != 4 || len(today.Rows) != 1 || today.Summary != "1 package · 4 catches" {
@@ -235,10 +235,6 @@ func TestFalloutFoldsReleasesAndThreadsSamePackage(t *testing.T) {
 	asyn := today.Rows[0]
 	if !asyn.IsThread() || asyn.Name() != "asyn-scan" || asyn.Chip != "4 versions" || asyn.ChipTitle != "Versions of pkg:pypi/asyn-scan" {
 		t.Errorf("today's thread = %q %q (%q), want asyn-scan, 4 versions", asyn.Name(), asyn.Chip, asyn.ChipTitle)
-	}
-	// falloutTestNow is a Tuesday.
-	if asyn.Since != "since Mon" {
-		t.Errorf("Since = %q, want %q", asyn.Since, "since Mon")
 	}
 	// Opened, it lists every file of every version: four releases of two.
 	if newest := asyn.Members[0]; newest.Version != "1.4.3" || len(newest.Artifacts) != 2 || asyn.Hashes() != 8 {
@@ -249,8 +245,8 @@ func TestFalloutFoldsReleasesAndThreadsSamePackage(t *testing.T) {
 	if yesterday.Count != 3 || len(yesterday.Rows) != 1 {
 		t.Fatalf("yesterday = count %d, %d rows; want 3, 1", yesterday.Count, len(yesterday.Rows))
 	}
-	if w := yesterday.Rows[0]; !w.IsThread() || w.Name() != "leonardo-baileys" || w.Chip != "3 versions" || w.Since != "" {
-		t.Errorf("yesterday's thread = %q %q since %q, want leonardo-baileys, 3 versions, begun that day", w.Name(), w.Chip, w.Since)
+	if w := yesterday.Rows[0]; !w.IsThread() || w.Name() != "leonardo-baileys" || w.Chip != "3 versions" {
+		t.Errorf("yesterday's thread = %q %q, want leonardo-baileys, 3 versions", w.Name(), w.Chip)
 	}
 }
 
@@ -430,8 +426,8 @@ func TestFalloutFoldedReleaseJoinsShapeThreadViaSiblingShape(t *testing.T) {
 	if len(day.Rows) != 1 || !day.Rows[0].IsThread() || len(day.Rows[0].Members) != 3 {
 		t.Fatalf("got rows=%d members=%d, want 1 thread of 3", len(day.Rows), len(day.Rows[0].Members))
 	}
-	if day.Rows[0].Chip != "+2 lookalikes" || day.Rows[0].ChipTitle != "3 catches under 3 names that behave alike" {
-		t.Errorf("Chip=%q (%q), want +2 lookalikes", day.Rows[0].Chip, day.Rows[0].ChipTitle)
+	if day.Rows[0].Chip != "+2" || day.Rows[0].ChipTitle != "3 catches under 3 names that behave alike" {
+		t.Errorf("Chip=%q (%q), want +2", day.Rows[0].Chip, day.Rows[0].ChipTitle)
 	}
 	foundFolded := false
 	for _, m := range day.Rows[0].Members {
@@ -493,8 +489,8 @@ func TestFalloutSamePURLMergesThreadsAndSingles(t *testing.T) {
 		t.Fatalf("got rows=%d members=%d, want 1 merged thread of 7", len(day.Rows), len(day.Rows[0].Members))
 	}
 	// Seven catches of three packages: the chip counts the other two.
-	if day.Rows[0].Chip != "+2 lookalikes" || day.Summary != "3 packages · 7 catches" {
-		t.Errorf("Chip = %q, day %q; want +2 lookalikes, 3 packages · 7 catches", day.Rows[0].Chip, day.Summary)
+	if day.Rows[0].Chip != "+2" || day.Summary != "3 packages · 7 catches" {
+		t.Errorf("Chip = %q, day %q; want +2, 3 packages · 7 catches", day.Rows[0].Chip, day.Summary)
 	}
 
 	// Verify input-order stability across shuffles.
