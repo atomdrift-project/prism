@@ -790,11 +790,11 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		// what a reader needs is not kept behind another click.
 		`<details class="thread" open>`,
 		`<span class="thread-chip" title="23 catches under 23 names that behave alike">&#43;22</span>`,
-		// It lists every catch with its whole hash, lookalikes gathered under
-		// their package's name, offers the search for its shape, and copies
-		// the lot.
+		// It lists every catch with its whole hash, a lookalike with no
+		// version by its name, which is its link; offers the search for its
+		// shape, and copies the lot.
 		`<li class="row member">`,
-		`<span class="member-pkg" title="solana-web3-utilz">solana-web3-utilz</span>`,
+		`<span class="row-name"><a class="file-link" href="/` + testSHARow + `" title="solana-web3-utilz"><span class="nm">solana-web3-utilz</span></a>`,
 		`aria-label="Copy ` + testSHARow + `">` + testSHARow + `</button>`,
 		`<a class="hunt" href="/firehose?mol=O%28CCa%29" title="Search every indexed file for this malecule shape">Similar files</a>`,
 		`<button type="button" class="copy-hashes" hidden>Copy 2 hashes</button>`,
@@ -1413,6 +1413,50 @@ func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
 		got := fingerprint(falloutTestView(perm, falloutTestNow, ""))
 		if got != want {
 			t.Fatalf("trial %d produced different fallout order:\n got: %s\nwant: %s", trial, got, want)
+		}
+	}
+}
+
+// TestThreadGroups checks how an open thread of lookalikes names its catches,
+// each told apart once: a versioned name once over its versions, a name with
+// one catch and no version as the link itself, a name with several by short
+// hash, and a nameless catch by its short hash alone.
+func TestThreadGroups(t *testing.T) {
+	row := func(sha, pkg, ver string) feedRow {
+		return feedRow{SHA256: sha, SHA256Short: sha[:12], Filename: pkg, Version: ver}
+	}
+	a, b, c, d, e, f := shaN(0), shaN(1), shaN(2), shaN(3), shaN(4), shaN(5)
+	thread := falloutRow{Members: []feedRow{
+		row(a, "evil-pkg", "1.0.1"),
+		row(b, "evil-pkg", "1.0.0"),
+		row(c, "AsyncClient-"+c[:7]+".exe", c[:7]), // a "version" that is only its hash
+		row(d, "dropper.exe", ""),
+		row(e, "dropper.exe", ""),
+		row(f, f, ""), // named by its hash: no name at all
+	}}
+	type want struct {
+		name   string
+		lone   bool
+		labels []string
+	}
+	wants := []want{
+		{"evil-pkg", false, []string{"1.0.1", "1.0.0"}},
+		{"AsyncClient-" + c[:7] + ".exe", true, []string{c[:12]}},
+		{"dropper.exe", false, []string{d[:12], e[:12]}},
+		{"", false, []string{f[:12]}},
+	}
+	got := thread.Groups()
+	if len(got) != len(wants) {
+		t.Fatalf("Groups() = %d groups, want %d: %+v", len(got), len(wants), got)
+	}
+	for i, w := range wants {
+		g := got[i]
+		var labels []string
+		for j := range g.Members {
+			labels = append(labels, g.Members[j].Label)
+		}
+		if g.Name != w.name || g.Lone != w.lone || !slices.Equal(labels, w.labels) {
+			t.Errorf("group %d = {%q lone=%v %v}, want {%q lone=%v %v}", i, g.Name, g.Lone, labels, w.name, w.lone, w.labels)
 		}
 	}
 }

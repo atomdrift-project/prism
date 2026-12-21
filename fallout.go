@@ -306,10 +306,14 @@ func (r falloutRow) Hashes() int {
 }
 
 // threadGroup is one name's catches in a thread, newest first. Name is empty
-// in a thread of one name, which the thread's own row already states.
+// in a thread of one name, which the thread's own row already states, and for
+// a catch with no name, which goes by its short hash. Lone marks a name with
+// one catch and no version: the name is the link, as nothing else tells the
+// catch apart that its whole hash beside it does not.
 type threadGroup struct {
 	Name    string
 	Members []feedRow
+	Lone    bool
 }
 
 // Groups lists a thread's catches as the page sets them out, one a line: a
@@ -327,16 +331,31 @@ func (r falloutRow) Groups() []threadGroup {
 		if !seen {
 			g = len(groups)
 			at[key] = g
-			groups = append(groups, threadGroup{Name: cmp.Or(threadMemberName(&m), m.SHA256Short)})
+			groups = append(groups, threadGroup{Name: threadMemberName(&m)})
 		}
 		// Beside its name, a catch is told apart by its version.
-		m.Label = cmp.Or(m.Version, m.SHA256Short)
+		m.Label = cmp.Or(memberVersion(&m), m.SHA256Short)
 		groups[g].Members = append(groups[g].Members, m)
 	}
 	if len(groups) == 1 {
 		return []threadGroup{{Members: r.Members}}
 	}
+	for i := range groups {
+		g := &groups[i]
+		g.Lone = g.Name != "" && len(g.Members) == 1 && memberVersion(&g.Members[0]) == ""
+	}
 	return groups
+}
+
+// memberVersion is the version that tells a catch apart from its name's
+// others: "" when it is only the start of the file's own hash, as a version
+// read off "AsyncClient-a38e6b4.exe" is, since the whole hash is beside it.
+func memberVersion(r *feedRow) string {
+	v := strings.ToLower(r.Version)
+	if len(v) >= 7 && strings.HasPrefix(r.SHA256, v) {
+		return ""
+	}
+	return r.Version
 }
 
 // falloutDay is one day band of the log.
