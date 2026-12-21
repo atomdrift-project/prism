@@ -5,12 +5,11 @@ import (
 	"strconv"
 )
 
-// sensitivity is the reader's level bar on Fallout and Malware: the loosest
-// atomscan level a catch may fire at when nothing else vouches for it.
-// Levels run lower-is-stricter, so a higher sensitivity shows more. Every
-// level up to CriticalLevel is hostile, so each setting is a filter over
-// rows already read, never a query of its own: all of them share one cache
-// entry.
+// sensitivity is the reader's 0–9 model-relative preset on Fallout and Malware,
+// matching scan/beamline's level=0..9: 5 is 1× each file's model hostile
+// cutoff, stepping down by halves toward 0 and up by doublings toward 9. Each
+// setting is a filter over rows already read, never a query of its own, so all
+// of them share one cache entry.
 type sensitivity int
 
 const (
@@ -19,9 +18,15 @@ const (
 	sensDefault sensitivity = 5
 )
 
-// accusedSlack is how much looser Fallout's bar is for a catch one distinct
-// source accuses.
+// accusedSlack is how many sensitivity steps looser Fallout's bar is for a
+// catch one distinct source accuses (+2 steps = 4× FPR budget).
 const accusedSlack = 2
+
+// budget resolves s to an exact FPR budget for a file whose model recommended
+// cutoff (nil falls back to CriticalLevel).
+func (s sensitivity) budget(cutoff *uint16) int {
+	return presetFPR(int(s), effectiveCutoff(cutoff), cutoffLimit(cutoff))
+}
 
 // parseSensitivity reads ?sensitivity=. Empty is sensDefault.
 func parseSensitivity(raw string) (sensitivity, error) {
@@ -43,10 +48,11 @@ func (s sensitivity) param() string {
 	return strconv.Itoa(int(s))
 }
 
-// admitsMalware reports whether a Malware row clears s. A file labelled bad
-// always does; one only a threat feed names must fire at s or stricter.
-func (s sensitivity) admitsMalware(labelBad bool, level *int) bool {
-	return labelBad || level != nil && *level >= 0 && *level <= int(s)
+// admitsMalware reports whether a Malware row clears s at its model's cutoff.
+// A file labelled bad always does; one only a threat feed names must fire at
+// s's FPR budget or stricter.
+func (s sensitivity) admitsMalware(labelBad bool, level *int, cutoff *uint16) bool {
+	return labelBad || level != nil && *level >= 0 && *level <= s.budget(cutoff)
 }
 
 // sensStep is one cell of the sensitivity meter.

@@ -90,6 +90,18 @@ func TestFlaggedDepsWithoutSHAHasNoHref(t *testing.T) {
 	}
 }
 
+// A hostile dependency scanned with a higher model cutoff (e.g. L3000 at
+// cutoff 3000) must read as hostile, not be dropped against legacy L25.
+func TestFlaggedDepsUsesRaiserCutoff(t *testing.T) {
+	c := uint16(3000)
+	r := raiser("pkg:npm/calibrated-bad", "1.0.0", depSHAHostile, new(3000))
+	r.Cutoff = &c
+	deps, _ := flaggedDeps([]hopper.LookupRaiser{r})
+	if len(deps) != 1 || deps[0].Crit != "hostile" {
+		t.Fatalf("deps = %+v, want one hostile dependency", deps)
+	}
+}
+
 func TestResultTemplateRendersFlaggedDepChips(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 	data := singleFileData()

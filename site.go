@@ -211,7 +211,7 @@ func (v *falloutView) head(n int) []falloutRow {
 // malwareRows keeps the Malware rows that clear sens, sorted newest first with
 // deterministic SHA-256 tie-breaking.
 func malwareRows(rows []feedRow, sens sensitivity) []feedRow {
-	kept := slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt) })
+	kept := slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt, r.Cutoff) })
 	sortFeedRows(kept)
 	return kept
 }

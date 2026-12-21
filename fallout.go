@@ -342,31 +342,6 @@ func (r falloutRow) Groups() []threadGroup {
 	return groups
 }
 
-// shapeGroup is one group of a malecule shape as the page spells it: the
-// element that leads it and the members it holds, "O" and "(CCa)".
-type shapeGroup struct{ Lead, Rest string }
-
-// ShapeGroups splits the exemplar's shape into its groups, so the page can
-// set each apart: "O(CCa)H(Db)" is O(CCa) and H(Db).
-//
-//nolint:gocritic // a value receiver, as on IsThread
-func (r falloutRow) ShapeGroups() []shapeGroup {
-	var groups []shapeGroup
-	for rest := r.Shape; rest != ""; {
-		group := rest
-		if i := strings.IndexByte(rest, ')'); i >= 0 {
-			group = rest[:i+1]
-		}
-		rest = rest[len(group):]
-		lead, members, _ := strings.Cut(group, "(")
-		if members != "" {
-			members = "(" + members
-		}
-		groups = append(groups, shapeGroup{Lead: lead, Rest: members})
-	}
-	return groups
-}
-
 // falloutDay is one day band of the log.
 type falloutDay struct {
 	Label   string // "Today", "Yesterday", or a weekday
@@ -711,7 +686,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	seen := make(map[string]bool)
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
-		if falloutGraded(row.Classification, row.FiresAt, row.LabelBad, len(row.Accusers), sensDefault) &&
+		if falloutGraded(row.Classification, row.FiresAt, row.Cutoff, row.LabelBad, len(row.Accusers), sensDefault) &&
 			week.holds(row.CreatedAt) && !falloutOld(row.Published, row.CreatedAt) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
@@ -781,20 +756,20 @@ func falloutQualifies(why, llmGrade string, reviewedBad bool) bool {
 	return reviewedBad || why != "" && llmGrade == "hostile"
 }
 
-// falloutGraded is the fallout log's detection bar, stricter than the
-// suspicious and hostile verdicts themselves: the less independent evidence
-// stands behind a catch, the stricter atomscan's level must be. A catch makes
-// the grade when it is
+// falloutGraded is the fallout log's detection bar: the less independent
+// evidence stands behind a catch, the stricter atomscan's FPR level must be
+// relative to its model's cutoff (sens is a 0–9 preset where 5 = 1× cutoff).
+// A catch makes the grade when it is
 //
 //   - labelled bad, or
 //   - accused by two or more distinct sources, or
-//   - accused by one and fired at sens+accusedSlack or stricter, or
-//   - fired at sens or stricter.
+//   - accused by one and fired at (sens+accusedSlack)'s FPR budget or stricter, or
+//   - fired at sens's FPR budget or stricter.
 //
 // Only a suspicious or hostile catch is graded at all. A catch with no level
 // (none given, or the -1 benign sentinel) passes on its label or its accusers
 // alone. falloutQualifies, applied beside this, still asks the LLM to agree.
-func falloutGraded(class string, level *int, labelBad bool, accusers int, sens sensitivity) bool {
+func falloutGraded(class string, level *int, cutoff *uint16, labelBad bool, accusers int, sens sensitivity) bool {
 	switch {
 	case class != "hostile" && class != "suspicious":
 		return false
@@ -803,9 +778,9 @@ func falloutGraded(class string, level *int, labelBad bool, accusers int, sens s
 	case level == nil || *level < 0:
 		return false
 	case accusers == 1:
-		return *level <= int(sens)+accusedSlack
+		return *level <= (sens + accusedSlack).budget(cutoff)
 	default:
-		return *level <= int(sens)
+		return *level <= sens.budget(cutoff)
 	}
 }
 
@@ -1110,7 +1085,7 @@ func (w falloutWeek) holds(t time.Time) bool {
 // reasons.
 func falloutMisses(r *feedRow, sens sensitivity) []string {
 	var misses []string
-	if !falloutGraded(r.Classification, r.FiresAt, r.LabelBad, len(r.Accusers), sens) {
+	if !falloutGraded(r.Classification, r.FiresAt, r.Cutoff, r.LabelBad, len(r.Accusers), sens) {
 		switch {
 		case r.Classification != "hostile" && r.Classification != "suspicious":
 			misses = append(misses, cmp.Or(r.Classification, "unrated"))

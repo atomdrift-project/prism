@@ -9,14 +9,17 @@ import (
 
 // Each bar a catch fails is named once, in the order the log applies them.
 func TestFalloutMisses(t *testing.T) {
+	c500 := uint16(500)
 	tests := []struct {
 		name string
 		edit func(*feedRow)
 		want []string
 	}{
 		{"clears every bar", func(*feedRow) {}, nil},
-		{"L7 alone", func(r *feedRow) { r.FiresAt = new(7) }, []string{"L7 alone"}},
-		{"L8 with one accuser", func(r *feedRow) { r.FiresAt, r.Accusers = new(8), []string{"osm"} }, []string{"L8, 1 sighting [OM]"}},
+		{"L500 clears at cutoff 500", func(r *feedRow) { r.FiresAt, r.Cutoff = new(500), &c500 }, nil},
+		{"L30 alone (legacy cutoff 25)", func(r *feedRow) { r.FiresAt = new(30) }, []string{"L30 alone"}},
+		{"L501 alone (cutoff 500)", func(r *feedRow) { r.FiresAt, r.Cutoff = new(501), &c500 }, []string{"L501 alone"}},
+		{"L120 with one accuser (legacy S7=100)", func(r *feedRow) { r.FiresAt, r.Accusers = new(120), []string{"osm"} }, []string{"L120, 1 sighting [OM]"}},
 		{"no level", func(r *feedRow) { r.FiresAt = nil }, []string{"no level"}},
 		{"benign sentinel", func(r *feedRow) { r.FiresAt = new(-1) }, []string{"no level"}},
 		{"benign class", func(r *feedRow) { r.Classification = "benign" }, []string{"benign"}},
@@ -27,8 +30,8 @@ func TestFalloutMisses(t *testing.T) {
 		{"off-topic", func(r *feedRow) { r.Feed, r.FileType = "bazaar", "pe" }, []string{"off-topic"}},
 		{
 			"every bar",
-			func(r *feedRow) { r.FiresAt, r.LLMGrade, r.Feed, r.FileType = new(9), "benign", "bazaar", "pe" },
-			[]string{"L9 alone", "LLM: benign", "off-topic"},
+			func(r *feedRow) { r.FiresAt, r.LLMGrade, r.Feed, r.FileType = new(50), "benign", "bazaar", "pe" },
+			[]string{"L50 alone", "LLM: benign", "off-topic"},
 		},
 	}
 	for _, tc := range tests {
@@ -53,10 +56,10 @@ func TestReviewRowsComplementFallout(t *testing.T) {
 	}
 	rows := []feedRow{
 		row(0, time.Hour, func(*feedRow) {}),                                // fallout
-		row(1, 3*time.Hour, func(r *feedRow) { r.FiresAt = new(8) }),        // review
+		row(1, 3*time.Hour, func(r *feedRow) { r.FiresAt = new(40) }),       // review
 		row(2, 2*time.Hour, func(r *feedRow) { r.LLMGrade = "suspicious" }), // review, newer
-		row(3, time.Hour, func(r *feedRow) { r.FiresAt, r.URLHost = new(8), "5.231.240.207" }),
-		row(4, 10*24*time.Hour, func(r *feedRow) { r.FiresAt = new(8) }), // last week
+		row(3, time.Hour, func(r *feedRow) { r.FiresAt, r.URLHost = new(40), "5.231.240.207" }),
+		row(4, 10*24*time.Hour, func(r *feedRow) { r.FiresAt = new(40) }), // last week
 		row(5, time.Hour, func(r *feedRow) { r.Why, r.Corroborated = "", true }),
 	}
 	week := falloutWeekOf(falloutTestNow, falloutTestNow)

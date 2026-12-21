@@ -961,3 +961,21 @@ func TestCatalogResultReviewDescription(t *testing.T) {
 		t.Error("a reviewer's description leaves the page's verdict key as it was")
 	}
 }
+
+// feedRowFromStore preserves a calibrated model's cutoff and derives its
+// confidence against that cutoff rather than clobbering it against legacy L25.
+func TestFeedRowFromStoreUsesCutoff(t *testing.T) {
+	c500 := uint16(500)
+	row := feedRowFromStore(&store.FeedRow{
+		SHA256:  bytes.Repeat([]byte{0x42}, 32),
+		Class:   "hostile",
+		FiresAt: new(500),
+		Cutoff:  &c500,
+	}, time.Now())
+	if row.Cutoff == nil || *row.Cutoff != 500 {
+		t.Fatalf("Cutoff = %v, want 500", row.Cutoff)
+	}
+	if row.Conf != 80 {
+		t.Errorf("Conf = %d, want 80 (at cutoff 500)", row.Conf)
+	}
+}

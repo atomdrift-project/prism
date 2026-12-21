@@ -27,10 +27,6 @@ import (
 // "unavailable" and left to retry.
 const lookupTimeout = 5 * time.Second
 
-// maxFalsePositiveBudget is the loosest budget a caller may ask for, as
-// beamline bounds it.
-const maxFalsePositiveBudget = 32767
-
 // lookupAnswer is one artifact as beamline's /v1/lookup reports it. Fields
 // with nothing to say are omitted; findings is always present.
 type lookupAnswer struct {
@@ -147,14 +143,7 @@ func (s fprSelection) budget(recommendation, maximum int) int {
 	if !s.preset {
 		return s.value
 	}
-	if recommendation == 0 {
-		return 0
-	}
-	if s.value >= 5 {
-		return min(maximum, recommendation<<(s.value-5))
-	}
-	shift := 5 - s.value
-	return min(maximum, max(1, (recommendation+(1<<(shift-1)))>>shift))
+	return presetFPR(s.value, recommendation, maximum)
 }
 
 func hostileLikelihood(firesAt *int, defaultFPR int, reviewed *hopper.LookupReview, assigned, lone bool) *float64 {
@@ -256,6 +245,9 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 	}
 	a.Status = "analyzed"
 	recommendation, maximum, calibrated := opinionFPR(atom)
+	if rec.Cutoff != nil {
+		recommendation, maximum, calibrated = int(*rec.Cutoff), maxFalsePositiveBudget, true
+	}
 	budget := selection.budget(recommendation, maximum)
 	if calibrated {
 		a.Cutoff = &recommendation
@@ -271,7 +263,7 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 	// otherwise the level decides, and the class only when there is none.
 	pinned := assigned && rec.Reviewed == nil && len(rec.RaisedBy) == 0
 	if a.FiresAt != nil && !pinned {
-		a.Severity = severityWithin(*a.FiresAt, budget, fprCeiling(budget, maximum))
+		a.Severity = severityWithin(*a.FiresAt, budget, suspiciousCeilingFor(budget, maximum))
 	} else if pinned || atom.Class != "" {
 		a.Severity = atom.Class
 	}
@@ -292,25 +284,9 @@ func answerAtPolicy(sha string, rec *hopper.LookupRecord, err error, atom store.
 	return a
 }
 
-// severityAt reads a measured level at a caller's budget: -1 never fires; at
-// or under the budget is hostile; past it but within the budget's suspicious
-// ceiling (scan's, which scales with the budget) is suspicious; looser still
-// is benign.
-func fprCeiling(budget, maximum int) int {
-	return min(maximum, max(500, 100*budget))
-}
-
+// severityWithin reads a measured level at a caller's budget and ceiling.
 func severityWithin(level, budget, ceiling int) string {
-	switch {
-	case level < 0:
-		return "benign"
-	case level <= budget:
-		return "hostile"
-	case level <= ceiling:
-		return "suspicious"
-	default:
-		return "benign"
-	}
+	return classificationName(classAtLevel(&level, budget, ceiling))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

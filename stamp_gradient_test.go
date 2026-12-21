@@ -8,33 +8,38 @@ import (
 )
 
 // TestLevelColorAnchors pins the violet→red→orange→yellow→green spectrum to the
-// level scale. These are the exact anchors a stamp is colored from, so a drift
-// here is a visible verdict-stamp change.
+// cutoff-relative ratio scale. At CriticalLevel=25, anchors land at L0, L1,
+// L25 (orange, hostile cutoff), L100, L400, L800 (green, suspicious ceiling).
+// At cutoff=500, L500 lands at the exact same orange anchor as L25 at 25.
 func TestLevelColorAnchors(t *testing.T) {
 	cases := []struct {
-		level               int
+		level, cutoff       int
 		wantR, wantG, wantB int
 	}{
-		{0, 150, 50, 225},    // violet (strictest)
-		{1, 235, 55, 55},     // red
-		{50, 250, 140, 35},   // orange (default operating level)
-		{150, 240, 205, 60},  // yellow
-		{500, 150, 200, 80},  // greenish
-		{1000, 85, 195, 115}, // green (loosest)
-		{5000, 85, 195, 115}, // clamps to the loosest anchor
+		{0, CriticalLevel, 150, 50, 225},    // violet (L0)
+		{1, CriticalLevel, 235, 55, 55},     // red (ratio 0.04)
+		{25, CriticalLevel, 250, 140, 35},   // orange (hostile cutoff, ratio 1.0)
+		{100, CriticalLevel, 240, 205, 60},  // yellow (ratio 4.0)
+		{400, CriticalLevel, 150, 200, 80},  // greenish (ratio 16.0)
+		{800, CriticalLevel, 85, 195, 115},  // green (suspicious ceiling, ratio 32.0)
+		{5000, CriticalLevel, 85, 195, 115}, // clamps to the loosest anchor
+		{500, 500, 250, 140, 35},            // orange at cutoff=500 (same as L25 at 25)
+		{3000, 3000, 250, 140, 35},          // orange at cutoff=3000
+		{16000, 500, 85, 195, 115},          // green at suspicious ceiling of 500
 	}
 	for _, c := range cases {
-		got := levelColor(c.level)
+		got := levelColorFor(c.level, c.cutoff)
 		if int(got.r) != c.wantR || int(got.g) != c.wantG || int(got.b) != c.wantB {
-			t.Errorf("levelColor(%d) = rgb(%d,%d,%d), want rgb(%d,%d,%d)",
-				c.level, int(got.r), int(got.g), int(got.b), c.wantR, c.wantG, c.wantB)
+			t.Errorf("levelColorFor(%d, %d) = rgb(%d,%d,%d), want rgb(%d,%d,%d)",
+				c.level, c.cutoff, int(got.r), int(got.g), int(got.b), c.wantR, c.wantG, c.wantB)
 		}
 	}
 }
 
-// TestLevelGradientVerdicts guards the reported inconsistency: a hostile file at
-// L50 must read as a warm (orange) stamp, never the benign green band, while the
-// benign sentinel stays a solid green.
+// TestLevelGradientVerdicts guards the reported inconsistency: a hostile file
+// at its cutoff (L25 at default 25, or L500 at cutoff 500) must read as a warm
+// (orange) stamp, never the benign green band, while the benign sentinel stays
+// a solid green.
 func TestLevelGradientVerdicts(t *testing.T) {
 	// Benign sentinel: solid green (both stops identical, green dominant).
 	benign := string(levelGradient(new(-1)))
@@ -46,12 +51,13 @@ func TestLevelGradientVerdicts(t *testing.T) {
 		t.Errorf("benign stamp should be green-dominant, got %v", left)
 	}
 
-	// Hostile at L50: warm/orange — red channel high, green mid, blue low. The
-	// old probability-vs-threshold path rendered this green; that was the bug.
-	hostile := levelGradient(new(50))
-	l, _ := gradientStops(t, string(hostile))
-	if !(l.r > 200 && l.b < 90 && l.r > l.g) {
-		t.Errorf("L50 hostile stamp should be warm/orange, got %v (%q)", l, hostile)
+	// Hostile at cutoff: warm/orange — red channel high, green mid, blue low.
+	for _, tc := range []struct{ lvl, cutoff int }{{25, 25}, {500, 500}, {3000, 3000}} {
+		hostile := levelGradientFor(new(tc.lvl), tc.cutoff)
+		l, _ := gradientStops(t, string(hostile))
+		if !(l.r > 200 && l.b < 90 && l.r > l.g) {
+			t.Errorf("L%d@%d hostile stamp should be warm/orange, got %v (%q)", tc.lvl, tc.cutoff, l, hostile)
+		}
 	}
 
 	// Manual-threshold hostile (nil level): red, not benign green.
@@ -65,16 +71,16 @@ func TestLevelGradientVerdicts(t *testing.T) {
 // envelopes keep the threshold-based band, so cached v4/v5 results are unchanged.
 func TestStampGradientVersionDispatch(t *testing.T) {
 	// v6 ignores prob/threshold and delegates to the level spectrum.
-	if got := stampGradient("6", new(50), 0.99, 0, 0.65, 0.887, 2); got != levelGradient(new(50)) {
-		t.Errorf("v6 stampGradient should equal levelGradient(50), got %q", got)
+	if got := stampGradientFor("6", new(25), CriticalLevel, 0.99, 0, 0.65, 0.887, 2); got != levelGradient(new(25)) {
+		t.Errorf("v6 stampGradientFor should equal levelGradient(25), got %q", got)
 	}
-	if got := stampGradient("7", new(50), 0.99, 0, 0.65, 0.887, 2); got != levelGradient(new(50)) {
-		t.Errorf("v7 stampGradient should equal levelGradient(50), got %q", got)
+	if got := stampGradientFor("7", new(25), CriticalLevel, 0.99, 0, 0.65, 0.887, 2); got != levelGradient(new(25)) {
+		t.Errorf("v7 stampGradientFor should equal levelGradient(25), got %q", got)
 	}
 	// v5 (threshold > 0) and v4 (threshold 0) still produce a band gradient and
 	// must not equal the level path for the same inputs.
-	v5 := stampGradient("5", nil, 0.99, 0.8, 0.65, 0.887, 2)
-	v4 := stampGradient("4", nil, 0.99, 0, 0.65, 0.887, 2)
+	v5 := stampGradientFor("5", nil, CriticalLevel, 0.99, 0.8, 0.65, 0.887, 2)
+	v4 := stampGradientFor("4", nil, CriticalLevel, 0.99, 0, 0.65, 0.887, 2)
 	for name, got := range map[string]string{"v5": string(v5), "v4": string(v4)} {
 		if !strings.HasPrefix(got, "linear-gradient(90deg,") {
 			t.Errorf("%s gradient malformed: %q", name, got)
@@ -86,8 +92,8 @@ func TestStampGradientVersionDispatch(t *testing.T) {
 }
 
 // TestLevelConfidence pins the level→confidence percentage shown on the verdict
-// badge. It mirrors scan::engine::level_confidence: 99% at L0, 60% at the
-// hostile cutoff (L25), 30% at the suspicious ceiling (L2500).
+// badge. It mirrors scan::engine::level_confidence_for: 99% at L0/S0, 80% at
+// the hostile cutoff (S5), 11% at the suspicious ceiling (S10 = 32× cutoff).
 func TestLevelConfidence(t *testing.T) {
 	legacy := []struct {
 		level *int
@@ -96,9 +102,10 @@ func TestLevelConfidence(t *testing.T) {
 		{nil, 99},    // manual-threshold hostile
 		{new(-1), 0}, // benign sentinel
 		{new(0), 99}, // strictest cutoff; never 100
-		{new(CriticalLevel), 99},
-		{new(500), 82},
-		{new(suspiciousCeiling(CriticalLevel)), 29},
+		{new(1), 99}, // S0
+		{new(CriticalLevel), 80},
+		{new(500), 17},
+		{new(suspiciousCeiling(CriticalLevel)), 11},
 		{new(gridMax), 1},
 		{new(50000), 1},
 	}
@@ -118,16 +125,22 @@ func TestLevelConfidence(t *testing.T) {
 		{0, 99},
 		{188, 99},
 		{750, 97},
-		{1500, 93},
-		{3000, 82},
-		{6000, 63},
-		{12000, 37},
-		{24000, 17},
-		{65535, 4},
+		{1500, 94},
+		{3000, 89},
+		{6000, 80},
+		{12000, 67},
+		{24000, 50},
+		{65535, 27},
 	}
 	for _, c := range calibrated {
 		if got := levelConfidenceFor(&c.level, 6000); got != c.want {
 			t.Errorf("levelConfidenceFor(%d, 6000) = %d, want %d", c.level, got, c.want)
+		}
+	}
+	// Scale invariance: every model cutoff reads 80% at its own cutoff.
+	for _, cutoff := range []int{25, 500, 3000, 6000} {
+		if got := levelConfidenceFor(&cutoff, cutoff); got != 80 {
+			t.Errorf("levelConfidenceFor(%d, %d) = %d, want 80", cutoff, cutoff, got)
 		}
 	}
 }

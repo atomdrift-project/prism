@@ -24,38 +24,38 @@ func TestLitmusMlResponseV6Verdict(t *testing.T) {
 	}{
 		{
 			name:      "hostile, level 3",
-			raw:       `{"v":"6","prob":0.998,"l":3,"conf":97,"version":"vtest","fs":[{"id":0,"prob":0.998,"l":3,"conf":97}]}`,
+			raw:       `{"v":"6","prob":0.998,"l":3,"conf":50,"version":"vtest","fs":[{"id":0,"prob":0.998,"l":3,"conf":50}]}`,
 			wantClass: 2,
 			wantL:     3,
-			wantConf:  99, // from l; the stored conf predates the formula
+			wantConf:  97, // from l: 4*25 / (4*25 + 3) = 97.1% -> 97%
 		},
 		{
 			name:      "hostile at the critical line",
 			raw:       fmt.Sprintf(`{"v":"6","prob":0.91,"l":%[1]d,"conf":90,"version":"vtest","fs":[{"id":0,"prob":0.91,"l":%[1]d,"conf":90}]}`, CriticalLevel),
 			wantClass: 2,
 			wantL:     CriticalLevel,
-			wantConf:  99,
+			wantConf:  80,
 		},
 		{
 			name:      "suspicious just past the critical line",
 			raw:       fmt.Sprintf(`{"v":"6","prob":0.78,"l":%[1]d,"conf":89,"version":"vtest","fs":[{"id":0,"prob":0.78,"l":%[1]d,"conf":89}]}`, CriticalLevel+1),
 			wantClass: 1,
 			wantL:     CriticalLevel + 1,
-			wantConf:  99,
+			wantConf:  79,
 		},
 		{
 			name:      "suspicious at the ceiling",
 			raw:       fmt.Sprintf(`{"v":"6","prob":0.66,"l":%[1]d,"conf":85,"version":"vtest","fs":[{"id":0,"prob":0.66,"l":%[1]d,"conf":85}]}`, suspiciousCeiling(CriticalLevel)),
 			wantClass: 1,
 			wantL:     suspiciousCeiling(CriticalLevel),
-			wantConf:  29,
+			wantConf:  11,
 		},
 		{
 			name:      "benign past the ceiling",
 			raw:       fmt.Sprintf(`{"v":"6","prob":0.5,"l":%[1]d,"conf":80,"version":"vtest","fs":[{"id":0,"prob":0.5,"l":%[1]d,"conf":80}]}`, suspiciousCeiling(CriticalLevel)+1),
 			wantClass: 0,
 			wantL:     suspiciousCeiling(CriticalLevel) + 1,
-			wantConf:  29,
+			wantConf:  11,
 		},
 		{
 			name:      "benign sentinel, level -1",
@@ -113,7 +113,7 @@ func TestLitmusMlResponseV6Verdict(t *testing.T) {
 // TestLitmusMlResponseV7Verdict covers the current litmus wire names:
 // lvl/files at the envelope and per-file levels.
 func TestLitmusMlResponseV7Verdict(t *testing.T) {
-	raw := `{"v":"7","prob":0.998,"lvl":3,"conf":97,"version":"vtest","files":[{"id":0,"prob":0.998,"lvl":3,"conf":97}]}`
+	raw := `{"v":"7","prob":0.998,"lvl":3,"conf":50,"version":"vtest","files":[{"id":0,"prob":0.998,"lvl":3,"conf":50}]}`
 	var ml litmusMlResponse
 	if err := json.Unmarshal([]byte(raw), &ml); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -127,9 +127,9 @@ func TestLitmusMlResponseV7Verdict(t *testing.T) {
 	if ml.L == nil || *ml.L != 3 {
 		t.Fatalf("L = %v, want 3", ml.L)
 	}
-	// Derived from lvl; the stored conf of 97 predates the formula.
-	if ml.Confidence != 99 {
-		t.Errorf("Confidence = %d, want 99", ml.Confidence)
+	// Derived from lvl; the stored conf of 50 is ignored.
+	if ml.Confidence != 97 {
+		t.Errorf("Confidence = %d, want 97", ml.Confidence)
 	}
 	if len(ml.Files) != 1 {
 		t.Fatalf("len(Files) = %d, want 1", len(ml.Files))
@@ -137,8 +137,8 @@ func TestLitmusMlResponseV7Verdict(t *testing.T) {
 	if ml.Files[0].L == nil || *ml.Files[0].L != 3 {
 		t.Errorf("Files[0].L = %v, want 3", ml.Files[0].L)
 	}
-	if ml.Files[0].Conf == nil || *ml.Files[0].Conf != 99 {
-		t.Errorf("Files[0].Conf = %v, want 99", ml.Files[0].Conf)
+	if ml.Files[0].Conf == nil || *ml.Files[0].Conf != 97 {
+		t.Errorf("Files[0].Conf = %v, want 97", ml.Files[0].Conf)
 	}
 }
 

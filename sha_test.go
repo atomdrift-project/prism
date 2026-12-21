@@ -47,15 +47,15 @@ func TestAnswerFor(t *testing.T) {
 		{"within budget", analyzed(level(10)), nil, 25, "analyzed", "hostile", ""},
 		{"at budget", analyzed(level(25)), nil, 25, "analyzed", "hostile", ""},
 		{"past a strict budget", analyzed(level(10)), nil, 5, "analyzed", "suspicious", ""},
-		{"at the suspicious ceiling", analyzed(level(2500)), nil, 25, "analyzed", "suspicious", ""},
+		{"at the suspicious ceiling", analyzed(level(800)), nil, 25, "analyzed", "suspicious", ""},
 		// Where scan places a verdict a benign read cleared from L0: just past
 		// its band, so it must read benign here too, not suspicious.
-		{"just past the suspicious ceiling", analyzed(level(2501)), nil, 25, "analyzed", "benign", ""},
+		{"just past the suspicious ceiling", analyzed(level(801)), nil, 25, "analyzed", "benign", ""},
 		{"the old fixed ceiling", analyzed(level(3000)), nil, 25, "analyzed", "benign", ""},
 		{"past the suspicious ceiling", analyzed(level(5000)), nil, 25, "analyzed", "benign", ""},
 		// The ceiling scales with the budget, as scan's does with -l.
-		{"past a strict budget's ceiling", analyzed(level(1001)), nil, 10, "analyzed", "benign", ""},
-		{"within a loose budget's ceiling", analyzed(level(5000)), nil, 100, "analyzed", "suspicious", ""},
+		{"past a strict budget's ceiling", analyzed(level(501)), nil, 10, "analyzed", "benign", ""},
+		{"within a loose budget's ceiling", analyzed(level(3200)), nil, 100, "analyzed", "suspicious", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -119,7 +119,7 @@ func TestSHAAnswerUsesStoredFPRAndKeepsWeakSightingSuspicious(t *testing.T) {
 	} {
 		got := answerAtPolicy(shaRouteTestSHA, rec, nil, atom, fprSelection{value: tt.preset, preset: true})
 		if got.Severity != tt.want || got.Cutoff == nil || *got.Cutoff != 3000 ||
-			got.Likelihood == nil || *got.Likelihood != 0.81 {
+			got.Likelihood == nil || *got.Likelihood != 0.83 {
 			t.Fatalf("level %d got %+v", tt.preset, got)
 		}
 	}
@@ -232,7 +232,7 @@ func TestLegacyFileRouteRedirects(t *testing.T) {
 	}
 }
 
-// suspiciousCeiling is scan's suspicious_ceiling: 100x the hostile cutoff,
+// suspiciousCeiling is scan's suspicious_ceiling: 32x the hostile cutoff,
 // never under L500, never past the grid. The table is scan's own
 // (model/tests.rs suspicious_ceiling_scales_with_the_hostile_level).
 func TestSuspiciousCeilingMatchesScan(t *testing.T) {
@@ -240,11 +240,11 @@ func TestSuspiciousCeilingMatchesScan(t *testing.T) {
 		{0, 500},
 		{1, 500},
 		{5, 500},
-		{10, 1000},
-		{25, 2500},
-		{70, 7000},
-		{100, 10000},
-		{250, 25000},
+		{10, 500},
+		{25, 800},
+		{70, 2240},
+		{100, 3200},
+		{250, 8000},
 		{1000, 25000},
 	} {
 		if got := suspiciousCeiling(tt.budget); got != tt.want {

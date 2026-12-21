@@ -254,33 +254,10 @@ func catalogClass(atom store.Opinion, level *int) int {
 	if !calibrated {
 		return classFromLevel(level)
 	}
-	switch {
-	case level == nil:
+	if level == nil {
 		return classIndex(atom.Class)
-	case *level < 0:
-		return 0
-	case *level <= budget:
-		return 2
-	case *level <= fprCeiling(budget, maximum):
-		return 1
-	default:
-		return 0
 	}
-}
-
-// levelForClass is a level prism's policy reads as class: -1 never fires
-// (benign), the suspicious ceiling, and nil (hostile without a level).
-func levelForClass(class string) *int {
-	switch class {
-	case "hostile":
-		return nil
-	case "suspicious":
-		l := suspiciousCeiling(CriticalLevel)
-		return &l
-	default:
-		l := -1
-		return &l
-	}
+	return classAtLevel(level, budget, suspiciousCeilingFor(budget, maximum))
 }
 
 // classIndex is prism's integer class (0 benign, 1 suspicious, 2 hostile).
@@ -758,11 +735,11 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 	case why == "":
 		grade = ""
 		level := r.FiresAt
-		if level == nil || classFromLevel(level) != classIndex(r.Class) {
-			level = levelForClass(r.Class)
+		if level == nil || classFromLevelAt(level, r.Cutoff) != classIndex(r.Class) {
+			level = levelForClassAt(r.Class, r.Cutoff)
 		}
 		if r.Class != "benign" {
-			conf = levelConfidence(level)
+			conf = levelConfidenceFor(level, effectiveCutoff(r.Cutoff))
 		}
 	default:
 	}
@@ -827,6 +804,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		ReviewedGood:   r.Reviewed == hopper.ReviewGood,
 		LabelBad:       r.Label == hopper.ReviewBad,
 		FiresAt:        r.FiresAt,
+		Cutoff:         r.Cutoff,
 		Published:      r.RegistryPublished,
 		URLHost:        hostOfURL(r.URL),
 		AnalyzedAt:     r.CreatedAt,
@@ -899,11 +877,7 @@ func parentArchiveFromStore(p *store.Parent, childSHA string) ParentArchive {
 		entry.Feed = p.Location.Feed
 	}
 	if p.Class != "" {
-		level := p.FiresAt
-		if level == nil || classFromLevel(level) != classIndex(p.Class) {
-			level = levelForClass(p.Class)
-		}
-		entry.Classification = classificationName(classFromLevel(level))
+		entry.Classification = classificationName(classIndex(p.Class))
 	}
 	if !p.ScannedAt.IsZero() {
 		entry.AnalyzedAt = p.ScannedAt.Format("2 Jan 2006 15:04 UTC")

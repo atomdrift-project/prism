@@ -25,7 +25,7 @@
                                 {{- end}}{{end}}
                             </ol>
                             <div class="thread-foot">
-                                {{with .Hunt}}<a class="hunt" href="{{.}}" title="Search every indexed file for this malecule shape"><span class="hunt-go" aria-hidden="true"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg></span><span class="hunt-ask">Find every file that behaves like this</span><span class="hunt-shape">{{range $.ShapeGroups}}<span><b>{{.Lead}}</b>{{.Rest}}</span>{{end}}</span></a>{{end}}
+                                {{with .Hunt}}<a class="hunt" href="{{.}}" title="Search every indexed file for this malecule shape">Similar files</a>{{end}}
                                 <button type="button" class="copy-hashes" hidden>Copy {{.Hashes}} hashes</button>
                             </div>
                         </div>
@@ -112,13 +112,9 @@
         .member-hashes { grid-area: d; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
         .member > .row-when { grid-area: e; font-size: 11.5px; }
         .thread-foot { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; min-height: 24px; margin-left: 60px; padding-left: 12px; box-shadow: inset 2px 0 0 var(--rule); font-size: 12.5px; }
-        /* The search for everything shaped like this thread: a search, so it
-           wears the lime, and it shows the shape it will look for. */
-        .hunt { min-width: 0; display: inline-flex; align-items: center; gap: 7px; color: var(--blue); }
-        .hunt:hover .hunt-ask { text-decoration: underline; text-underline-offset: 3px; }
-        .hunt-go { flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; background: var(--toxic); color: var(--ink); }
-        .hunt-shape { min-width: 0; display: inline-flex; flex-wrap: wrap; gap: 0 4px; font-family: var(--mono); font-size: 11px; color: var(--ink-soft); overflow-wrap: anywhere; }
-        .hunt-shape b { font-weight: 700; color: var(--ink); }
+        /* The search for everything shaped like this thread: a plain link. */
+        .hunt { color: var(--blue); }
+        .hunt:hover { text-decoration: underline; text-underline-offset: 3px; }
         .copy-hashes { margin-left: auto; padding: 0; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; cursor: pointer; }
         .copy-hashes:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         .copy-hashes.copied { color: var(--toxic-dark); }

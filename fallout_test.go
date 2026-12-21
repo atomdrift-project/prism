@@ -801,9 +801,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`<li class="row member">`,
 		`<span class="member-pkg" title="solana-web3-utilz">solana-web3-utilz</span>`,
 		`aria-label="Copy ` + testSHARow + `">` + testSHARow + `</button>`,
-		`<a class="hunt" href="/firehose?mol=O%28CCa%29"`,
-		`<span class="hunt-ask">Find every file that behaves like this</span>`,
-		`<span class="hunt-shape"><span><b>O</b>(CCa)</span></span>`,
+		`<a class="hunt" href="/firehose?mol=O%28CCa%29" title="Search every indexed file for this malecule shape">Similar files</a>`,
 		`<button type="button" class="copy-hashes" hidden>Copy 2 hashes</button>`,
 		`href="/` + testSHAHero + `"`,
 		`href="/` + testSHARow + `"`,
@@ -1210,42 +1208,61 @@ func TestLiveFeedArgs(t *testing.T) {
 }
 
 // TestFalloutGraded pins the fallout grade: the fewer distinct sources accuse
-// a catch, the stricter atomscan's level must be, the sensitivity sets how
-// strict, and a bad label needs none.
+// a catch, the stricter atomscan's FPR level must be relative to its model's
+// cutoff (sens 5 = 1× cutoff, halving below 5 and doubling above 5; 1 accuser
+// adds +2 sensitivity steps = 4× FPR budget), and a bad label needs none.
 func TestFalloutGraded(t *testing.T) {
+	u16 := func(v uint16) *uint16 { return &v }
 	tests := []struct {
 		name     string
 		class    string
 		level    *int
+		cutoff   *uint16
 		labelBad bool
 		accusers int
 		sens     sensitivity
 		want     bool
 	}{
-		{"L5 alone at 5", "hostile", new(5), false, 0, 5, true},
-		{"L6 alone at 5", "hostile", new(6), false, 0, 5, false},
-		{"L7 with one accuser at 5", "hostile", new(7), false, 1, 5, true},
-		{"L8 with one accuser at 5", "hostile", new(8), false, 1, 5, false},
-		{"L0 alone at 0", "hostile", new(0), false, 0, 0, true},
-		{"L1 alone at 0", "hostile", new(1), false, 0, 0, false},
-		{"L2 with one accuser at 0", "hostile", new(2), false, 1, 0, true},
-		{"L9 alone at 9", "hostile", new(9), false, 0, 9, true},
-		{"L10 alone at 9", "hostile", new(10), false, 0, 9, false},
-		{"L11 with one accuser at 9", "hostile", new(11), false, 1, 9, true},
-		{"suspicious with two accusers", "suspicious", new(900), false, 2, 0, true},
-		{"hostile with two accusers, no level", "hostile", nil, false, 2, 0, true},
-		{"suspicious with one accuser", "suspicious", new(900), false, 1, 9, false},
-		{"labelled bad, loose level", "hostile", new(25), true, 0, 0, true},
-		{"labelled bad, no level", "hostile", nil, true, 0, 0, true},
-		{"no level alone", "hostile", nil, false, 0, 9, false},
-		{"benign sentinel with one accuser", "hostile", new(-1), false, 1, 9, false},
-		{"benign class, labelled bad", "benign", new(1), true, 3, 9, false},
+		// Legacy default cutoff (nil -> CriticalLevel = 25):
+		// S0=1, S4=13, S5=25, S7(+2 slack)=100, S9=400, S11=1600.
+		{"legacy L25 alone at S5", "hostile", new(25), nil, false, 0, 5, true},
+		{"legacy L26 alone at S5", "hostile", new(26), nil, false, 0, 5, false},
+		{"legacy L100 with one accuser at S5", "hostile", new(100), nil, false, 1, 5, true},
+		{"legacy L101 with one accuser at S5", "hostile", new(101), nil, false, 1, 5, false},
+		{"legacy L1 alone at S0", "hostile", new(1), nil, false, 0, 0, true},
+		{"legacy L2 alone at S0", "hostile", new(2), nil, false, 0, 0, false},
+		{"legacy L3 with one accuser at S0 (S2=3)", "hostile", new(3), nil, false, 1, 0, true},
+		{"legacy L400 alone at S9", "hostile", new(400), nil, false, 0, 9, true},
+		{"legacy L401 alone at S9", "hostile", new(401), nil, false, 0, 9, false},
+		{"legacy L1600 with one accuser at S9 (S11=1600)", "hostile", new(1600), nil, false, 1, 9, true},
+		// Model-calibrated cutoff (cutoff = 500): S4=250, S5=500, S7=2000.
+		{"cutoff 500: L500 alone at S5 passes", "hostile", new(500), u16(500), false, 0, 5, true},
+		{"cutoff 500: L501 alone at S5 misses", "hostile", new(501), u16(500), false, 0, 5, false},
+		{"cutoff 500: L500 alone at S4 (250) misses", "hostile", new(500), u16(500), false, 0, 4, false},
+		{"cutoff 500: L250 alone at S4 passes", "hostile", new(250), u16(500), false, 0, 4, true},
+		{"cutoff 500: L2000 with one accuser at S5 passes", "suspicious", new(2000), u16(500), false, 1, 5, true},
+		{"cutoff 500: L2001 with one accuser at S5 misses", "suspicious", new(2001), u16(500), false, 1, 5, false},
+		// Model-calibrated cutoff (cutoff = 3000): S5=3000, S4=1500.
+		{"cutoff 3000: L3000 alone at S5 passes", "hostile", new(3000), u16(3000), false, 0, 5, true},
+		{"cutoff 3000: L3000 alone at S4 (1500) misses", "hostile", new(3000), u16(3000), false, 0, 4, false},
+		// Model-calibrated cutoff = 0: only L0 passes uncorroborated.
+		{"cutoff 0: L0 alone at S5 passes", "hostile", new(0), u16(0), false, 0, 5, true},
+		{"cutoff 0: L1 alone at S5 misses", "hostile", new(1), u16(0), false, 0, 5, false},
+		// Corroboration & label rules.
+		{"suspicious with two accusers", "suspicious", new(900), nil, false, 2, 0, true},
+		{"hostile with two accusers, no level", "hostile", nil, nil, false, 2, 0, true},
+		{"suspicious with one accuser past S11", "suspicious", new(1700), nil, false, 1, 9, false},
+		{"labelled bad, loose level", "hostile", new(25), nil, true, 0, 0, true},
+		{"labelled bad, no level", "hostile", nil, nil, true, 0, 0, true},
+		{"no level alone", "hostile", nil, nil, false, 0, 9, false},
+		{"benign sentinel with one accuser", "hostile", new(-1), nil, false, 1, 9, false},
+		{"benign class, labelled bad", "benign", new(1), nil, true, 3, 9, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := falloutGraded(tc.class, tc.level, tc.labelBad, tc.accusers, tc.sens); got != tc.want {
-				t.Errorf("falloutGraded(%q, %v, %v, %d, %d) = %v, want %v",
-					tc.class, tc.level, tc.labelBad, tc.accusers, tc.sens, got, tc.want)
+			if got := falloutGraded(tc.class, tc.level, tc.cutoff, tc.labelBad, tc.accusers, tc.sens); got != tc.want {
+				t.Errorf("falloutGraded(%q, %v, %v, %v, %d, %d) = %v, want %v",
+					tc.class, tc.level, tc.cutoff, tc.labelBad, tc.accusers, tc.sens, got, tc.want)
 			}
 		})
 	}

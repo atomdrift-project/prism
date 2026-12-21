@@ -128,6 +128,10 @@ func TestOSSFAction(t *testing.T) {
 		{"not hostile", nil, func(_ *storedResult, d *resultData) { d.RiskLevel = "suspicious" }, ""},
 		{"interpreter disagrees", nil, func(_ *storedResult, d *resultData) { d.LLMGrade = "suspicious" }, ""},
 		{"weak level", nil, func(_ *storedResult, d *resultData) { d.Level = &loose }, ""},
+		{"calibrated cutoff admits L400 at cutoff 500", nil, func(_ *storedResult, d *resultData) {
+			c := uint16(500)
+			d.Level, d.Cutoff = &loose, &c
+		}, "Report"},
 		{"weak level, reviewed bad", nil, func(r *storedResult, d *resultData) {
 			d.Level, d.LLMGrade = &loose, ""
 			r.Label, r.Reviewed = hopper.ReviewBad, &hopper.LookupReview{Label: hopper.ReviewBad}

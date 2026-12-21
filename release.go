@@ -237,7 +237,7 @@ func betterReleaseExemplar(a, b *feedRow) bool {
 	if (a.Shape != "") != (b.Shape != "") {
 		return a.Shape != ""
 	}
-	if fa, fb := firesRank(a.FiresAt), firesRank(b.FiresAt); fa != fb {
+	if fa, fb := firesRank(a.FiresAt, a.Cutoff), firesRank(b.FiresAt, b.Cutoff); fa != fb {
 		return fa < fb
 	}
 	if a.Downloads != b.Downloads {
@@ -252,16 +252,16 @@ func betterReleaseExemplar(a, b *feedRow) bool {
 	return a.SHA256 < b.SHA256
 }
 
-// firesRank orders atomscan levels strictest-first (0..N, then nil/unmeasured,
-// then -1 benign sentinel).
-func firesRank(level *int) int {
+// firesRank orders atomscan levels strictest-first by cutoff-normalized ratio
+// (FiresAt / max(cutoff, 1)), then nil/unmeasured, then -1 benign sentinel.
+func firesRank(level *int, cutoff *uint16) float64 {
 	switch {
 	case level == nil:
-		return 1_000_000
+		return 1e9
 	case *level < 0:
-		return 2_000_000
+		return 2e9
 	default:
-		return *level
+		return float64(*level) / float64(max(effectiveCutoff(cutoff), 1))
 	}
 }
 

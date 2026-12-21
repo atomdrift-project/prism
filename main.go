@@ -21,7 +21,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"math"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -917,6 +916,7 @@ type resultData struct {
 	Threshold float64
 	Class     int
 	Level     *int
+	Cutoff    *uint16
 	// LevelConfidence is the level-derived "how confident this is hostile"
 	// percentage shown on the litmus badge (see levelConfidence).
 	LevelConfidence int
@@ -1094,8 +1094,9 @@ type feedRow struct {
 	// multi-artifact release; empty for single-file rows.
 	ReleaseURL string
 	// FiresAt is atomscan's level — lower is stricter, -1 is benign — nil
-	// when it gave none.
+	// when it gave none. Cutoff is the model's recommended hostile cutoff.
 	FiresAt   *int
+	Cutoff    *uint16
 	TopTraits []feedTrait
 	// Artifacts holds every file folded under this row's exact versioned PURL
 	// (PURLBase+Version) when more than one exists; nil for single-file rows.
@@ -1661,7 +1662,8 @@ type cachedFeedSample struct {
 	Why string
 	// LLMGrade is the LLM pass's own raw verdict; see feedRow.
 	LLMGrade     string
-	FiresAt      *int // see feedRow
+	FiresAt      *int    // see feedRow
+	Cutoff       *uint16 // see feedRow
 	TopTraits    []feedTrait
 	Conf         int
 	Corroborated bool
@@ -3221,7 +3223,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v21:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	return "feed-v22:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -3740,7 +3742,7 @@ func admitCited(
 			return false
 		}
 		if args.sighted && (r.Label == hopper.ReviewGood || len(sightings[string(r.SHA256)].accusers) == 0 ||
-			!sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt)) {
+			!sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt, r.Cutoff)) {
 			return true
 		}
 		admitted[string(r.SHA256)] = true
@@ -3909,6 +3911,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			ReviewedGood:   sample.ReviewedGood,
 			LabelBad:       sample.LabelBad,
 			FiresAt:        sample.FiresAt,
+			Cutoff:         sample.Cutoff,
 			Accusers:       sample.Accusers,
 			Published:      sample.Published,
 			SightedAt:      sample.SightedAt,
@@ -4314,6 +4317,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			ReviewedGood:   row.ReviewedGood,
 			LabelBad:       row.LabelBad,
 			FiresAt:        row.FiresAt,
+			Cutoff:         row.Cutoff,
 			Accusers:       row.Accusers,
 			URLHost:        row.URLHost,
 			CreatedAt:      row.AnalyzedAt,
@@ -9090,6 +9094,14 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// marker carries both the verdict (-1 = benign) and the FPR level when known.
 	// Templates fall back to the legacy two-edge gradient when Threshold is
 	// zero, so we only populate Threshold/Class for v=5.
+	rootDefaultFPR := CriticalLevel
+	if d, ok := mlResp.DefaultFPRs[0]; ok {
+		rootDefaultFPR = d
+		if d >= 0 && d <= maxFalsePositiveBudget {
+			c := uint16(d)
+			data.Cutoff = &c
+		}
+	}
 	switch mlResp.V {
 	case "5":
 		data.Threshold = mlResp.Threshold
@@ -9124,25 +9136,37 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// Threshold is per-file in v=5 envelopes; zero for v=4 inputs. v6/v7 entries
 	// carry a level marker instead of class/threshold, so the class is derived from it.
 	mlByID := make(map[int]struct {
-		L         *int
-		Class     int
-		Prob      float64
-		Threshold float64
+		L          *int
+		Class      int
+		DefaultFPR int
+		Prob       float64
+		Threshold  float64
 	}, len(mlResp.Files))
 	for _, f := range mlResp.Files {
 		class := f.Class
+		memberDefault := rootDefaultFPR
+		if d, ok := mlResp.DefaultFPRs[f.ID]; ok {
+			memberDefault = d
+		}
 		if mlResp.V == "6" || mlResp.V == "7" {
-			class = classFromLevel(f.L)
+			if _, ok := mlResp.DefaultFPRs[f.ID]; ok {
+				class = classAtLevel(f.L, memberDefault, suspiciousCeilingFor(memberDefault, maxFalsePositiveBudget))
+			} else if _, ok := mlResp.DefaultFPRs[0]; ok {
+				class = classAtLevel(f.L, memberDefault, suspiciousCeilingFor(memberDefault, maxFalsePositiveBudget))
+			} else {
+				class = classFromLevel(f.L)
+			}
 			if display, ok := mlResp.DisplayClasses[f.ID]; ok {
 				class = display
 			}
 		}
 		mlByID[f.ID] = struct {
-			L         *int
-			Class     int
-			Prob      float64
-			Threshold float64
-		}{f.L, class, f.Prob, f.Threshold}
+			L          *int
+			Class      int
+			DefaultFPR int
+			Prob       float64
+			Threshold  float64
+		}{f.L, class, memberDefault, f.Prob, f.Threshold}
 	}
 	for i := range report.Files {
 		ml, ok := mlByID[report.Files[i].ID]
@@ -9155,7 +9179,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		report.Files[i].Class = ml.Class
 		// Envelope-level threshold/class/band edges with this file's own
 		// probability and level, matching the prior per-file template logic.
-		report.Files[i].Gradient = stampGradient(mlResp.V, ml.L, ml.Prob, data.Threshold, data.SuspiciousT, data.HostileT, data.Class)
+		report.Files[i].Gradient = stampGradientFor(mlResp.V, ml.L, ml.DefaultFPR, ml.Prob, data.Threshold, data.SuspiciousT, data.HostileT, data.Class)
 	}
 
 	if len(report.Files) == 0 {
@@ -9236,7 +9260,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// LevelConfidence is the level-derived hostile-confidence percentage shown on
 	// the litmus badge for v4/v5 envelopes (v6/v7 carry it directly).
 	if mlResp.V != "6" && mlResp.V != "7" {
-		data.LevelConfidence = levelConfidence(data.Level)
+		data.LevelConfidence = levelConfidenceFor(data.Level, rootDefaultFPR)
 	}
 
 	// VerdictTip is the hover text for the level percentage badge. The badge only
@@ -10519,7 +10543,11 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	// legacy `class` JSON field for older envelopes.
 	switch {
 	case isCurrentWire(current.V, current.L):
-		r.Classification = envelopeClass(current.L)
+		if d, ok := r.DefaultFPRs[0]; ok {
+			r.Classification = classAtLevel(current.L, d, suspiciousCeilingFor(d, maxFalsePositiveBudget))
+		} else {
+			r.Classification = envelopeClass(current.L)
+		}
 		if c, ok := r.DisplayClasses[0]; ok {
 			r.Classification = c
 		}
@@ -10542,10 +10570,17 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 			memberClass := r.Classification
 			var conf *int
 			if f.L != nil {
-				memberClass = envelopeClass(f.L)
 				memberDefault := rootDefaultFPR
+				calibrated := false
 				if d, ok := r.DefaultFPRs[f.ID]; ok {
-					memberDefault = d
+					memberDefault, calibrated = d, true
+				} else if _, ok := r.DefaultFPRs[0]; ok {
+					calibrated = true
+				}
+				if calibrated {
+					memberClass = classAtLevel(f.L, memberDefault, suspiciousCeilingFor(memberDefault, maxFalsePositiveBudget))
+				} else {
+					memberClass = envelopeClass(f.L)
 				}
 				conf = new(levelConfidenceFor(f.L, memberDefault))
 			}
@@ -10576,52 +10611,6 @@ func (r *litmusMlResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CriticalLevel is prism's single consumer-side cutoff between hostile and
-// suspicious on the per-100M-benigns scale. A v6/v7 envelope's level is the
-// strictest grid level at which the file fires; level <= CriticalLevel means it
-// fires at or below our critical line (hostile), higher levels mean it only
-// fires in the noisier tail (suspicious, up to suspiciousCeiling), and `-1`
-// means it never fires (benign). Both derivations (envelopeClass and
-// classFromLevel) use this one constant — there is no second cutoff.
-//
-// Set to L25, matching scan's DEFAULT_SEVERITY_LEVEL operating point (the level
-// the model is currently deployed and calibrated at; tightened from L50 in
-// 2026-07 to the knee of the hostile curve, just below the sharp L30->L40 FP
-// cliff). See collimator/src/collimator/thresholds/__init__.py for the cross-repo group.
-const CriticalLevel = 25
-
-// gridMax is the loosest level on the calibrated grid.
-const gridMax = 25000
-
-// suspiciousCeiling is the loosest level that still reads as suspicious at a
-// hostile cutoff of budget: 100x the budget, never under L500, never past the
-// grid (L2500 at CriticalLevel). It is scan's suspicious_ceiling, so a level
-// scan places past its suspicious band reads benign here too. Hopper, promoter
-// and beamline still use a fixed L3000.
-func suspiciousCeiling(budget int) int {
-	return min(max(100*budget, 500), gridMax)
-}
-
-// envelopeClass derives the legacy 0/1/2 classification from a v6/v7 envelope's
-// level field. -1 → benign (0); 0..=CriticalLevel → hostile (2); CriticalLevel <
-// l <= suspiciousCeiling → suspicious (1); looser → benign (0);
-// nil/null (manual mode, no level info) → hostile (2), fail-safe.
-func envelopeClass(l *int) int {
-	if l == nil {
-		return 2
-	}
-	switch {
-	case *l < 0:
-		return 0
-	case *l <= CriticalLevel:
-		return 2
-	case *l <= suspiciousCeiling(CriticalLevel):
-		return 1
-	default:
-		return 0
-	}
-}
-
 // classificationNames maps integer classification to display string.
 var classificationNames = [3]string{"benign", "suspicious", "hostile"}
 
@@ -10633,42 +10622,18 @@ func classificationName(c int) string {
 }
 
 // verdictClass returns prism's integer verdict class (0=benign, 1=suspicious,
-// 2=hostile) for the envelope, bridging the wire-format versions. v=4/v=5
-// carry `class` directly. v=6/v7 collapse verdict-and-level into `l`/`lvl` and no
-// longer wire-encodes a suspicious band, so the suspicious cutoff is
-// consumer-side; see classFromLevel.
+// 2=hostile) for the envelope, bridging the wire-format versions.
 func (r *litmusMlResponse) verdictClass() int {
 	if r.V == "6" || r.V == "7" {
 		if c, ok := r.DisplayClasses[0]; ok {
 			return c
 		}
+		if d, ok := r.DefaultFPRs[0]; ok {
+			return classAtLevel(r.L, d, suspiciousCeilingFor(d, maxFalsePositiveBudget))
+		}
 		return classFromLevel(r.L)
 	}
 	return r.Classification
-}
-
-// classFromLevel applies prism's consumer-side level policy to a v6/v7 level
-// marker (../litmus/docs/JSON.md). The sentinel -1 is benign; a nil marker is
-// hostile produced under manual thresholds (no level table applies); levels
-// 0..=CriticalLevel are hostile; CriticalLevel < l <= suspiciousCeiling are
-// suspicious; looser levels are benign. Lower
-// levels fire at stricter false-positive cutoffs, so they carry higher
-// confidence. Uses the same CriticalLevel constant as envelopeClass — one
-// cutoff, no divergence.
-func classFromLevel(l *int) int {
-	if l == nil {
-		return 2 // hostile under manual thresholds
-	}
-	switch v := *l; {
-	case v == -1:
-		return 0 // benign sentinel
-	case v <= CriticalLevel:
-		return 2 // hostile
-	case v <= suspiciousCeiling(CriticalLevel):
-		return 1 // suspicious
-	default:
-		return 0 // benign: looser than the ceiling
-	}
 }
 
 // suspiciousT returns the suspicious-band cutoff for rendering. For v=5
@@ -10744,108 +10709,14 @@ func renderBandGradient(_ float64, t float64, class int) template.CSS {
 	))
 }
 
-// levelStops anchor the v6/v7 verdict-stamp spectrum to the per-100M-benigns level
-// (../litmus JSON.md). The level reads like a normalized confidence scale:
-// lower levels fired at stricter false-positive cutoffs (higher-confidence
-// hostile), so they sit at the hot end and cool toward green as the level
-// loosens. Anchors are spaced to match the level table's own non-linear feel.
-var levelStops = []struct {
-	at int
-	c  bandRGB
-}{
-	{0, bandRGB{150, 50, 225}},    // violet — strictest cutoff, off-the-charts confident
-	{1, bandRGB{235, 55, 55}},     // red
-	{50, bandRGB{250, 140, 35}},   // orange — litmus's default operating level
-	{150, bandRGB{240, 205, 60}},  // yellow
-	{500, bandRGB{150, 200, 80}},  // greenish
-	{1000, bandRGB{85, 195, 115}}, // green — loosest cutoff
-}
-
-// levelColor interpolates the spectrum at a clamped level.
-func levelColor(level int) bandRGB {
-	if level <= levelStops[0].at {
-		return levelStops[0].c
-	}
-	last := levelStops[len(levelStops)-1]
-	if level >= last.at {
-		return last.c
-	}
-	for i := range len(levelStops) - 1 {
-		lo, hi := levelStops[i], levelStops[i+1]
-		if level <= hi.at {
-			t := float64(level-lo.at) / float64(hi.at-lo.at)
-			return mixRGB(lo.c, hi.c, t)
-		}
-	}
-	return last.c
-}
-
-// levelGradient renders the verdict stamp directly from a v6/v7 level marker,
-// independent of the discrete verdict class. The benign sentinel (-1) is a
-// solid green; a level 0..1000 walks the violet→red→orange→yellow→green
-// spectrum; a nil marker (hostile via manual thresholds, no level table)
-// renders red. The two stops add a light→dark sheen matching the band style.
-func levelGradient(level *int) template.CSS {
-	switch {
-	case level == nil:
-		return levelGradientCSS(bandRGB{235, 55, 55}, false) // manual-threshold hostile
-	case *level < 0:
-		return levelGradientCSS(bandRGB{45, 175, 100}, true) // benign sentinel: solid green
-	default:
-		return levelGradientCSS(levelColor(*level), false)
-	}
-}
-
-// levelGradientCSS turns a base color into the two-stop gradient. solid emits
-// the same color for both stops (a flat fill) for the benign verdict.
-func levelGradientCSS(base bandRGB, solid bool) template.CSS {
-	left, right := base, base
-	if !solid {
-		left = mixRGB(base, bandRGB{255, 255, 255}, 0.14)
-		right = mixRGB(base, bandRGB{0, 0, 0}, 0.10)
-	}
-	return template.CSS(fmt.Sprintf( //nolint:gosec // rgb derived from in-package ints, no user content
-		"linear-gradient(90deg, %s, %s)", cssRGB(left), cssRGB(right),
-	))
-}
-
 func isCurrentWire(version string, level *int) bool {
 	return version == "6" || version == "7" || level != nil
 }
 
-// levelConfidenceFor maps a firing marker and its bundle's default FPR to an
-// estimated hostile probability (1–99%) under a 0.1% (1-in-1,000) reference
-// base rate, derived from Bayes' rule with the ladder's 10%-per-recall-point
-// elasticity: P(hostile | L, Ld) = 1 / (1 + (L/10000) * sqrt(L/max(Ld, 1))).
-// Keep in lockstep with scan::engine::level_confidence_for. Nothing reads 100%.
-//
-// The stored ml.conf is ignored: envelopes written under the old ladder render
-// on this scale like fresh ones.
-func levelConfidenceFor(level *int, defaultFPR int) int {
-	switch {
-	case level == nil:
-		return 99 // hostile under manual thresholds: no level to place it by
-	case *level < 0:
-		return 0
-	}
-	n := float64(*level)
-	ld := float64(max(defaultFPR, 1))
-	pct := 100.0 / (1.0 + (n/10000.0)*math.Sqrt(n/ld))
-	return int(min(max(math.Round(pct), 1), 99))
-}
-
-func levelConfidence(level *int) int {
-	return levelConfidenceFor(level, CriticalLevel)
-}
-
-// stampGradient picks the verdict-stamp gradient for one file, dispatching on
-// the envelope version so the choice lives in one place rather than the
-// template. v=6/v7 color by level; v=5 uses the single deciding threshold; v=4
-// uses both band edges. prob/level are per-file; the threshold/class/band edges
-// are the envelope-level values, mirroring the prior template behavior.
-func stampGradient(version string, level *int, prob, threshold, suspT, hostT float64, class int) template.CSS {
+// stampGradientFor picks the verdict-stamp gradient for one file at defaultFPR.
+func stampGradientFor(version string, level *int, defaultFPR int, prob, threshold, suspT, hostT float64, class int) template.CSS {
 	if version == "6" || version == "7" {
-		return levelGradient(level)
+		return levelGradientFor(level, defaultFPR)
 	}
 	if threshold > 0 {
 		return renderBandGradient(prob, bandProgressV5(prob, threshold, class), class)

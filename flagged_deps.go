@@ -43,7 +43,7 @@ func flaggedDeps(raisers []hopper.LookupRaiser) (flagged []flaggedDep, dropped i
 		if r.Kind == "member" || r.Name == "" {
 			continue
 		}
-		crit := classFromLevel(r.FiresAt)
+		crit := classFromLevelAt(r.FiresAt, r.Cutoff)
 		if crit < 1 {
 			continue
 		}

@@ -19,6 +19,7 @@ import (
 // than fails: prism can't verify a contract against a repo it can't see.
 func TestScanLevelConstantsInSync(t *testing.T) {
 	const scanModel = "../scan/src/model.rs"
+	const scanVerdict = "../scan/src/model/verdict.rs"
 	_, err := os.Stat(scanModel)
 	if os.IsNotExist(err) {
 		abs, absErr := filepath.Abs(scanModel)
@@ -39,6 +40,8 @@ func TestScanLevelConstantsInSync(t *testing.T) {
 		file      string
 	}{
 		{"CriticalLevel", CriticalLevel, "DEFAULT_SEVERITY_LEVEL", scanModel},
+		{"suspiciousCeilingFloor", suspiciousCeilingFloor, "SUSPICIOUS_CEILING_FLOOR", scanVerdict},
+		{"suspiciousCeilingMultiple", suspiciousCeilingMultiple, "SUSPICIOUS_CEILING_MULTIPLE", scanVerdict},
 	}
 	for _, c := range checks {
 		src, err := os.ReadFile(c.file)

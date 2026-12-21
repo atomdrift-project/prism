@@ -221,7 +221,7 @@ func ossfActionFor(ctx context.Context, sha string, res *storedResult, data *res
 	}
 	reviewedBad := res.Reviewed != nil && res.Reviewed.Label == hopper.ReviewBad
 	worthy := falloutQualifies(data.LLMInterpretation, data.LLMGrade, reviewedBad) &&
-		falloutGraded(data.RiskLevel, data.Level, res.Label == hopper.ReviewBad, ossfAccusers(claims, res.Version), sensDefault)
+		falloutGraded(data.RiskLevel, data.Level, data.Cutoff, res.Label == hopper.ReviewBad, ossfAccusers(claims, res.Version), sensDefault)
 	pkg, ok := osvPackageOf(res.PURLBase)
 	if !ok {
 		// A package worth reporting, of a type OSSF has no place for: say so
