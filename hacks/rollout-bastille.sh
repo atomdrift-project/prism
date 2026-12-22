@@ -115,8 +115,8 @@ HOPPER_DB_LINE=$(awk -v h="$HOPPER_DB_HOST" '$0 ~ "[[:space:]]" h "([[:space:]]|
 [ -z "$HOPPER_DB_LINE" ] && die "$HOPPER_DB_HOST not found in /etc/hosts — add an entry (mapping to the DB jail IP) before deploying"
 log "Using $HOPPER_DB_HOST: $HOPPER_DB_LINE"
 
-# Tracks whether any restart-affecting change happened (binary or rc.d).
-# Set to 1 by binary diff or rc.d/prism diff below.
+# Tracks whether any restart-affecting change happened: set to 1
+# below when the binary, rc.d/prism, or the download sign-in key differs.
 NEEDS_PRISM_RESTART=0
 
 # --- Build jail setup ---
@@ -236,6 +236,29 @@ if [ -s "$BEAMLINE_TOKEN_SRC" ]; then
     set -x
 elif ! doas bastille cmd "$RUN" test -s /home/prism/.tok/beamline; then
     log "WARNING: no Beamline API token at ${BEAMLINE_TOKEN_SRC}; false-positive reports stay off until one lands at /home/prism/.tok/beamline"
+fi
+
+# --- Download sign-in key ---
+# The key the console (dash) signs its sign-ins with, the same one its deploy
+# uploads from ~/.tok/lab-sso. Installed at ~prism/.tok/lab-sso, where prism
+# looks by default. Sourced from the deploying operator's ~/.tok/lab-sso
+# (override with LAB_SSO_KEY_SRC), over stdin so it is on no command line.
+# prism reads it only at startup, so a new or changed key needs a restart.
+# Deploy the console with it first: until then its sign-in page is a 404.
+LAB_SSO_KEY_SRC=${LAB_SSO_KEY_SRC:-${HOME:-}/.tok/lab-sso}
+if [ -s "$LAB_SSO_KEY_SRC" ]; then
+    log "Installing download sign-in key from ${LAB_SSO_KEY_SRC}"
+    doas bastille cmd "$RUN" su -l prism -c \
+        "umask 077; mkdir -p ~/.tok && cat > ~/.tok/lab-sso.new" <"$LAB_SSO_KEY_SRC"
+    if doas bastille cmd "$RUN" cmp -s /home/prism/.tok/lab-sso.new /home/prism/.tok/lab-sso 2>/dev/null; then
+        doas bastille cmd "$RUN" rm -f /home/prism/.tok/lab-sso.new
+    else
+        log "Download sign-in key changed — will restart"
+        doas bastille cmd "$RUN" mv -f /home/prism/.tok/lab-sso.new /home/prism/.tok/lab-sso
+        NEEDS_PRISM_RESTART=1
+    fi
+elif ! doas bastille cmd "$RUN" test -s /home/prism/.tok/lab-sso; then
+    log "WARNING: no download sign-in key at ${LAB_SSO_KEY_SRC}; downloads that need sign-in are disabled until one lands at /home/prism/.tok/lab-sso"
 fi
 
 # --- CSRF signing key ---
@@ -392,8 +415,8 @@ doas bastille cmd "$RUN" chown root:wheel /usr/local/bin/prism.new
 doas bastille cmd "$RUN" chmod 755 /usr/local/bin/prism.new
 
 if doas bastille cmd "$RUN" cmp -s /usr/local/bin/prism.new /usr/local/bin/prism 2>/dev/null; then
-    log "Binary unchanged — leaving running service alone"
-    doas bastille cmd "$RUN" rm -f /usr/local/bin/prism.new
+    # prism.new stays: a restart for the key or rc.d still moves it into place.
+    log "Binary unchanged"
 else
     log "Binary changed — will restart"
     NEEDS_PRISM_RESTART=1
@@ -498,6 +521,7 @@ if [ "$NEEDS_PRISM_RESTART" = 1 ]; then
     fi
 else
     log "Skipping restart — no changes detected"
+    doas bastille cmd "$RUN" rm -f /usr/local/bin/prism.new
 fi
 
 if ! doas bastille cmd "$RUN" service cloudflared status >/dev/null 2>&1; then

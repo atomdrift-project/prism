@@ -7615,6 +7615,13 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 	}
 
 	if downloadGate(r, sha, reqLogger) {
+		if ssoKey == nil {
+			renderError(w, r, http.StatusForbidden, errorData{
+				Title:   "Download disabled",
+				Message: "This file needs sign-in to download, and sign-in is not available.",
+			})
+			return
+		}
 		http.Redirect(w, r, "/_/signin?sha="+sha, http.StatusSeeOther)
 		return
 	}

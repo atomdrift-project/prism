@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -151,7 +153,7 @@ func TestSignIn(t *testing.T) {
 // The gate withholds what only an upload brought in, unless it is a type
 // researchers come for, small enough, and nothing was unpacked from it; a
 // signed-in visitor gets everything; not knowing withholds; and without a key
-// it only logs.
+// what needs sign-in is withheld from everyone, and nothing else is.
 func TestDownloadGate(t *testing.T) {
 	w := newTestStore(t)
 	withSSO(t)
@@ -218,13 +220,60 @@ func TestDownloadGate(t *testing.T) {
 	}
 
 	ssoKey = nil
-	if withheld(pe, false) {
-		t.Error("withheld without a key: the gate should only log")
+	for _, signedIn := range []bool{false, true} {
+		if !withheld(pe, signedIn) {
+			t.Errorf("without a key (signed in: %v): an uploaded Windows executable is not withheld", signedIn)
+		}
+		for name, sha := range map[string]string{"an uploaded ELF": elf, "a crawled Windows executable": crawled} {
+			if withheld(sha, signedIn) {
+				t.Errorf("without a key (signed in: %v): %s is withheld", signedIn, name)
+			}
+		}
 	}
 
 	ssoKey = []byte(testSSOKey)
 	hopperStore.Store(nil)
 	if !withheld(pe, false) {
 		t.Error("not withheld with hopper's database gone: not knowing must withhold")
+	}
+}
+
+// The key comes from PRISM_SSO_KEY_FILE, else PRISM_SSO_KEY, else
+// ~/.tok/lab-sso; one too short is none.
+func TestLoadSSO(t *testing.T) {
+	logger = slog.New(slog.DiscardHandler)
+	withSSO(t)
+	home := t.TempDir() // not the developer's, whose ~/.tok may hold a real key
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".tok"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, key string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	homeKey, envKey, fileKey := strings.Repeat("h", 32), strings.Repeat("e", 32), strings.Repeat("f", 32)
+	homeFile := filepath.Join(home, ".tok", "lab-sso")
+	keyFile := write(filepath.Join(home, "key"), fileKey)
+	empty := write(filepath.Join(home, "empty"), "")
+	for _, tc := range []struct{ name, file, env, home, want string }{
+		{"nothing", "", "", "", ""},
+		{"home", "", "", homeKey, homeKey},
+		{"environment over home", "", envKey, homeKey, envKey},
+		{"file over both", keyFile, envKey, homeKey, fileKey},
+		{"empty file falls back", empty, "", homeKey, homeKey},
+		{"empty file alone", empty, "", "", ""},
+		{"too short", "", "short", "", ""},
+	} {
+		t.Setenv("PRISM_SSO_KEY_FILE", tc.file)
+		t.Setenv("PRISM_SSO_KEY", tc.env)
+		write(homeFile, tc.home)
+		loadSSO()
+		if string(ssoKey) != tc.want {
+			t.Errorf("%s: key %q, want %q", tc.name, ssoKey, tc.want)
+		}
 	}
 }

@@ -8,8 +8,11 @@
 # /etc/prism/pgpass does not already contain an entry for the selected host.
 # BEAMLINE_TOKEN_SRC (default ~/.tok/beamline) is the Beamline API token prism
 # files false-positive reports with; without one they stay off.
+# LAB_SSO_KEY_SRC (default ~/.tok/lab-sso) is the key the console signs download
+# sign-ins with; without one, downloads that need sign-in are disabled. Deploy
+# the console with it first.
 #
-# The PostgreSQL password, CSRF key, Beamline token, and Tunnel token are not
+# The PostgreSQL password, CSRF key, Beamline token, sign-in key, and Tunnel token are not
 # placed in a unit, environment file, process environment, or command line;
 # systemd supplies them from its per-service credential directories.
 #
@@ -29,6 +32,8 @@ PGPASS_FILE=/etc/prism/pgpass
 CSRF_FILE=/etc/prism/csrf-key
 BEAMLINE_TOKEN_FILE=/etc/prism/beamline-token
 BEAMLINE_TOKEN_SRC=${BEAMLINE_TOKEN_SRC:-${HOME:-}/.tok/beamline}
+LAB_SSO_KEY_FILE=/etc/prism/lab-sso
+LAB_SSO_KEY_SRC=${LAB_SSO_KEY_SRC:-${HOME:-}/.tok/lab-sso}
 TUNNEL_TOKEN_FILE=/etc/prism/cloudflared-token
 BINARY_TARGET=/usr/local/bin/prism
 BACKUP_DIR=/usr/local/lib/prism
@@ -289,6 +294,16 @@ if [ -s "$BEAMLINE_TOKEN_SRC" ]; then
 elif ! as_root test -s "$BEAMLINE_TOKEN_FILE"; then
     log "WARNING: no Beamline API token at $BEAMLINE_TOKEN_SRC; false-positive reports stay off until one is installed at $BEAMLINE_TOKEN_FILE"
     as_root install -o root -g root -m 0600 /dev/null "$BEAMLINE_TOKEN_FILE"
+fi
+
+# The console's download sign-in key, installed the same way and, for the same
+# reason, empty when there is none.
+if [ -s "$LAB_SSO_KEY_SRC" ]; then
+    log "Installing the download sign-in key from $LAB_SSO_KEY_SRC"
+    as_root install -o root -g root -m 0600 "$LAB_SSO_KEY_SRC" "$LAB_SSO_KEY_FILE"
+elif ! as_root test -s "$LAB_SSO_KEY_FILE"; then
+    log "WARNING: no download sign-in key at $LAB_SSO_KEY_SRC; downloads that need sign-in are disabled until one is installed at $LAB_SSO_KEY_FILE"
+    as_root install -o root -g root -m 0600 /dev/null "$LAB_SSO_KEY_FILE"
 fi
 
 log "Installing the unit and binary atomically"

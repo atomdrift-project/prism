@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/atomdrift-project/hopper"
 	"github.com/atomdrift-project/hopper/store"
 )
 
@@ -32,8 +34,7 @@ import (
 //	console    -> <origin>/_/auth?state&sub&exp&sig  checked against LAB_SSO_KEY
 //	/_/auth    -> /{sha}                        session cookie; Download again
 //
-// Until a key is configured nothing is enforced: every decision is logged as
-// it would be made, so the share of downloads it would stop is known first.
+// Without a key nobody can sign in, so those files do not download at all.
 
 const (
 	// sessionCookieName holds a signed-in visitor's pseudonym:
@@ -54,8 +55,8 @@ const (
 )
 
 var (
-	// ssoKey is LAB_SSO_KEY, shared with the console. Empty: the gate only
-	// logs.
+	// ssoKey is LAB_SSO_KEY, shared with the console. Empty: nobody can sign
+	// in, and what needs it does not download.
 	ssoKey []byte
 	// consoleOrigin is where sign-in happens.
 	consoleOrigin = "https://console.atomdrift.com"
@@ -108,26 +109,33 @@ var openTypes = map[string]int64{
 	"pickle": textCap, "nrbf": textCap,
 }
 
-// loadSSO reads the console's signing key from PRISM_SSO_KEY_FILE (preferred)
-// or PRISM_SSO_KEY, and the console's origin from CONSOLE_ORIGIN.
+// loadSSO reads the console's signing key from PRISM_SSO_KEY_FILE, else
+// PRISM_SSO_KEY, else ~/.tok/lab-sso, where the console's deploy finds it too,
+// and the console's origin from CONSOLE_ORIGIN.
 func loadSSO() {
 	consoleOrigin = strings.TrimRight(cmp.Or(strings.TrimSpace(os.Getenv("CONSOLE_ORIGIN")), consoleOrigin), "/")
 	secret := strings.TrimSpace(os.Getenv("PRISM_SSO_KEY"))
 	if path := strings.TrimSpace(os.Getenv("PRISM_SSO_KEY_FILE")); path != "" {
-		data, err := os.ReadFile(path) //nolint:gosec // service-operator configuration, not request input
+		key, err := hopper.ReadTokenFile(path)
 		if err != nil {
-			logger.Warn("failed to read PRISM_SSO_KEY_FILE", "error", err)
+			logger.Warn("no key in PRISM_SSO_KEY_FILE; trying PRISM_SSO_KEY and ~/.tok/lab-sso", "error", err)
 		} else {
-			secret = strings.TrimSpace(string(data))
+			secret = key
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && secret == "" {
+		if key, err := hopper.ReadTokenFile(filepath.Join(home, ".tok", "lab-sso")); err == nil {
+			secret = key
 		}
 	}
 	if len(secret) < 32 {
 		ssoKey = nil
-		logger.Warn("download sign-in not enforced: no PRISM_SSO_KEY of 32 or more characters; decisions are logged only")
+		logger.Warn("download sign-in not configured: no key of 32 or more characters; downloads that need it are disabled",
+			"looked_in", "$PRISM_SSO_KEY_FILE, $PRISM_SSO_KEY, ~/.tok/lab-sso")
 		return
 	}
 	ssoKey = []byte(secret)
-	logger.Info("download sign-in enforced", "console", consoleOrigin)
+	logger.Info("download sign-in configured", "console", consoleOrigin)
 }
 
 func macB64(key []byte, parts ...string) string {
@@ -257,7 +265,8 @@ func checkAssertion(r *http.Request, state, sub, exp, sig string) (string, error
 }
 
 // downloadGate reports whether sha's bytes are withheld from this visitor
-// until they sign in, logging each decision. Not knowing is withholding: a
+// until they sign in, or from everyone when sign-in is not configured, logging
+// each decision. Not knowing is withholding: a
 // file hopper cannot say did not come in by an upload alone is treated as one.
 func downloadGate(r *http.Request, sha string, log *slog.Logger) bool {
 	sub := signedIn(r)
@@ -284,11 +293,14 @@ func downloadGate(r *http.Request, sha string, log *slog.Logger) bool {
 	default:
 		decision = "sign-in"
 	}
-	if decision == "sign-in" && sub != "" {
+	if decision == "sign-in" && ssoKey == nil {
+		// A session from before the key was removed counts for nothing.
+		decision = "disabled"
+	} else if decision == "sign-in" && sub != "" {
 		decision = "signed"
 	}
 	log.Info("download gate",
-		"decision", decision, "enforced", ssoKey != nil, "sub", sub,
+		"decision", decision, "sub", sub,
 		"uploaded", o.Uploaded, "file_type", o.FileType, "size_bytes", o.Size, "members", o.Members)
-	return decision == "sign-in" && ssoKey != nil
+	return decision == "sign-in" || decision == "disabled"
 }

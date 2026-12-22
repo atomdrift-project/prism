@@ -96,7 +96,7 @@ Flags override matching environment variables.
 | `--anon-rate-limit` | — | `25` | Aggregate requests/sec across unverified browser-like visitors before challenge; `0` disables |
 | `--log-level` | `LOG_LEVEL` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`) |
 | — | `PRISM_CSRF_KEY_FILE` | — | File containing the upload/action HMAC key; also signs sign-in sessions |
-| — | `PRISM_SSO_KEY_FILE` / `PRISM_SSO_KEY` | — | The console's `LAB_SSO_KEY`. Unset, download sign-in is only logged |
+| — | `PRISM_SSO_KEY_FILE` / `PRISM_SSO_KEY` | `~/.tok/lab-sso` | The console's `LAB_SSO_KEY`, tried in that order; the deploy scripts install the operator's `~/.tok/lab-sso`. Without it, downloads that need sign-in are disabled |
 | — | `CONSOLE_ORIGIN` | `https://console.atomdrift.com` | Where download sign-in happens |
 | — | `CACHE_DIR` | OS cache directory | Persistent cache location |
 
@@ -125,8 +125,13 @@ them back to `/_/auth` on the host they came from (sha256.is, or any other the
 console's `LAB_ORIGINS` lists; one it does not list cannot sign in); a 30-day
 `prism_id` cookie keeps them signed in on that host. When
 hopper cannot answer, sign-in is required. Every decision is logged as
-`download gate`, with the pseudonym; until `PRISM_SSO_KEY` is set nothing is
-enforced.
+`download gate`, with the pseudonym. Without the console's
+key, files that need sign-in do not download at all. To set it up:
+
+1. `(umask 077; openssl rand -hex 32 > ~/.tok/lab-sso)`, once; copy that file to
+   every machine that deploys prism or the console.
+2. Deploy the console first, or sign-in leads to a 404.
+3. `make deploy`.
 
 ## Viewed-sample escalation
 

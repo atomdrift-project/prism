@@ -16,9 +16,11 @@ EnvironmentFile=/etc/prism/prism.env
 Environment=HOME=/var/cache/prism
 Environment=PGPASSFILE=%d/pgpass
 Environment=PRISM_CSRF_KEY_FILE=%d/csrf-key
+Environment=PRISM_SSO_KEY_FILE=%d/lab-sso
 LoadCredential=pgpass:/etc/prism/pgpass
 LoadCredential=csrf-key:/etc/prism/csrf-key
 LoadCredential=beamline-token:/etc/prism/beamline-token
+LoadCredential=lab-sso:/etc/prism/lab-sso
 
 # fido's persistent cache is the only writable on-disk application path.
 CacheDirectory=prism
