@@ -169,7 +169,7 @@
         a.badge:hover { color: var(--blue); }
         .crit-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); flex: none; }
         .crit-dot.hostile { background: var(--hostile); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
-        .crit-dot.suspicious { background: var(--suspicious); }
+        .crit-dot.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit-dot.notable { background: var(--notable); }
         .ids { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
         .id-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
@@ -185,8 +185,8 @@
         .release-pills .pill[aria-current]:hover { border-color: var(--toxic-muted); color: var(--ink); }
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
         .crit.benign { background: var(--benign); }
-        .crit.dual-use { background: var(--dual-use); }
-        .crit.suspicious { background: #ea580c; }
+        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px #ca8a04; }
+        .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit.hostile { background: var(--hostile); }
         .cites { font-size: 12.5px; color: var(--ink-mid); }
         .cites .first-badge { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; }

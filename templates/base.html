@@ -239,11 +239,12 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .eco-blue { --eco: #1e40af; --eco-bg: #ebf2fe; }
         .eco-indigo { --eco: #3730a3; --eco-bg: #efeffe; }
         .eco-purple { --eco: #6b21a8; --eco-bg: #f6eefe; }
-        /* A verdict, on a list that mixes them: benign is a ring, the rest fill. */
+        /* A verdict, on a list that mixes them: benign and dual-use are rings,
+           the active threats fill. */
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
         .crit.benign { background: none; box-shadow: inset 0 0 0 1.5px var(--benign); }
-        .crit.dual-use { background: var(--dual-use); }
-        .crit.suspicious { background: #ea580c; }
+        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px #ca8a04; }
+        .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit.hostile { background: var(--hostile); }
         /* A thread is one row for a run of catches. Its chip counts them: the
            versions of one package, or the names that behave like it. */
