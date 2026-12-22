@@ -111,10 +111,10 @@ func TestFoldReleaseRows(t *testing.T) {
 	if len(verified) != 1 || verified[0].DiscoveryBadge() != "1st" {
 		t.Errorf("fully verified folded release lost badge: %+v", verified)
 	}
-	whl.Discovery = nil
-	partial := foldReleaseRows([]feedRow{sdist, whl})
-	if len(partial) != 1 || partial[0].DiscoveryBadge() != "" {
-		t.Errorf("partially verified folded release inherited an artifact badge: %+v", partial)
+	whl.Discovery = testDiscovery("beaten")
+	beaten := foldReleaseRows([]feedRow{sdist, whl})
+	if len(beaten) != 1 || beaten[0].DiscoveryBadge() != "" {
+		t.Errorf("beaten folded release inherited an artifact badge: %+v", beaten)
 	}
 }
 

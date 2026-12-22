@@ -147,17 +147,20 @@ func disableDiscoveryCaching(w http.ResponseWriter) {
 }
 
 // mergeReleaseDiscovery rolls up per-artifact discovery awards across a folded
-// multi-artifact release. Every artifact in the release must carry a live,
-// eligible badge; any beaten, unknown, or ineligible artifact suppresses the
-// release badge.
+// multi-artifact release. Any beaten artifact suppresses the release badge;
+// otherwise the conservative combination of verified artifacts stands so a
+// later manual upload of a sibling wheel does not erase an earlier catch.
 func mergeReleaseDiscovery(group []feedRow) *hopper.Discovery {
 	now := time.Now()
 	var merged *hopper.Discovery
 	for i := range group {
-		if group[i].DiscoveryBadge() == "" || group[i].Discovery == nil {
+		d := group[i].Discovery
+		if d != nil && d.Status == "beaten" {
 			return nil
 		}
-		d := group[i].Discovery
+		if group[i].DiscoveryBadge() == "" || d == nil {
+			continue
+		}
 		if merged == nil {
 			cp := *d
 			cp.Sources = append([]string(nil), d.Sources...)
