@@ -214,7 +214,7 @@ func (v *falloutView) head(n int) []falloutRow {
 // tie-breaking.
 func malwareRows(rows []feedRow, sens sensitivity) []feedRow {
 	kept := slices.DeleteFunc(rows, func(r feedRow) bool {
-		return !sens.admitsMalware(r.LabelBad, r.FiresAt, r.Cutoff) || falloutOld(r.AnalyzedAt, r.Published, r.ModTime)
+		return r.DualUse || !sens.admitsMalware(r.LabelBad, r.FiresAt, r.Cutoff) || falloutOld(r.AnalyzedAt, r.Published, r.ModTime)
 	})
 	sortFeedRows(kept)
 	return kept

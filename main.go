@@ -1145,11 +1145,12 @@ type feedRow struct {
 	Class     int
 }
 
-// FirstSeenHere is the verified first filter used by the feed views.
+// FirstSeenHere is the verified first filter used by the feed views, including
+// both verified beats ("1st") and uncited catches ("Exclusive").
 //
 //nolint:gocritic // value receiver matches the template methods on feedRow
 func (r feedRow) FirstSeenHere() bool {
-	return r.DiscoveryBadge() == "1st"
+	return r.DiscoveryBadge() != ""
 }
 
 // FirstSeenTip explains the currently supported discovery badge.
@@ -3727,7 +3728,8 @@ func admitCited(
 		if (q.Label == "" || r.Label == q.Label) && slices.Contains(q.Classes, servedClass(&r)) {
 			return false
 		}
-		if args.sighted && (r.Label == hopper.ReviewGood || len(sightings[string(r.SHA256)].accusers) == 0 ||
+		if args.sighted && (r.Label == hopper.ReviewGood || r.Label == hopper.ReviewDualUse ||
+			len(sightings[string(r.SHA256)].accusers) == 0 ||
 			!sensMax.admitsMalware(r.Label == hopper.ReviewBad, r.FiresAt, r.Cutoff)) {
 			return true
 		}
@@ -4998,6 +5000,7 @@ func sourceDisplay(sourceURL, domain string) (href, label string) {
 type ProvenanceRow struct {
 	Label    string
 	Value    string
+	Title    string
 	Href     string
 	Note     string
 	Mono     bool
@@ -5228,6 +5231,17 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "URL", Value: sourceURL, Href: sourceURL, Mono: true, External: true},
 			{Label: "Original", Value: webAddress(res.OriginalURL), Href: res.OriginalURL, External: true},
 			{Label: "First seen", Value: ts(res.CreatedAt)},
+			func() ProvenanceRow {
+				if res.Classification != "hostile" && res.Label != hopper.ReviewBad {
+					return ProvenanceRow{}
+				}
+				detected := res.FirstAnalyzedAt
+				if detected.IsZero() {
+					detected = res.AnalyzedAt
+				}
+				row, _ := initialDetectionRow(detected, res)
+				return row
+			}(),
 			{Label: "First analyzed", Value: ts(res.FirstAnalyzedAt)},
 			{Label: "Analyzed", Value: ts(res.AnalyzedAt)},
 			{Label: "Last updated", Value: ts(res.UpdatedAt)},

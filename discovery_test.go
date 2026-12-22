@@ -49,7 +49,7 @@ func TestDiscoveryRenderedFromLiveEvidence(t *testing.T) {
 		{SHA256: testSHABare, Classification: "hostile"},
 	}}
 	rows := feedRowsWithDiscovery(t.Context(), snap)
-	if requests != 1 || rows[0].DiscoveryBadge() != "Exclusive" || rows[0].FirstSeenHere() || !rows[1].FirstSeenHere() {
+	if requests != 1 || rows[0].DiscoveryBadge() != "Exclusive" || !rows[0].FirstSeenHere() || !rows[1].FirstSeenHere() {
 		t.Fatalf("wrong badge decisions on %d requests: %+v", requests, rows)
 	}
 	fail = true
@@ -72,5 +72,23 @@ func TestDiscoveryExpiryAndEligibility(t *testing.T) {
 	r.Discovery.ExpiresAt = time.Now().Add(-time.Second)
 	if r.DiscoveryBadge() != "" {
 		t.Fatal("expired discovery badge")
+	}
+}
+
+func TestInitialDetectionRowLatency(t *testing.T) {
+	pub := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	det := pub.Add(3*time.Minute + 12*time.Second)
+	res := &storedResult{
+		CreatedAt: pub.Add(2 * time.Minute),
+		Registry:  registryInfo{PublishedAt: float64(pub.Unix())},
+	}
+	row, ok := initialDetectionRow(det, res)
+	if !ok || row.Label != "Initial detection" || row.Title != "Flagged 3m 12s after publication" {
+		t.Fatalf("publication latency = %+v, %v", row, ok)
+	}
+	res.Registry.PublishedAt = 0
+	row, ok = initialDetectionRow(det, res)
+	if !ok || row.Title != "Flagged 1m 12s after ingestion" {
+		t.Fatalf("ingestion latency = %+v, %v", row, ok)
 	}
 }

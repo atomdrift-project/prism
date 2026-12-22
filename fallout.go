@@ -716,7 +716,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	seen := make(map[string]bool)
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
-		if falloutGraded(row.Classification, row.FiresAt, row.Cutoff, row.LabelBad, len(row.Accusers), sensDefault) &&
+		if !row.DualUse && falloutGraded(row.Classification, row.FiresAt, row.Cutoff, row.LabelBad, len(row.Accusers), sensDefault) &&
 			week.holds(row.CreatedAt) && !falloutOld(row.CreatedAt, row.Published, row.ModTime) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
@@ -1092,7 +1092,7 @@ func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerif
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		if week.holds(row.AnalyzedAt) && !falloutOld(row.AnalyzedAt, row.Published, row.ModTime) &&
+		if !row.DualUse && week.holds(row.AnalyzedAt) && !falloutOld(row.AnalyzedAt, row.Published, row.ModTime) &&
 			falloutTraceable(row.PURLBase, row.URLHost) &&
 			verified.matches(row.Corroborated) && len(falloutMisses(row, sens)) == 0 {
 			out = append(out, *row)

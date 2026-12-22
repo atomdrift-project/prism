@@ -123,7 +123,7 @@ func foldReleaseGroup(group []feedRow) feedRow {
 		}
 	}
 	rep := group[best]
-	rep.Discovery = nil
+	rep.Discovery = mergeReleaseDiscovery(group)
 	rep.Sources = slices.Clone(rep.Sources)
 	rep.Feeds = slices.Clone(rep.Feeds)
 	rep.Accusers = slices.Clone(rep.Accusers)

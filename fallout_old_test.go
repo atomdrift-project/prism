@@ -80,3 +80,23 @@ func TestFalloutOldModTime(t *testing.T) {
 		t.Errorf("folded ModTime %v, want the oldest %v", folded.ModTime, corpus.ModTime)
 	}
 }
+
+func TestDualUseExcludedFromFalloutAndMalware(t *testing.T) {
+	week := falloutWeekOf(falloutTestNow, falloutTestNow)
+	dual := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "pentest-tool", time.Hour)
+	dual.DualUse = true
+	hostile := hostileRow(testSHABare, "npm", "javascript", "O1(C)", "stealer", 2*time.Hour)
+
+	for name, got := range map[string][]feedRow{
+		"Fallout": falloutRowsInWindow([]feedRow{dual, hostile}, week, falloutAny, sensDefault),
+		"Malware": malwareRows([]feedRow{dual, hostile}, sensDefault),
+	} {
+		if len(got) != 1 || got[0].Package != "stealer" {
+			t.Errorf("%s holds %+v, want only stealer", name, got)
+		}
+	}
+	dual.LLMGrade = ""
+	if got := reviewRows([]feedRow{dual}, week, false); len(got) != 0 {
+		t.Errorf("Review holds %d dual-use rows, want 0", len(got))
+	}
+}

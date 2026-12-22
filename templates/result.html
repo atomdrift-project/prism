@@ -430,7 +430,7 @@
             <div class="rail-block">
                 <h2 class="rail-title">{{.Title}}</h2>
                 <div class="prov">
-                    {{range .Rows}}<div>{{if not .Label}}{{if .Href}}<a class="whole" href="{{.Href}}" title="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}} draggable="false">{{.Value}}</a>{{else}}<span class="whole">{{.Value}}</span>{{end}}{{else}}<span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}" title="{{.Value}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{.Value}}">{{.Value}}</span>{{end}}{{end}}</div>{{with .Note}}<p class="prov-note">{{.}}</p>{{end}}{{end}}
+                    {{range .Rows}}<div>{{if not .Label}}{{if .Href}}<a class="whole" href="{{.Href}}" title="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}} draggable="false">{{.Value}}</a>{{else}}<span class="whole">{{.Value}}</span>{{end}}{{else}}<span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}" title="{{if .Title}}{{.Title}}{{else}}{{.Value}}{{end}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{if .Title}}{{.Title}}{{else}}{{.Value}}{{end}}">{{.Value}}</span>{{end}}{{end}}</div>{{with .Note}}<p class="prov-note">{{.}}</p>{{end}}{{end}}
                 </div>
             </div>
             {{end}}

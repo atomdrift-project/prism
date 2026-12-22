@@ -117,7 +117,7 @@ func reviewRows(rows []feedRow, week falloutWeek, feedsOnly bool) []feedRow {
 	out := make([]feedRow, 0, len(rows)/2)
 	for i := range rows {
 		row := rows[i]
-		if !week.holds(row.AnalyzedAt) || !falloutTraceable(row.PURLBase, row.URLHost) ||
+		if row.DualUse || !week.holds(row.AnalyzedAt) || !falloutTraceable(row.PURLBase, row.URLHost) ||
 			falloutOld(row.AnalyzedAt, row.Published, row.ModTime) || feedsOnly && !row.Corroborated {
 			continue
 		}

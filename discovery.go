@@ -14,7 +14,7 @@ import (
 	"github.com/atomdrift-project/hopper"
 )
 
-var discoveryEnabled = os.Getenv("PRISM_DISCOVERY") == "1"
+var discoveryEnabled = os.Getenv("PRISM_DISCOVERY") != "0"
 
 func liveDiscovery(ctx context.Context, hashes []string) map[string]*hopper.Discovery {
 	if !discoveryEnabled || len(hashes) == 0 || hopperClient == nil || hopperAPIAddr == "" {
@@ -141,16 +141,133 @@ func fileDiscovery(ctx context.Context, sha string, res *storedResult, class str
 }
 
 func disableDiscoveryCaching(w http.ResponseWriter) {
-	if discoveryEnabled {
+	if discoveryEnabled && hopperClient != nil && hopperAPIAddr != "" {
 		w.Header().Set("Cache-Control", "no-store")
 	}
+}
+
+// mergeReleaseDiscovery rolls up per-artifact discovery awards across a folded
+// multi-artifact release. Every artifact in the release must carry a live,
+// eligible badge; any beaten, unknown, or ineligible artifact suppresses the
+// release badge.
+func mergeReleaseDiscovery(group []feedRow) *hopper.Discovery {
+	now := time.Now()
+	var merged *hopper.Discovery
+	for i := range group {
+		if group[i].DiscoveryBadge() == "" || group[i].Discovery == nil {
+			return nil
+		}
+		d := group[i].Discovery
+		if merged == nil {
+			cp := *d
+			cp.Sources = append([]string(nil), d.Sources...)
+			merged = &cp
+			continue
+		}
+		if !d.DetectedAt.IsZero() && (merged.DetectedAt.IsZero() || d.DetectedAt.Before(merged.DetectedAt)) {
+			merged.DetectedAt = d.DetectedAt
+		}
+		if d.CheckedAt.Before(merged.CheckedAt) {
+			merged.CheckedAt = d.CheckedAt
+		}
+		if d.ExpiresAt.Before(merged.ExpiresAt) {
+			merged.ExpiresAt = d.ExpiresAt
+		}
+		if d.Status == "first" {
+			if merged.Status != "first" || d.LeadSeconds < merged.LeadSeconds {
+				merged.Status = "first"
+				merged.LeadSeconds = d.LeadSeconds
+				merged.Source = d.Source
+				merged.Evidence = d.Evidence
+			}
+		}
+	}
+	if merged == nil || discoveryBadge(merged, now) == "" {
+		return nil
+	}
+	return merged
+}
+
+// initialDetectionRow builds the "Initial detection" provenance row for a
+// hostile or bad sample, with a mouseover showing the latency from publication
+// time (or initial ingestion time when publication time is unknown).
+func initialDetectionRow(detected time.Time, res *storedResult) (ProvenanceRow, bool) {
+	if detected.IsZero() || res == nil {
+		return ProvenanceRow{}, false
+	}
+	var tip string
+	if res.Registry.PublishedAt > 0 {
+		published := time.Unix(int64(res.Registry.PublishedAt), 0).UTC()
+		if !detected.Before(published) {
+			tip = fmt.Sprintf("Flagged %s after publication", formatLatency(detected.Sub(published)))
+		}
+	}
+	if tip == "" && !res.CreatedAt.IsZero() && !detected.Before(res.CreatedAt) {
+		tip = fmt.Sprintf("Flagged %s after ingestion", formatLatency(detected.Sub(res.CreatedAt)))
+	}
+	return ProvenanceRow{
+		Label: "Initial detection",
+		Value: detected.UTC().Format("2006-01-02 15:04:05 UTC"),
+		Title: tip,
+	}, true
+}
+
+func formatLatency(d time.Duration) string {
+	d = d.Round(time.Second)
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	}
+	if d < time.Hour {
+		m := int(d / time.Minute)
+		s := int((d % time.Minute) / time.Second)
+		if s == 0 {
+			return fmt.Sprintf("%dm", m)
+		}
+		return fmt.Sprintf("%dm %ds", m, s)
+	}
+	if d < 24*time.Hour {
+		h := int(d / time.Hour)
+		m := int((d % time.Hour) / time.Minute)
+		if m == 0 {
+			return fmt.Sprintf("%dh", h)
+		}
+		return fmt.Sprintf("%dh %dm", h, m)
+	}
+	days := int(d / (24 * time.Hour))
+	h := int((d % (24 * time.Hour)) / time.Hour)
+	if h == 0 {
+		return fmt.Sprintf("%dd", days)
+	}
+	return fmt.Sprintf("%dd %dh", days, h)
 }
 
 func showFileDiscovery(ctx context.Context, w http.ResponseWriter, sha string, res *storedResult, data *resultData) {
 	d := fileDiscovery(ctx, sha, res, data.RiskLevel)
 	data.DiscoveryBadge = discoveryBadge(d, time.Now())
 	data.FirstSeenTip = discoveryTip(d)
+	if d != nil && !d.DetectedAt.IsZero() {
+		if row, ok := initialDetectionRow(d.DetectedAt, res); ok {
+			upsertProvenanceRow(data.Provenance, "Provenance", row)
+			upsertProvenanceRow(data.ShortProv, "Provenance", row)
+		}
+	}
 	if data.DiscoveryBadge != "" {
 		w.Header().Set("Cache-Control", "no-store")
+	}
+}
+
+func upsertProvenanceRow(groups []ProvenanceGroup, title string, row ProvenanceRow) {
+	for i := range groups {
+		if groups[i].Title != title {
+			continue
+		}
+		for j := range groups[i].Rows {
+			if groups[i].Rows[j].Label == row.Label {
+				groups[i].Rows[j] = row
+				return
+			}
+		}
+		groups[i].Rows = append(groups[i].Rows, row)
+		return
 	}
 }
