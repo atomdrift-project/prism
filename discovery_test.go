@@ -83,7 +83,7 @@ func TestInitialDetectionRowLatency(t *testing.T) {
 		Registry:  registryInfo{PublishedAt: float64(pub.Unix())},
 	}
 	row, ok := initialDetectionRow(det, res)
-	if !ok || row.Label != "Initial detection" || row.Title != "Flagged 3m 12s after publication" {
+	if !ok || row.Label != "Initial detection" || row.Value != "22 Dec 2026 10:03 UTC" || row.Title != "Flagged 3m 12s after publication" {
 		t.Fatalf("publication latency = %+v, %v", row, ok)
 	}
 	res.Registry.PublishedAt = 0

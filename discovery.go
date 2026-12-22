@@ -191,6 +191,9 @@ func mergeReleaseDiscovery(group []feedRow) *hopper.Discovery {
 	return merged
 }
 
+// provenanceTime is how every UTC time in the Provenance group is written.
+const provenanceTime = "2 Jan 2006 15:04 UTC"
+
 // initialDetectionRow builds the "Initial detection" provenance row for a
 // hostile or bad sample, with a mouseover showing the latency from publication
 // time (or initial ingestion time when publication time is unknown).
@@ -210,7 +213,7 @@ func initialDetectionRow(detected time.Time, res *storedResult) (ProvenanceRow, 
 	}
 	return ProvenanceRow{
 		Label: "Initial detection",
-		Value: detected.UTC().Format("2006-01-02 15:04:05 UTC"),
+		Value: detected.UTC().Format(provenanceTime),
 		Title: tip,
 	}, true
 }

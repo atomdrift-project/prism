@@ -5232,7 +5232,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 		if t.IsZero() {
 			return ""
 		}
-		return t.Format("2 Jan 2006 15:04 UTC")
+		return t.UTC().Format(provenanceTime)
 	}
 	// Only surface the canonical hash when it actually differs — for a
 	// standalone file it equals the sample's own SHA256 and adds noise.
@@ -5285,7 +5285,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 				return row
 			}(),
 			{Label: "First analyzed", Value: ts(res.FirstAnalyzedAt)},
-			{Label: "Analyzed", Value: ts(res.AnalyzedAt)},
+			{Label: "Last analyzed", Value: ts(res.AnalyzedAt)},
 			{Label: "Last updated", Value: ts(res.UpdatedAt)},
 			{Label: "Label", Value: res.Label},
 			{Label: "Labelled by", Value: res.LabelSource},
