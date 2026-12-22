@@ -137,7 +137,7 @@ func TestResultTemplateRendersDualUse(t *testing.T) {
 	if !strings.Contains(html, `<span class="verdict dual-use" title="Reviewed as dual-use: legitimate, but capable of misuse">✓ Dual-use<span class="sr-only">`) {
 		t.Error("a dual-use review must render its own badge, with no confidence figure")
 	}
-	if !strings.Contains(html, ".verdict.dual-use { background: var(--dual-use); color: var(--dual-use-ink); }") {
+	if !strings.Contains(html, ".verdict.dual-use { background: var(--dual-use); }") {
 		t.Error("the dual-use badge has no style")
 	}
 }

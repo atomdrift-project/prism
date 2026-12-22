@@ -128,7 +128,7 @@
         .verdict.hostile { background: var(--hostile); }
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
-        .verdict.dual-use { background: var(--dual-use); color: var(--dual-use-ink); }
+        .verdict.dual-use { background: var(--dual-use); }
         /* Download is what a reader comes for, so it stays out; the menu beside
            it holds the rest. It is a disclosure, so it opens without a script. */
         .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
@@ -185,7 +185,7 @@
         .release-pills .pill[aria-current]:hover { border-color: var(--toxic-muted); color: var(--ink); }
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
         .crit.benign { background: var(--benign); }
-        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px #ca8a04; }
+        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px var(--dual-use); }
         .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit.hostile { background: var(--hostile); }
         .cites { font-size: 12.5px; color: var(--ink-mid); }

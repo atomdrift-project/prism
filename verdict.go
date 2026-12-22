@@ -89,7 +89,7 @@ func currentVerdict(ctx context.Context, sha string, res *storedResult, reqLogge
 // cyclotron) keeps the scanner's confidence and adds the agreement to the
 // tip; a review's has set the verdict itself (hopper.LookupReview), so the
 // scanner's confidence is dropped and the tip names the review. A dual-use
-// label always leads, with its own yellow badge apart from the scanners'
+// label always leads, with its own purple badge apart from the scanners'
 // suspicious amber: no scanner verdict says dual-use, and the label is a
 // person's ruling.
 func applyLabel(data *resultData, res *storedResult, class string) {

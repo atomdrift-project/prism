@@ -40,11 +40,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             --field: #8a8a8a;
             --hostile: #be123c;
             --suspicious: #b45309;
-            /* Dual-use: a review's ruling, between suspicious and benign, so the
-               verdicts run red, orange, yellow, green. Dark text: white on yellow
-               fails AA; this pair is 7.6:1. */
-            --dual-use: #eab308;
-            --dual-use-ink: #422006;
+            /* Dual-use: a review's ruling, off the threat-severity axis — purple
+               like purple team (offensive capability in legitimate hands). White
+               text on this purple is 7.0:1 (AAA). */
+            --dual-use: #7e22ce;
             --benign: #15803d;
             --toxic: #d0ff00;
             --toxic-muted: #9abe25;
@@ -243,7 +242,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
            the active threats fill. */
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
         .crit.benign { background: none; box-shadow: inset 0 0 0 1.5px var(--benign); }
-        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px #ca8a04; }
+        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px var(--dual-use); }
         .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit.hostile { background: var(--hostile); }
         /* A thread is one row for a run of catches. Its chip counts them: the
