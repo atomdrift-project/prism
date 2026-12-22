@@ -137,6 +137,12 @@ Escalation is deduplicated, rate-limited, and triggered through the browser's
 wait channel rather than an ordinary detail-page request. This prevents
 crawlers from promoting the entire feed.
 
+## Metrics and profiling
+
+`/_/metrik` (Prometheus) and `/_/pprof/` answer only direct requests from a
+loopback or private address. Through Cloudflare, or any other proxy, they are
+404.
+
 ## Deployment
 
 ```bash

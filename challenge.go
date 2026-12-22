@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The challenge is a human bypass for the rate limiter: a visitor who trips the
@@ -28,6 +29,8 @@ const (
 	passCookieName  = "prism_pass"
 	passMaxAge      = time.Hour        // unthrottled browsing earned by one solve
 	challengeMaxAge = 10 * time.Minute // how long a presented problem stays solvable
+	// maxChallengeBody fits the token, the answer and the longest URL to return to.
+	maxChallengeBody = 64 << 10
 )
 
 // passMAC binds the client IP and expiry into the pass-cookie signature.
@@ -140,6 +143,9 @@ func handleChallenge(w http.ResponseWriter, r *http.Request) {
 		serveChallenge(w, r, 0, false)
 		return
 	}
+	// The route is open to anyone and exempt from rate limiting, and a
+	// multipart body would otherwise spill to disk without bound.
+	r.Body = http.MaxBytesReader(w, r.Body, maxChallengeBody)
 	if challengeSolved(r, r.PostFormValue("token"), r.PostFormValue("answer")) {
 		issuePass(w, r)
 		logger.Info("challenge solved", "client_ip", clientIP(r))
@@ -170,9 +176,13 @@ func challengeSolved(r *http.Request, token, answerStr string) bool {
 }
 
 // sanitizeNext keeps only local, single-slash paths so the post-solve redirect
-// cannot be turned into an open redirect to another origin.
+// cannot be turned into an open redirect to another origin. A browser reads a
+// backslash in a path as a slash and drops tabs and newlines, so "/\evil.com"
+// and "/\t/evil.com" both name another host.
 func sanitizeNext(next string) string {
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+	path, _, _ := strings.Cut(next, "?")
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") ||
+		strings.Contains(path, `\`) || strings.ContainsFunc(next, unicode.IsControl) {
 		return "/"
 	}
 	return next

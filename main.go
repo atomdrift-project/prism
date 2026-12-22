@@ -2593,7 +2593,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              net.JoinHostPort(listenAddr, port),
-		Handler:           obs.Middleware(requestLogger(rl.limit(redirectLegacyHost(securityHeaders(mux))))),
+		Handler:           withMiddleware(mux, rl),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      150 * time.Second, // 120s analysis + buffer
@@ -2712,6 +2712,16 @@ func main() {
 	logger.Info("server stopped")
 }
 
+// withMiddleware wraps mux in what every request passes through. securityHeaders
+// is outside the limiter so that the challenge page and a bare 429 carry them
+// too. Cross-origin protection refuses a POST another site (a sibling
+// subdomain included) makes a browser send, before any handler reads it; the
+// CSRF tokens stand behind it.
+func withMiddleware(mux http.Handler, rl *rateLimiter) http.Handler {
+	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
+	return obs.Middleware(requestLogger(redirectLegacyHost(securityHeaders(rl.limit(sameOrigin)))))
+}
+
 func newMux() *http.ServeMux {
 	// Force the MIME types we serve. Some hosts (FreeBSD jails, minimal
 	// containers) ship a /etc/mime.types that maps .js to text/plain, which
@@ -2805,7 +2815,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /_/challenge", handleChallenge)
 	mux.HandleFunc("GET /_/health", handleHealth)
 	mux.HandleFunc("GET /_/stats", handleStats)
-	mux.Handle("GET /_/metrik", obs.MetricsHandler())
+	mux.HandleFunc("GET /_/metrik", localOnly(obs.MetricsHandler().ServeHTTP))
 	registerPprof(mux)
 	mux.HandleFunc("GET /{ecosystem}", handleEcosystemRedirect)
 	mux.HandleFunc("GET /{ecosystem}/", handleEcosystem)
@@ -2833,12 +2843,28 @@ func registerPprof(mux *http.ServeMux) {
 	}))
 }
 
-// localOnly wraps h so it serves only requests from a loopback or private
-// address, returning 404 (not 403) to anyone else so the endpoint's
+// localOnly wraps h so it serves only requests made directly from a loopback or
+// private address, returning 404 (not 403) to anyone else so the endpoint's
 // existence isn't advertised to the public internet.
+//
+// It reads the connection's own address, never clientIP: that believes
+// Cf-Connecting-Ip, which anyone who reaches prism without going through
+// Cloudflare can set to 127.0.0.1. The tunnel itself connects from loopback, so
+// a request any proxy forwarded is refused whatever address it names.
 func localOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ip := net.ParseIP(clientIP(r))
+		for _, name := range [...]string{"Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "Forwarded"} {
+			if len(r.Header.Values(name)) > 0 {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ip := net.ParseIP(host)
 		if ip == nil || !ip.IsLoopback() && !ip.IsPrivate() {
 			http.NotFound(w, r)
 			return
@@ -2966,10 +2992,14 @@ func requestLogger(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/_/health" || r.URL.Path == "/_/metrik" || r.URL.Path == "/favicon.ico" {
 			level = slog.LevelDebug
 		}
+		path := r.URL.RequestURI()
+		if r.URL.Path == "/_/auth" {
+			path = r.URL.Path // the query is a signed sign-in assertion
+		}
 		logger.Log(ctx, level, "http",
 			"method", r.Method,
 			"host", r.Host,
-			"path", r.URL.RequestURI(),
+			"path", path,
 			"status", sr.status,
 			"ms", duration.Milliseconds(),
 			"bytes", sr.bytes,
@@ -2991,6 +3021,10 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		// Pages carry this visitor's CSRF tokens and nonces, and a CDN may
+		// cache by a path's extension (/npm/x.css is a page). Shared caching is
+		// opted into, through cacheShared.
+		h.Set("Cache-Control", "private")
 
 		// Generate separate per-request nonces for <script> and <style>
 		// so a leak in one channel doesn't authorize the other.
@@ -3056,11 +3090,19 @@ func styleNonceFor(r *http.Request) string {
 	return ""
 }
 
+// cacheShared lets shared caches keep a response, which must hold nothing of
+// the visitor's. It drops the CSRF cookie ensureCSRFCookie may just have set:
+// a cache that kept it would give one session to everyone.
+func cacheShared(w http.ResponseWriter, policy string) {
+	w.Header().Del("Set-Cookie")
+	w.Header().Set("Cache-Control", policy)
+}
+
 // cacheStatic adds immutable cache headers for embedded static assets.
 // These are baked into the binary at build time and only change on redeploy.
 func cacheStatic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+		cacheShared(w, "public, max-age=86400, immutable")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -6546,7 +6588,7 @@ func moleculeSizeBucket(atoms int) string {
 // cached hard since the asset ships with the binary.
 func handleFavicon(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+	cacheShared(w, "public, max-age=86400, immutable")
 	if _, err := w.Write(faviconSVG); err != nil {
 		logger.Debug("favicon write failed", "error", err)
 	}
@@ -6565,22 +6607,19 @@ Disallow: /file/
 
 func handleRobots(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	cacheShared(w, "public, max-age=86400")
 	if _, err := io.WriteString(w, robotsTxt); err != nil {
 		logger.Debug("robots.txt write failed", "error", err)
 	}
 }
 
-// handleSecurityTxt serves RFC 9116's security.txt. It expires a quarter
-// after it is read, so a running server never serves a lapsed one.
-func handleSecurityTxt(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	expires := time.Now().UTC().AddDate(0, 3, 0).Truncate(24 * time.Hour)
-	if _, err := fmt.Fprintf(w, "Contact: mailto:security@isotope13.io\nExpires: %s\nPreferred-Languages: en\nCanonical: %s.well-known/security.txt\n",
-		expires.Format(time.RFC3339), sha256API); err != nil {
-		logger.Debug("security.txt write failed", "error", err)
-	}
+// securityTxtURL is the organization's RFC 9116 security.txt, the one copy
+// kept for all of its sites.
+const securityTxtURL = "https://isotope13.io/.well-known/security.txt"
+
+func handleSecurityTxt(w http.ResponseWriter, r *http.Request) {
+	cacheShared(w, "public, max-age=86400")
+	http.Redirect(w, r, securityTxtURL, http.StatusFound)
 }
 
 // membersDeferred reports whether res is a compacted-archive envelope whose
@@ -6643,7 +6682,7 @@ func handleFileMembers(w http.ResponseWriter, r *http.Request) {
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400")
+	cacheShared(w, "public, max-age=300, stale-while-revalidate=86400")
 	if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -8470,6 +8509,15 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 // returning.
 func serveUploadedFile(ctx context.Context, w http.ResponseWriter, r *http.Request, part *multipart.Part, maxUploadSize int64, requestStart time.Time, reqLogger *slog.Logger) {
 	filename := filepath.Base(part.FileName())
+	if len(filename) > maxUploadFilename {
+		_ = part.Close() //nolint:errcheck // best-effort
+		reqLogger.Warn("upload rejected: filename too long", "bytes", len(filename))
+		renderError(w, r, http.StatusBadRequest, errorData{
+			Title:   "Upload failed",
+			Message: "The filename is too long.",
+		})
+		return
+	}
 	reqLogger = reqLogger.With("filename", filename)
 
 	// Spool while hashing so sixteen 100 MiB uploads consume bounded disk rather
@@ -8624,6 +8672,10 @@ func redirectExistingSample(ctx context.Context, w http.ResponseWriter, r *http.
 const (
 	// maxUploadSize is shared with the browser-side guard in static/upload.js.
 	maxUploadSize = 100 << 20
+	// maxUploadFilename bounds a name that is logged, cached, shown and sent on
+	// as a header. No filesystem allows a longer one: the most generous is 255
+	// UTF-16 units. A multipart header could carry megabytes.
+	maxUploadFilename = 1024
 	// uploadIngestTimeout bounds the background Beamline analysis. Beamline may
 	// hold an analysis stream for up to 30 minutes on the heaviest artifact.
 	uploadIngestTimeout = 35 * time.Minute
@@ -9659,8 +9711,9 @@ var chromaStylesheet = func() template.CSS {
 // lexers, several filename patterns each — through path/filepath.Match. Called
 // once per rendered line, as it was, it accounted for 90% of a five-second
 // archive render. The answer depends only on the filename, and a page renders
-// at most a handful of distinct ones.
-var lexerCache sync.Map // filename -> cachedLexer
+// at most a handful of distinct ones. The names are an archive's author's to
+// choose, so the cache is bounded.
+var lexerCache = fido.New[string, cachedLexer](fido.Size(4096))
 
 // cachedLexer wraps the result so a filename chroma has no lexer for caches as
 // a hit holding nil, rather than repeating the registry scan every time.
@@ -9670,16 +9723,15 @@ type cachedLexer struct{ lexer chroma.Lexer }
 // none. Coalescing happens once here too: it wraps the lexer, so doing it per
 // call allocated a new wrapper for every line.
 func matchLexer(filename string) chroma.Lexer {
-	if v, ok := lexerCache.Load(filename); ok {
-		if cached, isCached := v.(cachedLexer); isCached {
-			return cached.lexer
-		}
+	if cached, ok := lexerCache.Get(filename); ok {
+		return cached.lexer
 	}
 	var lexer chroma.Lexer
 	if matched := lexers.Match(filename); matched != nil {
 		lexer = chroma.Coalesce(matched)
 	}
-	lexerCache.Store(filename, cachedLexer{lexer: lexer})
+	// The name may share a whole report's backing array; don't keep that alive.
+	lexerCache.Set(strings.Clone(filename), cachedLexer{lexer: lexer})
 	return lexer
 }
 

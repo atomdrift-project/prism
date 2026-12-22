@@ -323,7 +323,7 @@ func writeAtomFeed(w http.ResponseWriter, r *http.Request, feed atomFeed, rows [
 	w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
 	// The live tier refreshes the rows every feedHeadInterval; a max-age no
 	// longer than that keeps a reader's cache from doubling their age.
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	cacheShared(w, "public, max-age=60")
 	if live {
 		disableDiscoveryCaching(w)
 	}
