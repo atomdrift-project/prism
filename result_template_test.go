@@ -79,6 +79,9 @@ func TestResultTemplateParses(t *testing.T) {
 		{name: "parents", data: parentsAndReferrersData(), want: []string{"Found inside", "inner.zip"}, dontWant: []string{"dropper.elf"}},
 		// External citations read as one sentence.
 		{name: "detected_by", data: detectedByData(), want: []string{"Also flagged by", "bleepingcomputer", `href="https://osv.dev/x"`, "2 more."}},
+		// A file caught here first says so above who else flagged it.
+		{name: "first_seen", data: firstSeenData(), want: []string{`class="first-badge"`, "First seen here — caught before external threat feeds."}},
+		{name: "not_first_seen", data: detectedByData(), dontWant: []string{`class="first-badge"`}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,6 +252,13 @@ func detectedByData() resultData {
 		{Source: "osv", URL: "https://osv.dev/x", Note: "MAL-2026-1234"},
 	}
 	d.MoreSources = "+2 more"
+	return d
+}
+
+func firstSeenData() resultData {
+	d := detectedByData()
+	d.DiscoveryBadge = "1st"
+	d.FirstSeenTip = "First seen here — caught before external threat feeds"
 	return d
 }
 

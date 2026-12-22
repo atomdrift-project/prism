@@ -105,19 +105,11 @@ func TestFoldReleaseRows(t *testing.T) {
 	if len(folded[1].Artifacts) != 0 || folded[1].SiblingSHAs() != "" {
 		t.Errorf("single-file release should carry no Artifacts, got %+v", folded[1].Artifacts)
 	}
-	// Release folding keeps the earliest analyzed time and earliest sighting
-	// time, so catching sdist before the external sighting preserves 1st even
-	// when a wheel arrived later.
-	sdist.SightedAt = time.Time{}
-	whl.SightedAt = sdist.AnalyzedAt.Add(30 * time.Minute)
-	foldedFirst := foldReleaseRows([]feedRow{sdist, whl})
-	if len(foldedFirst) != 1 || !foldedFirst[0].FirstSeenHere() {
-		t.Errorf("folded release caught before sighting should be FirstSeenHere, got %+v", foldedFirst)
-	}
-	whl.SightedAt = sdist.AnalyzedAt.Add(-30 * time.Minute)
-	foldedLater := foldReleaseRows([]feedRow{sdist, whl})
-	if len(foldedLater) != 1 || foldedLater[0].FirstSeenHere() {
-		t.Errorf("folded release sighted before first artifact should not be FirstSeenHere, got %+v", foldedLater)
+	sdist.Discovery = testDiscovery("first")
+	whl.Discovery = testDiscovery("first")
+	verified := foldReleaseRows([]feedRow{sdist, whl})
+	if len(verified) != 1 || verified[0].DiscoveryBadge() != "" {
+		t.Errorf("folded release inherited an artifact badge: %+v", verified)
 	}
 }
 

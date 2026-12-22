@@ -596,6 +596,9 @@ func storedResultFromSample(s *store.Sample, filename string, env []byte) stored
 		LabelSource: s.LabelSource,
 		Package:     purlPackageName(s.Name, s.Provenance),
 	}
+	if s.ModTime != nil {
+		res.ModTime = *s.ModTime
+	}
 	if strings.HasPrefix(s.Name, "pkg:") {
 		res.PURLBase = s.Name
 	}
@@ -813,6 +816,7 @@ func feedRowFromStore(r *store.FeedRow, now time.Time) feedRow {
 		FiresAt:        r.FiresAt,
 		Cutoff:         r.Cutoff,
 		Published:      r.RegistryPublished,
+		ModTime:        r.ModTime,
 		URLHost:        hostOfURL(r.URL),
 		AnalyzedAt:     r.CreatedAt,
 		AnalyzedDate:   feedDate(r.CreatedAt, now),

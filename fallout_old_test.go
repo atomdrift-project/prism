@@ -45,3 +45,38 @@ func TestFalloutOldRelease(t *testing.T) {
 		t.Errorf("Review holds %d undated near misses, want 1", len(got))
 	}
 }
+
+// A dataset the walk imports long after it was collected is no catch: its
+// bytes kept their old mtime. Such a file (2026-12-20: a MalJS sample from
+// 2025-07 and a MalwareBazaar 2025-12 dump, both first analyzed that day)
+// leaves the Malware log, the Fallout log and Review, and never claims "1st",
+// though no feed cited it. One whose bytes landed within the week stays.
+func TestFalloutOldModTime(t *testing.T) {
+	week := falloutWeekOf(falloutTestNow, falloutTestNow)
+	corpus := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "corpus", time.Hour)
+	corpus.ModTime = time.Date(2025, 7, 25, 7, 49, 49, 0, time.UTC)
+	corpus.LabelBad = true
+	fresh := hostileRow(testSHABare, "npm", "javascript", "O1(C)", "fresh", 2*time.Hour)
+	fresh.ModTime = fresh.AnalyzedAt.Add(-falloutMaxAge)
+	fresh.LabelBad = true
+
+	if fresh.FirstSeenHere() {
+		t.Error("fresh uncited catch claims first without evidence")
+	}
+	if corpus.FirstSeenHere() {
+		t.Error("corpus import claims 1st")
+	}
+	for name, got := range map[string][]feedRow{
+		"Malware": malwareRows([]feedRow{corpus, fresh}, sensDefault),
+		"Fallout": falloutRowsInWindow([]feedRow{corpus, fresh}, week, falloutAny, sensDefault),
+	} {
+		if len(got) != 1 || got[0].Package != "fresh" {
+			t.Errorf("%s holds %d rows, want the fresh one alone", name, len(got))
+		}
+	}
+	// Folded into a release, the oldest artifact's mtime speaks for it.
+	folded := foldReleaseGroup([]feedRow{fresh, corpus})
+	if !folded.ModTime.Equal(corpus.ModTime) {
+		t.Errorf("folded ModTime %v, want the oldest %v", folded.ModTime, corpus.ModTime)
+	}
+}

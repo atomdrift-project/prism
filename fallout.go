@@ -510,6 +510,7 @@ type falloutPageData struct {
 const falloutMeterSegs = 6
 
 func handleFallout(w http.ResponseWriter, r *http.Request) {
+	disableDiscoveryCaching(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The day bands differ by the reader's tz cookie, so the page is not one
 	// shared document.
@@ -597,7 +598,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			diags = append(diags, diag)
 			data.FeedDegraded = diag.Source == "stale"
 			convStart := time.Now()
-			rows := feedRowsFromSnapshot(snapshot)
+			rows := feedRowsWithDiscovery(r.Context(), snapshot)
 			rowCount = len(rows)
 			convertMS = time.Since(convStart).Milliseconds()
 			viewStart := time.Now()
@@ -716,7 +717,7 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
 		if falloutGraded(row.Classification, row.FiresAt, row.Cutoff, row.LabelBad, len(row.Accusers), sensDefault) &&
-			week.holds(row.CreatedAt) && !falloutOld(row.Published, row.CreatedAt) &&
+			week.holds(row.CreatedAt) && !falloutOld(row.CreatedAt, row.Published, row.ModTime) &&
 			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
 			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
 			if key := releaseKey(row.PURLBase, row.Version); key != "" {
@@ -1091,7 +1092,7 @@ func falloutRowsInWindow(rows []feedRow, week falloutWeek, verified falloutVerif
 	out := make([]feedRow, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		if week.holds(row.AnalyzedAt) && !falloutOld(row.Published, row.AnalyzedAt) &&
+		if week.holds(row.AnalyzedAt) && !falloutOld(row.AnalyzedAt, row.Published, row.ModTime) &&
 			falloutTraceable(row.PURLBase, row.URLHost) &&
 			verified.matches(row.Corroborated) && len(falloutMisses(row, sens)) == 0 {
 			out = append(out, *row)
@@ -1121,9 +1122,9 @@ func falloutMisses(r *feedRow, sens sensitivity) []string {
 		case r.FiresAt == nil || *r.FiresAt < 0:
 			misses = append(misses, "no level")
 		case len(r.Accusers) == 1:
-			misses = append(misses, fmt.Sprintf("L%d, 1 sighting [%s]", *r.FiresAt, feedCodes(r.Accusers)))
+			misses = append(misses, fmt.Sprintf("%s, 1 sighting [%s]", sensitivityLabel(*r.FiresAt, r.Cutoff), feedCodes(r.Accusers)))
 		default:
-			misses = append(misses, fmt.Sprintf("L%d alone", *r.FiresAt))
+			misses = append(misses, sensitivityLabel(*r.FiresAt, r.Cutoff)+" alone")
 		}
 	}
 	if !falloutQualifies(r.Why, r.LLMGrade, r.ReviewedBad) {
@@ -1142,17 +1143,24 @@ func falloutMisses(r *feedRow, sens sensitivity) []string {
 	return misses
 }
 
-// falloutMaxAge is how long before hopper first saw a release it may have
-// been published and still be a catch. Older ones are samples added to the
-// corpus after the fact, not something the feeds just surfaced.
+// falloutMaxAge is how long before hopper first saw a file it may have
+// existed and still be a catch. Older ones are samples added to the corpus
+// after the fact, not something the feeds just surfaced.
 const falloutMaxAge = 7 * 24 * time.Hour
 
-// falloutOld reports a release the registry published more than falloutMaxAge
-// before firstSeen. A release the registry gave no date for is not old. Such a
-// catch is neither Fallout nor a near miss for Review, which lists the ones
-// that fall short of the bars, so each list leaves it out.
-func falloutOld(published, firstSeen time.Time) bool {
-	return !published.IsZero() && firstSeen.Sub(published) > falloutMaxAge
+// falloutOld reports a file known to have existed more than falloutMaxAge
+// before firstSeen, by any of existed: the registry's publication date, or
+// the oldest mtime of its bytes on our disk, which a dataset imported long
+// after the fact keeps. A zero time says nothing, so a file with no date is
+// not old. Such a catch is in neither the Fallout nor the Malware log, nor a
+// near miss for Review, and it never claims to have been seen here first.
+func falloutOld(firstSeen time.Time, existed ...time.Time) bool {
+	for _, t := range existed {
+		if !t.IsZero() && firstSeen.Sub(t) > falloutMaxAge {
+			return true
+		}
+	}
+	return false
 }
 
 // falloutMeter lights today's share of the week's busiest day across the

@@ -17,9 +17,10 @@ func TestFalloutMisses(t *testing.T) {
 	}{
 		{"clears every bar", func(*feedRow) {}, nil},
 		{"L500 clears at cutoff 500", func(r *feedRow) { r.FiresAt, r.Cutoff = new(500), &c500 }, nil},
-		{"L30 alone (legacy cutoff 25)", func(r *feedRow) { r.FiresAt = new(30) }, []string{"L30 alone"}},
-		{"L501 alone (cutoff 500)", func(r *feedRow) { r.FiresAt, r.Cutoff = new(501), &c500 }, []string{"L501 alone"}},
-		{"L120 with one accuser (legacy S7=100)", func(r *feedRow) { r.FiresAt, r.Accusers = new(120), []string{"osm"} }, []string{"L120, 1 sighting [OM]"}},
+		{"L30 alone (legacy cutoff 25)", func(r *feedRow) { r.FiresAt = new(30) }, []string{"S6 alone"}},
+		{"L501 alone (cutoff 500)", func(r *feedRow) { r.FiresAt, r.Cutoff = new(501), &c500 }, []string{"S6 alone"}},
+		{"L900 alone (past S9=400)", func(r *feedRow) { r.FiresAt = new(900) }, []string{"past S9 alone"}},
+		{"L120 with one accuser (legacy S7=100)", func(r *feedRow) { r.FiresAt, r.Accusers = new(120), []string{"osm"} }, []string{"S8, 1 sighting [OM]"}},
 		{"no level", func(r *feedRow) { r.FiresAt = nil }, []string{"no level"}},
 		{"benign sentinel", func(r *feedRow) { r.FiresAt = new(-1) }, []string{"no level"}},
 		{"benign class", func(r *feedRow) { r.Classification = "benign" }, []string{"benign"}},
@@ -31,7 +32,7 @@ func TestFalloutMisses(t *testing.T) {
 		{
 			"every bar",
 			func(r *feedRow) { r.FiresAt, r.LLMGrade, r.Feed, r.FileType = new(50), "benign", "bazaar", "pe" },
-			[]string{"L50 alone", "LLM: benign", "off-topic"},
+			[]string{"S6 alone", "LLM: benign", "off-topic"},
 		},
 	}
 	for _, tc := range tests {
@@ -95,13 +96,13 @@ func TestReviewRowsComplementFallout(t *testing.T) {
 // A Review row shows each bar it missed ahead of its description.
 func TestReviewRowRendersMisses(t *testing.T) {
 	r := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "evil", time.Hour)
-	r.Misses = []string{"L7 alone", "LLM: suspicious"}
+	r.Misses = []string{"S7 alone", "LLM: suspicious"}
 	var b strings.Builder
 	data := feedPageData{Title: "Review", Heading: "Review", List: reviewList, HasHopper: true, Rows: []feedRow{r}}
 	if err := uploadTemplateForTest(t).Execute(&b, data); err != nil {
 		t.Fatal(err)
 	}
-	if want := `<span class="miss">L7 alone</span><span class="miss">LLM: suspicious</span>`; !strings.Contains(b.String(), want) {
+	if want := `<span class="miss">S7 alone</span><span class="miss">LLM: suspicious</span>`; !strings.Contains(b.String(), want) {
 		t.Errorf("row missing %q", want)
 	}
 }

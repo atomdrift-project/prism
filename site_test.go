@@ -418,7 +418,7 @@ func TestHomePreviews(t *testing.T) {
 		`<h2 id="fallout-h">Fallout</h2>`,
 		`<p>Supply-chain attacks.</p>`,
 		`<a class="link" href="/fallout">456 this week</a>`,
-		`<a class="firsts" href="/fallout?first=1" title="Only what OpenHash saw before any other feed">101 first discoveries</a>`,
+		`<a class="firsts" href="/fallout?first=1" title="Verified first against monitored feeds">101 first discoveries</a>`,
 		`<h2 id="malware-h">Zero-Day Malware</h2>`,
 		`<p>Recently discovered malware across the Internet.</p>`,
 		`<a class="link" href="/malware">All</a>`,
@@ -562,14 +562,14 @@ func TestReviewMarks(t *testing.T) {
 		nots []string
 	}{
 		{
-			name: "first uncited beats confirmed malicious",
-			row:  feedRow{Classification: "hostile", ReviewedBad: true},
+			name: "verified exclusive beats confirmed malicious",
+			row:  feedRow{Classification: "hostile", ReviewedBad: true, Discovery: testDiscovery("exclusive")},
 			want: `class="first-badge"`,
 			nots: []string{`Confirmed:`, `Sighted elsewhere`},
 		},
 		{
 			name: "first before external sighting beats confirmed and sighted",
-			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
+			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, Discovery: testDiscovery("first")},
 			want: `class="first-badge"`,
 			nots: []string{`Confirmed:`, `Sighted elsewhere`},
 		},

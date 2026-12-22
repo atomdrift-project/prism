@@ -137,6 +137,7 @@ type staticPageData struct {
 // handleHome is the front page: the search box, and the newest few rows of
 // each list. Either list may come back empty; the page stands without them.
 func handleHome(w http.ResponseWriter, r *http.Request) {
+	disableDiscoveryCaching(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Link", fontPreloadLink)
 	// The Fallout preview is cut on the reader's week, read from the tz cookie.
@@ -176,7 +177,7 @@ func previewFallout(ctx context.Context, p *preview, now time.Time) {
 		logger.Warn("home: fallout unavailable", "error", err)
 		return
 	}
-	view := buildFalloutView(feedRowsFromSnapshot(snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny, sensDefault)
+	view := buildFalloutView(feedRowsWithDiscovery(ctx, snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny, sensDefault)
 	p.fill(&view, "this week", view.Days)
 }
 
@@ -190,7 +191,7 @@ func previewMalware(ctx context.Context, p *preview, now time.Time) {
 		logger.Warn("home: malware unavailable", "error", err)
 		return
 	}
-	view := buildMalwareView(feedRowsFromSnapshot(snapshot), listFilter{}, sensDefault, now)
+	view := buildMalwareView(feedRowsWithDiscovery(ctx, snapshot), listFilter{}, sensDefault, now)
 	var today []falloutDay
 	if len(view.Days) > 0 && view.Days[0].Today {
 		today = view.Days[:1]
@@ -208,10 +209,13 @@ func (v *falloutView) head(n int) []falloutRow {
 	return rows
 }
 
-// malwareRows keeps the Malware rows that clear sens, sorted newest first with
-// deterministic SHA-256 tie-breaking.
+// malwareRows keeps the Malware rows that clear sens and are new when we
+// first saw them (falloutOld), sorted newest first with deterministic SHA-256
+// tie-breaking.
 func malwareRows(rows []feedRow, sens sensitivity) []feedRow {
-	kept := slices.DeleteFunc(rows, func(r feedRow) bool { return !sens.admitsMalware(r.LabelBad, r.FiresAt, r.Cutoff) })
+	kept := slices.DeleteFunc(rows, func(r feedRow) bool {
+		return !sens.admitsMalware(r.LabelBad, r.FiresAt, r.Cutoff) || falloutOld(r.AnalyzedAt, r.Published, r.ModTime)
+	})
 	sortFeedRows(kept)
 	return kept
 }
@@ -234,6 +238,7 @@ func buildMalwareView(rows []feedRow, f listFilter, sens sensitivity, now time.T
 // template. Malware reads the newest feedLimit files rather than a week, so
 // it has days to show but no weeks to page through.
 func handleMalware(w http.ResponseWriter, r *http.Request) {
+	disableDiscoveryCaching(w)
 	f, ok := listFilters(w, r, "/"+malwareList)
 	if !ok {
 		return
@@ -291,7 +296,7 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 		} else {
 			diags = append(diags, diag)
 			data.FeedDegraded = diag.Source == "stale"
-			rows := feedRowsFromSnapshot(snapshot)
+			rows := feedRowsWithDiscovery(r.Context(), snapshot)
 			rowCount = len(rows)
 			view := buildMalwareView(rows, f, sens, now)
 			data.show(&view, f, link)
@@ -356,7 +361,7 @@ func (d *feedPageData) load(ctx context.Context, args *feedQueryArgs, bypass boo
 	d.diags = append(d.diags, diag)
 	d.FeedDegraded = d.FeedDegraded || diag.Source == "stale"
 	d.Sources, d.Feeds, d.Ecosystems = snapshot.Sources, snapshot.Feeds, snapshot.Ecosystems
-	return feedRowsFromSnapshot(snapshot)
+	return feedRowsWithDiscovery(ctx, snapshot)
 }
 
 // loadPackage fills a package page: the files of the release args names, or

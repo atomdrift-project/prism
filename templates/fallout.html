@@ -23,7 +23,7 @@
                                     <span class="row-when" title="{{$seen}}"><span class="sr-only">Seen {{$m.AnalyzedDate}}</span>{{if and $g.Name (eq $i 0)}}<span aria-hidden="true">{{$g.Date}}</span>{{end}}</span>
                                     <span class="member-name">{{if and $g.Name (eq $i 0)}}{{if $g.Linked}}<a class="file-link" href="/{{$m.SHA256}}" title="{{$g.Title}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$g.Name}}</span></a>{{else}}<span class="member-pkg" title="{{$g.Title}}">{{$g.Name}}</span>{{end}}{{end}}</span>
                                     <span class="member-ver">{{if $m.Label}}<a class="file-link is-ver" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{$m.Label}}</a>{{end}}</span>
-                                    <span class="member-mark">{{if $m.FirstSeenHere}}<span class="first-mark" title="{{$m.FirstSeenTip}}"><span class="sr-only">1st seen here</span></span>{{end}}</span>
+                                    <span class="member-mark">{{if $m.DiscoveryBadge}}{{template "firstseen" $m}}{{end}}</span>
                                     <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{end}}{{else if or $m.Label $g.Linked}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{$m.SHA256}}">{{$m.SHA256}}</button>{{else}}<a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a>{{end}}</span>
                                 </li>
                                 {{- end}}{{end}}
@@ -189,7 +189,7 @@
                 {{end}}
                 <div class="bar-side">
                     {{if .Days}}<b>{{if ne .ShownCount .WeeklyCount}}{{.ShownCount}} of {{end}}{{.WeeklyCount}}{{with .WindowLabel}} {{.}}{{else}} files{{end}}</b>{{end}}
-                    {{if .FirstCount}}<a class="firsts" href="{{.FirstURL}}"{{if .FirstOnly}} aria-current="true" title="Show every catch"{{else}} title="Only what OpenHash saw before any other feed"{{end}}>{{.FirstCount}} first {{if eq .FirstCount 1}}discovery{{else}}discoveries{{end}}</a>{{end}}
+                    {{if .FirstCount}}<a class="firsts" href="{{.FirstURL}}"{{if .FirstOnly}} aria-current="true" title="Show every catch"{{else}} title="Verified first against monitored feeds"{{end}}>{{.FirstCount}} first {{if eq .FirstCount 1}}discovery{{else}}discoveries{{end}}</a>{{end}}
                     {{if .Malware}}<label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>{{end}}
                     <a class="link" href="{{.Feed}}">Atom feed</a>
                 </div>

@@ -836,11 +836,13 @@ type resultData struct {
 	// more", "3 sources"; empty when zero). Both empty hides the "also
 	// detected by" row. Populated at render time from a live SightingsFor
 	// read, so a newly-arrived citation shows without a rescan.
-	DetectedBy   []Citation
-	MoreSources  string
-	Layout       string
-	BuildCommit  string
-	FileFindings []FileFindingsDisplay
+	DetectedBy     []Citation
+	MoreSources    string
+	FirstSeenTip   string
+	DiscoveryBadge string
+	Layout         string
+	BuildCommit    string
+	FileFindings   []FileFindingsDisplay
 	// FileViews is the per-file context view shown in the File tab. When
 	// non-empty the File tab renders and is the page's default tab; empty for
 	// legacy reports without current-format context, which keep Traits default.
@@ -920,10 +922,8 @@ type resultData struct {
 	// LevelConfidence is the level-derived "how confident this is hostile"
 	// percentage shown on the litmus badge (see levelConfidence).
 	LevelConfidence int
-	// VerdictTip is the hover text for the level percentage badge: normally a
-	// terse "[L250] 80% confident hostile (lower levels are stricter)", but when
-	// the LLM interpretation moved the verdict off the raw ML class it instead
-	// reads "[L250] ML rated as hostile, LLM downgraded to suspicious".
+	// VerdictTip is the hover text for the level percentage badge, e.g.
+	// "Detected at S0 (FPR 12/100M)" (see verdictTip).
 	VerdictTip  string
 	Probability float64
 	IsArchive   bool
@@ -944,6 +944,7 @@ type storedResult struct {
 	CreatedAt         time.Time
 	FirstAnalyzedAt   time.Time
 	UpdatedAt         time.Time
+	ModTime           time.Time // oldest mtime of its bytes on our disk; see feedRow
 	RawLitmus         string
 	Label             string
 	Classification    string
@@ -1006,17 +1007,19 @@ type storedResult struct {
 }
 
 type feedRow struct {
+	Discovery  *hopper.Discovery
 	AnalyzedAt time.Time
 	// Published is when the registry says the release was published, zero
 	// when it gave none; falloutOld compares it with AnalyzedAt, first seen.
 	Published time.Time
+	// ModTime is the oldest mtime of the file's bytes on our disk (hopper's
+	// FeedRow.ModTime): a corpus imported long after the fact keeps its old
+	// one, which falloutOld reads like Published. Zero when none was recorded.
+	ModTime time.Time
 	// SightedAt is the earliest accusing external sighting's timestamp
 	// (earlier of PublishedAt and FirstSeen), zero when uncited or unknown.
 	SightedAt time.Time
-	// FirstAt is the earliest AnalyzedAt among artifacts folded into this
-	// release row; zero for single-file rows, which use AnalyzedAt directly.
-	FirstAt time.Time
-	Source  string
+	Source    string
 	// BadgeURL is the list the row sits in, narrowed to what its badge names
 	// (badgeFilter); empty when the badge names no filter.
 	BadgeURL       string
@@ -1142,48 +1145,18 @@ type feedRow struct {
 	Class     int
 }
 
-// firstSeenLead is the minimum lead our own analysis must hold over the
-// earliest external sighting to claim "1st", guarding against same-minute
-// ingest ordering when a sample and its sighting arrive together.
-const firstSeenLead = time.Minute
-
-// FirstSeenHere reports whether this hostile catch was discovered here first:
-// either no external threat feed has cited it, or we analyzed it before the
-// earliest external accusing sighting. Samples pulled from a commodity malware
-// corpus or from one of their own accusing threat feeds never claim it. Value
-// receiver on purpose: html/template calls it on non-addressable copies.
+// FirstSeenHere is the verified first filter used by the feed views.
 //
-//nolint:gocritic // see above — a pointer receiver breaks template rendering
+//nolint:gocritic // value receiver matches the template methods on feedRow
 func (r feedRow) FirstSeenHere() bool {
-	if r.Classification != "hostile" || r.DualUse || r.ReviewedGood {
-		return false
-	}
-	if feed := strings.ToLower(strings.TrimSpace(r.Feed)); feed != "" {
-		if malwareCorpusFeeds[feed] {
-			return false
-		}
-		if canonical := pkgparse.SightingFeed(feed); canonical != "" && slices.Contains(r.Feeds, canonical) {
-			return false
-		}
-	}
-	if !r.Corroborated {
-		return true
-	}
-	seen := r.FirstAt
-	if seen.IsZero() {
-		seen = r.AnalyzedAt
-	}
-	return !r.SightedAt.IsZero() && !seen.IsZero() && r.SightedAt.Sub(seen) >= firstSeenLead
+	return r.DiscoveryBadge() == "1st"
 }
 
-// FirstSeenTip explains a row's "1st" badge in its title tooltip.
+// FirstSeenTip explains the currently supported discovery badge.
 //
 //nolint:gocritic // value receiver for html/template
 func (r feedRow) FirstSeenTip() string {
-	if !r.Corroborated {
-		return "First seen here — no external threat feed has this sample"
-	}
-	return "First seen here — caught before external threat feeds"
+	return discoveryTip(r.Discovery)
 }
 
 // Title is the most recognizable name for the sample: the marketplace display
@@ -1641,6 +1614,7 @@ type feedDropdowns struct {
 type cachedFeedSample struct {
 	CreatedAt      time.Time
 	Published      time.Time // see feedRow
+	ModTime        time.Time // see feedRow
 	SightedAt      time.Time // see feedRow
 	SHA256         string
 	Filename       string
@@ -3631,7 +3605,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	truncated := windowed && len(rows) >= feedWindowLimit
 	cited := rows
 	if query.Also == nil {
-		// Only "1st" is at stake, which only a hostile row can win.
+		// Keep citation summaries for hostile rows on views without a cited lane.
 		cited = nil
 		for i := range rows {
 			if rows[i].Cited && servedClass(&rows[i]) == "hostile" {
@@ -3926,6 +3900,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Cutoff:         sample.Cutoff,
 			Accusers:       sample.Accusers,
 			Published:      sample.Published,
+			ModTime:        sample.ModTime,
 			SightedAt:      sample.SightedAt,
 			URLHost:        sample.URLHost,
 			AnalyzedAt:     sample.CreatedAt,
@@ -4317,6 +4292,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Blurb:          row.Blurb,
 			Downloads:      row.Downloads,
 			Published:      row.Published,
+			ModTime:        row.ModTime,
 			SightedAt:      row.SightedAt,
 			Why:            row.Why,
 			Conf:           row.Conf,
@@ -4741,31 +4717,32 @@ func classLabel(class int) string {
 	}
 }
 
-// verdictTip builds the hover text for the level percentage badge. The badge
-// renders only for a non-benign level (non-nil, != -1), so an empty string is
-// returned otherwise. When an LLM interpretation pass ran and moved the verdict
-// off the raw ML class, the tip names the disagreement — e.g. "[L250] ML rated
-// as hostile, LLM downgraded to suspicious". Otherwise it states the level:
-// "[L250] 80% confident hostile (lower levels are stricter)".
-func verdictTip(level *int, pct int, finalClass string, rawClass *int, llm llmInterpretation) string {
-	if level == nil || *level == -1 {
+// verdictTip builds the hover text for the level percentage badge: the
+// strictest sensitivity that catches the sample and the false-positive rate it
+// fired at, e.g. "Detected at S0 (FPR 12/100M)". A level looser than every
+// sensitivity reads "Detected past S9". The badge renders only for a non-benign
+// level (non-nil, != -1), so an empty string is returned otherwise. When an LLM
+// interpretation pass moved the verdict off the raw ML class, the tip also
+// names the disagreement: "...; ML rated as hostile, LLM downgraded to suspicious".
+func verdictTip(level *int, cutoff *uint16, rawClass *int, llm llmInterpretation) string {
+	if level == nil || *level < 0 {
 		return ""
 	}
+	at := sensitivityLabel(*level, cutoff)
+	if !strings.HasPrefix(at, "past") {
+		at = "at " + at
+	}
+	tip := fmt.Sprintf("Detected %s (FPR %d/100M)", at, *level)
 	if llm.Grade != "" && rawClass != nil {
 		if outClass, ok := classificationClass(llm.Outcome); ok && outClass != *rawClass {
 			dir := "escalated"
 			if outClass < *rawClass {
 				dir = "downgraded"
 			}
-			return fmt.Sprintf("[L%d] ML rated as %s, LLM %s to %s",
-				*level, classLabel(*rawClass), dir, llm.Outcome)
+			tip += fmt.Sprintf("; ML rated as %s, LLM %s to %s", classLabel(*rawClass), dir, llm.Outcome)
 		}
 	}
-	label := finalClass
-	if label == "" {
-		label = classLabel(envelopeClass(level))
-	}
-	return fmt.Sprintf("[L%d] %d%% confident %s (lower levels are stricter)", *level, pct, label)
+	return tip
 }
 
 // parseBoolQuery treats common truthy strings ("1", "true", "yes", "on") as
@@ -5968,6 +5945,7 @@ type feedScope struct {
 // renderFeed renders every page that is a list of samples: the index and its
 // searches, an ecosystem, Malware, and a package.
 func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
+	disableDiscoveryCaching(w)
 	query := r.URL.Query()
 	// Server-side fallback for ?q=sha256:<hex> / ?q=<64-hex> deep links —
 	// JS already short-circuits these before sending, but a pasted URL or
@@ -6343,6 +6321,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 			data.OSSF = ossfActionFor(ctx, sha, &res, &data, claims)
 		}
 	}
+	showFileDiscovery(ctx, w, sha, &res, &data)
 	prepDur := time.Since(prepStart)
 	data.Nonce = nonceFor(r)
 	data.StyleNonce = styleNonceFor(r)
@@ -9280,8 +9259,8 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// VerdictTip is the hover text for the level percentage badge. The badge only
 	// renders for a non-benign level (Level set and != -1), so build the tip for
 	// that case. When the LLM interpretation moved the verdict off the raw ML
-	// class, the tip names the disagreement; otherwise it states the level.
-	data.VerdictTip = verdictTip(data.Level, data.LevelConfidence, classification, mlResp.RawClass, llm)
+	// class, the tip names the disagreement too.
+	data.VerdictTip = verdictTip(data.Level, data.Cutoff, mlResp.RawClass, llm)
 	applyLabel(&data, res, classification)
 
 	// Flag when we have limited analysis info (unknown file type AND no findings)

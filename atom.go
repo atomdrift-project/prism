@@ -3,8 +3,8 @@ package main
 // The Atom feeds: the Malware list (/v2/malware.atom) and the newest Fallout
 // (/v2/fallout.atom) as subscription surfaces. The unversioned paths serve the
 // same lists in the format they began with (atom_v1.go). Each is served from
-// the same cached snapshot its page renders from, so a feed reader polling
-// every few minutes costs one warm cache read and zero extra hopper work.
+// the same cached snapshot its page renders from. When discovery is enabled,
+// the v2 feeds check the selected entries against Hopper before publishing badges.
 
 import (
 	"cmp"
@@ -164,6 +164,9 @@ func atomCategories(row *feedRow) []atomCategory {
 	} else if row.ReviewedGood {
 		out = append(out, atomCategory{Term: "reviewed-good", Label: "Reviewed: good"})
 	}
+	if badge := row.DiscoveryBadge(); badge != "" {
+		out = append(out, atomCategory{Scheme: atomScheme + "discovery", Term: row.Discovery.Status, Label: badge})
+	}
 	return out
 }
 
@@ -212,12 +215,18 @@ func buildAtomFeed(feed atomFeed, rows []feedRow, base string, now time.Time) ([
 // and atomCategories.
 func atomEntryV2(row *feedRow, base string) atomEntry {
 	reason := atomReason(row)
+	summary := atomSummary(row, reason)
+	if row.DiscoveryBadge() != "" {
+		if tip := row.FirstSeenTip(); tip != "" {
+			summary += "\n" + tip
+		}
+	}
 	return atomEntry{
 		Title:      atomTitle(row, reason),
 		ID:         "urn:sha256:" + row.SHA256,
 		Updated:    row.AnalyzedAt.UTC().Format(time.RFC3339),
 		Link:       atomLink{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"},
-		Summary:    atomSummary(row, reason),
+		Summary:    summary,
 		Categories: atomCategories(row),
 	}
 }
@@ -300,6 +309,11 @@ func handleLegacyAtom(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeAtomFeed(w http.ResponseWriter, r *http.Request, feed atomFeed, rows []feedRow) {
+	live := discoveryEnabled && strings.HasPrefix(feed.Path, "/v2/")
+	if live {
+		rows = rows[:min(len(rows), atomFeedLimit)]
+		applyDiscovery(r.Context(), rows)
+	}
 	out, err := buildAtomFeed(feed, rows, requestBaseURL(r), time.Now())
 	if err != nil {
 		logger.Error("atom feed: marshal failed", "feed", feed.Path, "error", err)
@@ -310,6 +324,9 @@ func writeAtomFeed(w http.ResponseWriter, r *http.Request, feed atomFeed, rows [
 	// The live tier refreshes the rows every feedHeadInterval; a max-age no
 	// longer than that keeps a reader's cache from doubling their age.
 	w.Header().Set("Cache-Control", "public, max-age=60")
+	if live {
+		disableDiscoveryCaching(w)
+	}
 	body := append([]byte(xml.Header), out...)
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`

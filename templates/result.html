@@ -189,6 +189,7 @@
         .crit.suspicious { background: #ea580c; }
         .crit.hostile { background: var(--hostile); }
         .cites { font-size: 12.5px; color: var(--ink-mid); }
+        .cites .first-badge { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; }
         .cites a, .note a { color: var(--blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
         h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); }
         .evidence { display: flex; flex-direction: column; gap: 20px; }
@@ -403,6 +404,7 @@
                     {{if .SourceURL}}<div class="id-line"><span class="k">URL</span><a class="v" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer">{{.SourceURL}}</a></div>{{end}}
                     {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
                 </div>
+                {{with .FirstSeenTip}}<p class="cites"><span class="first-badge">{{$.DiscoveryBadge}}</span> {{.}}.</p>{{end}}
                 {{if .DetectedBy}}<p class="cites">Also flagged by {{range $i, $c := .DetectedBy}}{{if $i}}, {{end}}{{if $c.URL}}<a href="{{$c.URL}}" target="_blank" rel="noopener noreferrer">{{$c.Source}}</a>{{else}}{{$c.Source}}{{end}}{{with $c.Note}} ({{.}}){{end}}{{end}}{{with .MoreSources}} {{.}}{{end}}.</p>{{end}}
             </div>
             <h2>Evidence</h2>

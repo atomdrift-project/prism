@@ -810,7 +810,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`<option value="/fallout" selected>All ecosystems (47)</option>`,
 		`<option value="/fallout?ecosystem=npm">npm (24)</option>`,
 		`<b>47 this week</b>`,
-		`<a class="firsts" href="/fallout?first=1" title="Only what OpenHash saw before any other feed">3 first discoveries</a>`,
+		`<a class="firsts" href="/fallout?first=1" title="Verified first against monitored feeds">3 first discoveries</a>`,
 		// The week as bars, today's linked to its band.
 		`<a class="chart-day is-today" href="#day-2026-08-04" title="Tue 4 Aug: 24 packages · 24 catches">`,
 		// The day head links to itself, so a day can be cited.

@@ -28,6 +28,17 @@ func (s sensitivity) budget(cutoff *uint16) int {
 	return presetFPR(int(s), effectiveCutoff(cutoff), cutoffLimit(cutoff))
 }
 
+// sensitivityLabel names the strictest sensitivity whose FPR budget admits
+// level at a model's cutoff: "S7", or "past S9" when level is looser than all.
+func sensitivityLabel(level int, cutoff *uint16) string {
+	for s := sensMin; s <= sensMax; s++ {
+		if level <= s.budget(cutoff) {
+			return fmt.Sprintf("S%d", s)
+		}
+	}
+	return fmt.Sprintf("past S%d", sensMax)
+}
+
 // parseSensitivity reads ?sensitivity=. Empty is sensDefault.
 func parseSensitivity(raw string) (sensitivity, error) {
 	if raw == "" {

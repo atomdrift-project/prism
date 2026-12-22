@@ -14,6 +14,7 @@ import (
 )
 
 func handleReview(w http.ResponseWriter, r *http.Request) {
+	disableDiscoveryCaching(w)
 	f, ok := listFilters(w, r, "/"+reviewList)
 	if !ok {
 		return
@@ -57,7 +58,7 @@ func handleReview(w http.ResponseWriter, r *http.Request) {
 			data.FeedDegraded = diag.Source == "stale"
 			// Pills count what the source and feed filters leave, so each
 			// pill's number is what clicking it shows.
-			rows := slices.DeleteFunc(reviewRows(feedRowsFromSnapshot(snapshot), week, data.FeedsOnly), func(r feedRow) bool {
+			rows := slices.DeleteFunc(reviewRows(feedRowsWithDiscovery(r.Context(), snapshot), week, data.FeedsOnly), func(r feedRow) bool {
 				return f.source != "" && !slices.Contains(r.Sources, f.source) ||
 					f.feed != "" && !slices.Contains(r.Feeds, f.feed) ||
 					f.shape != "" && r.Shape != f.shape
@@ -117,7 +118,7 @@ func reviewRows(rows []feedRow, week falloutWeek, feedsOnly bool) []feedRow {
 	for i := range rows {
 		row := rows[i]
 		if !week.holds(row.AnalyzedAt) || !falloutTraceable(row.PURLBase, row.URLHost) ||
-			falloutOld(row.Published, row.AnalyzedAt) || feedsOnly && !row.Corroborated {
+			falloutOld(row.AnalyzedAt, row.Published, row.ModTime) || feedsOnly && !row.Corroborated {
 			continue
 		}
 		if row.Misses = falloutMisses(&row, sensDefault); row.Misses != nil {
