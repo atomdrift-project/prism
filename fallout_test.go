@@ -1424,25 +1424,32 @@ func TestBuildFalloutViewStableAcrossInputOrders(t *testing.T) {
 
 // TestThreadGroups checks how an open thread sets out its catches, each told
 // apart once: the thread's own package first and unnamed, its versions
-// newest first; a lookalike with one catch and no version by its name, which
-// is its link; one with several by their hashes; a Go module without its
-// host; a nameless file by its short hash.
+// newest first; a file by its filename, which is its link, whatever version
+// hopper read off that filename; a name with several catches by their hashes;
+// a Go module without its host; a nameless file by its short hash.
 func TestThreadGroups(t *testing.T) {
 	at := falloutTestNow
-	row := func(sha, pkg, ver string, age time.Duration) feedRow {
-		return feedRow{SHA256: sha, SHA256Short: sha[:12], Filename: pkg, Version: ver, AnalyzedAt: at.Add(-age), AnalyzedDate: age.String()}
+	file := func(sha, name, ver string, age time.Duration) feedRow {
+		return feedRow{SHA256: sha, SHA256Short: sha[:12], Filename: name, Version: ver, AnalyzedAt: at.Add(-age), AnalyzedDate: age.String()}
 	}
-	a, b, c, d, e, f, g, h := shaN(0), shaN(1), shaN(2), shaN(3), shaN(4), shaN(5), shaN(6), shaN(7)
-	own := row(d, "evil-pkg", "1.0.9", 4*time.Hour)
+	pkg := func(sha, name, ver string, age time.Duration) feedRow {
+		r := file(sha, name+"-"+ver+".tgz", ver, age)
+		r.Package = name
+		return r
+	}
+	a, b, c, d, e, f, g, h, i := shaN(0), shaN(1), shaN(2), shaN(3), shaN(4), shaN(5), shaN(6), shaN(7), shaN(8)
+	software := "Software-v2.5-" + i[:7] + ".zip"
+	own := pkg(d, "evil-pkg", "1.0.9", 4*time.Hour)
 	thread := falloutRow{feedRow: own, Members: []feedRow{
-		row(a, "AsyncClient-"+a[:7]+".exe", a[:7], time.Hour), // a "version" that is only its hash
-		row(b, "dropper.exe", "", 2*time.Hour),
-		row(c, "dropper.exe", "", 3*time.Hour),
+		file(i, software, "v2.5-"+i[:7], 30*time.Minute),       // a "version" read off its filename
+		file(a, "AsyncClient-"+a[:7]+".exe", a[:7], time.Hour), // a "version" that is only its hash
+		file(b, "dropper.exe", "", 2*time.Hour),
+		file(c, "dropper.exe", "", 3*time.Hour),
 		own,
-		row(e, "evil-pkg", "1.0.10", 5*time.Hour),
-		row(g, "github.com/acme/agent", "v0.2.0", 6*time.Hour),
-		row(f, f, "", 7*time.Hour), // named by its hash, all hex: no name at all
-		row(h, "evil-pkg", "1.0.2", 8*time.Hour),
+		pkg(e, "evil-pkg", "1.0.10", 5*time.Hour),
+		pkg(g, "github.com/acme/agent", "v0.2.0", 6*time.Hour),
+		file(f, f, "", 7*time.Hour), // named by its hash, all hex: no name at all
+		pkg(h, "evil-pkg", "1.0.2", 8*time.Hour),
 	}}
 	type want struct {
 		name, title, date string
@@ -1451,6 +1458,7 @@ func TestThreadGroups(t *testing.T) {
 	}
 	wants := []want{
 		{"", "", "4h0m0s", false, []string{"1.0.10", "1.0.9", "1.0.2"}, []string{e, d, h}},
+		{software, software, "30m0s", true, []string{""}, []string{i}},
 		{"AsyncClient-" + a[:7] + ".exe", "AsyncClient-" + a[:7] + ".exe", "1h0m0s", true, []string{""}, []string{a}},
 		{"dropper.exe", "dropper.exe", "2h0m0s", false, []string{"", ""}, []string{b, c}},
 		{"acme/agent", "github.com/acme/agent", "6h0m0s", false, []string{"v0.2.0"}, []string{g}},

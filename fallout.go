@@ -361,9 +361,14 @@ func (r falloutRow) Groups() []threadGroup {
 }
 
 // memberVersion is the version that tells a catch apart from its name's
-// others: "" when it is only the start of the file's own hash, as a version
-// read off "AsyncClient-a38e6b4.exe" is, since the whole hash is beside it.
+// others. A file that goes by its filename has none: what hopper reads off
+// "Software-v2.5-a7b6577.zip" is in the name already (identityHeadline). Nor
+// is the start of the file's own hash a version, since the whole hash is
+// beside it.
 func memberVersion(r *feedRow) string {
+	if name := threadMemberName(r); name == "" || name != r.RegistryTitle && name != r.Package {
+		return ""
+	}
 	v := strings.ToLower(r.Version)
 	if len(v) >= 7 && strings.HasPrefix(r.SHA256, v) {
 		return ""
