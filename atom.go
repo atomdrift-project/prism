@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -91,22 +92,51 @@ type atomEntry struct {
 	Title      string         `xml:"title"`
 	ID         string         `xml:"id"`
 	Updated    string         `xml:"updated"`
-	Link       atomLink       `xml:"link"`
+	Links      []atomLink     `xml:"link"`
 	Summary    string         `xml:"summary"`
 	Categories []atomCategory `xml:"category"`
 }
 
-// atomReason is why the row is listed: the rationale, else its strongest
-// traits, else "".
+// atomReason is why the row is listed: the line its page's row shows, else
+// its strongest traits, else "".
 func atomReason(row *feedRow) string {
-	if row.Why != "" || len(row.TopTraits) == 0 {
-		return strings.Join(strings.Fields(row.Why), " ")
+	if why := strings.Fields(cmp.Or(row.Why, row.Blurb)); len(why) > 0 {
+		return strings.Join(why, " ")
 	}
+	return atomTraits(row)
+}
+
+// atomTraits lists the row's strongest traits, a flagged dependency by name.
+func atomTraits(row *feedRow) string {
 	ids := make([]string, len(row.TopTraits))
 	for i, trait := range row.TopTraits {
 		ids[i] = trait.ID
 	}
 	return strings.Join(ids, ", ")
+}
+
+// atomObjectives are the attack objectives the file's formula counts, in its
+// order: "command-and-control", "exfiltration".
+func atomObjectives(row *feedRow) []string {
+	var out []string
+	for _, tier := range formulaTiers(row.Formula) {
+		if tier.Tier != namespaceSymbols["objectives"] {
+			continue
+		}
+		for _, atom := range tier.Atoms {
+			out = append(out, atom.Name)
+		}
+	}
+	return out
+}
+
+// atomConfidence is the percentage the file's page shows beside its verdict,
+// 0 for none: a review settles the verdict, so the scanner's odds go.
+func atomConfidence(row *feedRow) int {
+	if row.FiresAt == nil || row.ReviewedBad || row.ReviewedGood || row.DualUse {
+		return 0
+	}
+	return levelConfidenceFor(row.FiresAt, effectiveCutoff(row.Cutoff))
 }
 
 // atomTitle says where, what and why, since an alert often shows nothing else:
@@ -144,36 +174,87 @@ func atomTitle(row *feedRow, reason string) string {
 }
 
 // atomSummary is the whole reason, then one "key: value" line for each fact a
-// responder looks up: what to search for, since when, and how far it spread.
-// A Review entry also says which Fallout bars it missed.
+// researcher weighs or looks up: how sure we are, what the file does, what to
+// search for, since when, and how far it spread. Only a Review entry, the one
+// kind with Misses, names the feeds that sighted it, by code.
 func atomSummary(row *feedRow, reason string) string {
 	lines := []string{cmp.Or(reason, "Classified "+row.Classification+" by litmus analysis.")}
+	add := func(key, value string) {
+		if value != "" {
+			lines = append(lines, key+": "+value)
+		}
+	}
 	if len(row.Misses) > 0 {
-		lines = append(lines, "missed fallout: "+strings.Join(row.Misses, "; "))
+		add("missed fallout", strings.Join(row.Misses, "; "))
+		if row.Corroborated {
+			add("sighted by", row.SightedBy())
+		}
+	}
+	switch {
+	case row.ReviewedBad:
+		add("reviewed", "bad")
+	case row.ReviewedGood:
+		add("reviewed", "good")
+	default:
+	}
+	if conf := atomConfidence(row); conf > 0 {
+		add("confidence", strconv.Itoa(conf)+"%")
+	}
+	if row.FiresAt != nil && *row.FiresAt >= 0 {
+		add("level", fmt.Sprintf("%s, %d false positives per 100M benign files", sensitivityLabel(*row.FiresAt, row.Cutoff), *row.FiresAt))
+	}
+	add("llm", row.LLMGrade)
+	add("objectives", strings.Join(atomObjectives(row), ", "))
+	if traits := atomTraits(row); traits != reason {
+		add("traits", traits)
+	}
+	if row.DiscoveryBadge() != "" {
+		add("discovery", row.Discovery.Status)
 	}
 	if row.PURLBase != "" {
-		lines = append(lines, "purl: "+purlWithVersion(row.PURLBase, row.Version))
+		add("purl", purlWithVersion(row.PURLBase, row.Version))
+	} else {
+		add("fetched from", row.URLHost)
 	}
 	if !row.Published.IsZero() {
-		lines = append(lines, "published: "+row.Published.UTC().Format(time.RFC3339))
+		add("published", row.Published.UTC().Format(time.RFC3339))
 	}
-	if row.Users != "" {
-		lines = append(lines, "installs: "+row.Users)
-	}
-	return strings.Join(append(lines, "sha256: "+row.SHA256), "\n")
+	add("installs", row.Users)
+	add("sha256", row.SHA256)
+	return strings.Join(lines, "\n")
 }
 
 // atomCategories are the fields a consumer filters on. The PURL is the
 // canonical spelling, an npm scope's @ as %40, not the one pages display.
+// A shape is shared by files built alike, so it groups a campaign.
 func atomCategories(row *feedRow) []atomCategory {
 	var out []atomCategory
+	add := func(scheme, term string) {
+		if term != "" {
+			out = append(out, atomCategory{Scheme: atomScheme + scheme, Term: term})
+		}
+	}
 	if row.PURLBase != "" {
-		out = append(out, atomCategory{Scheme: atomScheme + "purl", Term: purlWithVersion(row.PURLBase, row.Version)})
+		add("purl", purlWithVersion(row.PURLBase, row.Version))
 	}
-	out = append(out, atomCategory{Scheme: atomScheme + "verdict", Term: row.Classification})
-	if row.Ecosystem != "" {
-		out = append(out, atomCategory{Scheme: atomScheme + "ecosystem", Term: row.Ecosystem})
+	add("verdict", row.Classification)
+	add("ecosystem", row.Ecosystem)
+	if conf := atomConfidence(row); conf > 0 {
+		add("confidence", strconv.Itoa(conf))
 	}
+	if row.FiresAt != nil && *row.FiresAt >= 0 {
+		add("level", sensitivityLabel(*row.FiresAt, row.Cutoff))
+		add("fpr", strconv.Itoa(*row.FiresAt)) // per 100M benign files
+	}
+	for _, objective := range atomObjectives(row) {
+		add("objective", objective)
+	}
+	for _, trait := range row.TopTraits {
+		if trait.Href == "" { // a dependency's is a link instead
+			add("trait", trait.Full)
+		}
+	}
+	add("shape", row.Shape)
 	if row.ReviewedBad {
 		out = append(out, atomCategory{Term: "reviewed-bad", Label: "Reviewed: bad"})
 	} else if row.ReviewedGood {
@@ -227,21 +308,24 @@ func buildAtomFeed(feed atomFeed, rows []feedRow, base string, now time.Time) ([
 }
 
 // atomEntryV2 renders row for a security engineer: see atomTitle, atomSummary
-// and atomCategories.
+// and atomCategories. Its links are the file's page, the full analysis behind
+// it as JSON, and the page of each flagged dependency.
 func atomEntryV2(row *feedRow, base string) atomEntry {
 	reason := atomReason(row)
-	summary := atomSummary(row, reason)
-	if row.DiscoveryBadge() != "" {
-		if tip := row.FirstSeenTip(); tip != "" {
-			summary += "\n" + tip
-		}
+	page := base + "/" + row.SHA256
+	links := []atomLink{
+		{Href: page, Rel: "alternate", Type: "text/html"},
+		{Href: page + ".json", Rel: "alternate", Type: "application/json"},
+	}
+	for _, dep := range row.DependencyTraits() {
+		links = append(links, atomLink{Href: base + dep.Href, Rel: "related", Type: "text/html"})
 	}
 	return atomEntry{
 		Title:      atomTitle(row, reason),
 		ID:         "urn:sha256:" + row.SHA256,
 		Updated:    row.AnalyzedAt.UTC().Format(time.RFC3339),
-		Link:       atomLink{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"},
-		Summary:    summary,
+		Links:      links,
+		Summary:    atomSummary(row, reason),
 		Categories: atomCategories(row),
 	}
 }

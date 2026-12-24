@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/atomdrift-project/hopper"
 )
 
 func TestBuildAtomFeed(t *testing.T) {
@@ -85,6 +88,7 @@ func TestBuildAtomFeed(t *testing.T) {
 		t.Fatalf("entries = %d, want 3", len(doc.Entries))
 	}
 	wantSummary := "posts every visited URL to a hardcoded endpoint\n" +
+		"reviewed: bad\n" +
 		"purl: pkg:chrome-extension/kpeiokhfmoigdhgmiippgkbnilhmmoim@5.2.1\n" +
 		"published: 2026-07-08T06:00:00Z\n" +
 		"installs: 412,033\n" +
@@ -386,5 +390,84 @@ func TestFalloutJSONGone(t *testing.T) {
 		if w.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", path, w.Code)
 		}
+	}
+}
+
+// A v2 entry carries what the HTML row and its page's badge say: how sure we
+// are, what the file does, and where the evidence is. Who else sighted it is
+// for Review alone, and the coverage behind a discovery is for no feed.
+func TestAtomEntryEvidence(t *testing.T) {
+	cutoff := uint16(500)
+	now := time.Now().UTC()
+	base := feedRow{
+		SHA256: testSHAHero, Filename: "init.js", Classification: "hostile", Ecosystem: "javascript",
+		Why: "blockchain C2 downloader", LLMGrade: "hostile", URLHost: "registry.npmjs.org",
+		FiresAt: new(23), Cutoff: &cutoff, Formula: "O₃(CEu₂)H(Cm)", Shape: "O(CEu)H(Cm)",
+		TopTraits: []feedTrait{
+			{ID: "c2/blockchain", Full: "objectives/command-and-control/c2/blockchain"},
+			{ID: "depends on hostile npm: evil v1", Full: "x — pkg:npm/evil@1", Href: "/" + testSHABare},
+		},
+		Corroborated: true, Accusers: []string{"osm"}, AnalyzedAt: now,
+		Discovery: &hopper.Discovery{
+			Status: "exclusive", Sources: []string{"aikido", "wormsign"}, Scope: "pkg:npm",
+			CheckedAt: now, ExpiresAt: now.Add(time.Hour),
+		},
+	}
+	const facts = "level: S1, 23 false positives per 100M benign files\n" +
+		"llm: hostile\n" +
+		"objectives: command-and-control, exfiltration\n" +
+		"traits: c2/blockchain, depends on hostile npm: evil v1\n" +
+		"discovery: exclusive\n" +
+		"fetched from: registry.npmjs.org\n" +
+		"sha256: " + testSHAHero
+	tests := []struct {
+		name string
+		edit func(*feedRow)
+		want string
+	}{
+		{"scanner's verdict", func(*feedRow) {}, "blockchain C2 downloader\nconfidence: 99%\n" + facts},
+		{"review settles it", func(r *feedRow) { r.ReviewedBad = true }, "blockchain C2 downloader\nreviewed: bad\n" + facts},
+		{
+			"near miss names its sightings",
+			func(r *feedRow) { r.Misses = []string{"off-topic"} },
+			"blockchain C2 downloader\nmissed fallout: off-topic\nsighted by: OM\nconfidence: 99%\n" + facts,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			row := base
+			tt.edit(&row)
+			if got := atomEntryV2(&row, "https://sha256.is").Summary; got != tt.want {
+				t.Errorf("summary = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	entry := atomEntryV2(&base, "https://sha256.is")
+	for _, want := range []atomCategory{
+		{Scheme: atomScheme + "confidence", Term: "99"},
+		{Scheme: atomScheme + "level", Term: "S1"},
+		{Scheme: atomScheme + "fpr", Term: "23"},
+		{Scheme: atomScheme + "objective", Term: "exfiltration"},
+		{Scheme: atomScheme + "trait", Term: "objectives/command-and-control/c2/blockchain"},
+		{Scheme: atomScheme + "shape", Term: "O(CEu)H(Cm)"},
+	} {
+		if !slices.Contains(entry.Categories, want) {
+			t.Errorf("categories %+v lack %+v", entry.Categories, want)
+		}
+	}
+	wantLinks := []atomLink{
+		{Href: "https://sha256.is/" + testSHAHero, Rel: "alternate", Type: "text/html"},
+		{Href: "https://sha256.is/" + testSHAHero + ".json", Rel: "alternate", Type: "application/json"},
+		{Href: "https://sha256.is/" + testSHABare, Rel: "related", Type: "text/html"},
+	}
+	if !slices.Equal(entry.Links, wantLinks) {
+		t.Errorf("links = %+v, want %+v", entry.Links, wantLinks)
+	}
+
+	// Without a rationale the row's blurb says why, as on the page.
+	base.Why, base.Blurb = "", "Fetches code from a smart contract"
+	if got, want := atomReason(&base), "Fetches code from a smart contract"; got != want {
+		t.Errorf("reason = %q, want %q", got, want)
 	}
 }

@@ -48,7 +48,7 @@ func atomEntryV1(row *feedRow, base string) atomEntry {
 		Title:   title,
 		ID:      "urn:sha256:" + row.SHA256,
 		Updated: row.AnalyzedAt.UTC().Format(time.RFC3339),
-		Link:    atomLink{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"},
+		Links:   []atomLink{{Href: base + "/" + row.SHA256, Rel: "alternate", Type: "text/html"}},
 		Summary: summary,
 	}
 	if mark, category, ok := atomReview(row); ok {

@@ -67,8 +67,13 @@ list. `/v2/review.atom` does the same for the Review queue, the catches that fel
 short of Fallout, and `/v2/review-purl.atom` for those with a PURL. An entry
 leaves the queue when it reaches Fallout or is cleared.
 
-Each entry has its PURL, verdict, and ecosystem as categories. The feed
-data is [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The
+Each entry has our confidence, the sensitivity level (S0 strictest to S9) and
+false-positive rate it was detected at, its objectives and its strongest traits,
+in the summary and as categories, with links to its page and full JSON analysis.
+A reviewed file has no confidence: the review settled it. Only the Review feeds
+name who else sighted a file, by code.
+
+The feed data is [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The
 unversioned paths keep serving the original entry format to existing
 subscribers.
 
