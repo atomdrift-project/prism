@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {{template "favicon"}}
+    {{- if eq .List "review"}}
+    <link rel="alternate" type="application/atom+xml" title="OpenHash: Review" href="/v2/review.atom" />
+    <link rel="alternate" type="application/atom+xml" title="OpenHash: Review (PURLs)" href="/v2/review-purl.atom" />
+    {{- end}}
     <title>{{.Title}} - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="{{if isPublic}}OpenHash{{else}}litmus{{end}}" />
@@ -96,6 +100,8 @@
                 <div class="bar-side">
                     <label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>
                     {{if not .List}}<a class="link" href="/help/query">Search syntax</a>{{end}}
+                    {{if eq .List "review"}}<a class="link" href="/v2/review.atom">Atom feed</a>
+                    <a class="link" href="/v2/review-purl.atom">Atom feed (PURLs)</a>{{end}}
                 </div>
                 {{end}}
             </div>

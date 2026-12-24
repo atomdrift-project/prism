@@ -63,7 +63,11 @@ Open <http://127.0.0.1:8080/>. Leave uploads disabled until Hopper, Beamline,
 and the CSRF key are configured.
 
 `/v2/fallout.atom` and `/v2/malware.atom` carry the newest 50 entries of each
-list. Each entry has its PURL, verdict, and ecosystem as categories. The feed
+list. `/v2/review.atom` does the same for the Review queue, the catches that fell
+short of Fallout, and `/v2/review-purl.atom` for those with a PURL. An entry
+leaves the queue when it reaches Fallout or is cleared.
+
+Each entry has its PURL, verdict, and ecosystem as categories. The feed
 data is [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The
 unversioned paths keep serving the original entry format to existing
 subscribers.

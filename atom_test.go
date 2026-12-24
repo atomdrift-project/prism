@@ -267,7 +267,7 @@ func TestAtomPURLQualifiers(t *testing.T) {
 
 // A week just begun is topped up from the last one; a full week is not, and a
 // week that cannot be read is an error, never a short feed.
-func TestRecentFallout(t *testing.T) {
+func TestRecentWeekRows(t *testing.T) {
 	if hopperStore.Load() != nil {
 		t.Skip("needs hopper disconnected, so an uncached week fails fast")
 	}
@@ -317,7 +317,7 @@ func TestRecentFallout(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rows, err := recentFallout(t.Context(), monday, tt.weeks)
+			rows, err := recentWeekRows(t.Context(), monday, tt.weeks, falloutFeedRows)
 			if (err != nil) != tt.err {
 				t.Fatalf("err = %v, want error %v", err, tt.err)
 			}
@@ -367,7 +367,7 @@ func TestAtomFeedRoutes(t *testing.T) {
 		t.Skip("needs hopper disconnected")
 	}
 	mux := newMux()
-	for _, feed := range []atomFeed{malwareFeed, falloutFeed, malwareFeedV1, falloutFeedV1} {
+	for _, feed := range []atomFeed{malwareFeed, falloutFeed, reviewFeed, reviewPURLFeed, malwareFeedV1, falloutFeedV1} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, feed.Path, http.NoBody))
 		if w.Code != http.StatusServiceUnavailable {

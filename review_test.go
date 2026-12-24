@@ -106,3 +106,50 @@ func TestReviewRowRendersMisses(t *testing.T) {
 		t.Errorf("row missing %q", want)
 	}
 }
+
+// Both Review feeds carry the page's near misses and why each missed Fallout;
+// one drops the files with no PURL.
+func TestReviewAtomFeeds(t *testing.T) {
+	pkg := hostileRow(shaN(1), "npm", "javascript", "O1(C)", "evil", time.Hour)
+	pkg.LLMGrade, pkg.FiresAt, pkg.PURLBase = "suspicious", new(40), "pkg:npm/evil"
+	file := hostileRow(shaN(2), "npm", "javascript", "O1(C)", "dropper", 2*time.Hour)
+	file.LLMGrade, file.FiresAt = "suspicious", new(40)
+	caught := hostileRow(shaN(3), "npm", "javascript", "O1(C)", "caught", time.Hour)
+	rows := []feedRow{file, caught, pkg}
+	week := falloutWeekOf(falloutTestNow, falloutTestNow)
+
+	tests := []struct {
+		feed atomFeed
+		pick weekRows
+		want []string
+	}{
+		{reviewFeed, reviewFeedRows, []string{shaN(1), shaN(2)}},
+		{reviewPURLFeed, reviewPURLFeedRows, []string{shaN(1)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.feed.Path, func(t *testing.T) {
+			picked := tt.pick(rows, week)
+			var shas []string
+			for i := range picked {
+				shas = append(shas, picked[i].SHA256)
+			}
+			if !slices.Equal(shas, tt.want) {
+				t.Fatalf("rows = %q, want %q", shas, tt.want)
+			}
+			out, err := buildAtomFeed(tt.feed, picked, "https://sha256.is", falloutTestNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				"<title>" + tt.feed.Title + "</title>",
+				"<id>https://sha256.is" + tt.feed.Path + "</id>",
+				`href="https://sha256.is/review" rel="alternate"`,
+				"missed fallout: S6 alone; LLM: suspicious",
+			} {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("feed missing %q", want)
+				}
+			}
+		})
+	}
+}

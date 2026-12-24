@@ -352,8 +352,8 @@ func TestMalwarePage(t *testing.T) {
 	}
 }
 
-// Review shares Malware's layout but is its own list: no nav entry, no Atom
-// feed, and no verdict filter.
+// Review shares Malware's layout but is its own list: no nav entry, its own
+// Atom feeds, and no verdict filter.
 func TestReviewPage(t *testing.T) {
 	uploadTemplate = uploadTemplateForTest(t)
 	t.Cleanup(func() { uploadTemplate = nil })
@@ -363,7 +363,13 @@ func TestReviewPage(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"<h1>Review</h1>", "Traceable catches short of Fallout, this week.", `id="search-input" value=""`} {
+	for _, want := range []string{
+		"<h1>Review</h1>", "Traceable catches short of Fallout, this week.", `id="search-input" value=""`,
+		`title="OpenHash: Review" href="/v2/review.atom"`,
+		`title="OpenHash: Review (PURLs)" href="/v2/review-purl.atom"`,
+		`href="/v2/review.atom">Atom feed</a>`,
+		`href="/v2/review-purl.atom">Atom feed (PURLs)</a>`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("review page missing %q", want)
 		}

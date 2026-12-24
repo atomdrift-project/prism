@@ -1,10 +1,12 @@
 package main
 
-// The Atom feeds: the Malware list (/v2/malware.atom) and the newest Fallout
-// (/v2/fallout.atom) as subscription surfaces. The unversioned paths serve the
-// same lists in the format they began with (atom_v1.go). Each is served from
-// the same cached snapshot its page renders from. When discovery is enabled,
-// the v2 feeds check the selected entries against Hopper before publishing badges.
+// The Atom feeds: the Malware list (/v2/malware.atom), the newest Fallout
+// (/v2/fallout.atom) and the Review queue (/v2/review.atom, and
+// /v2/review-purl.atom for its packages alone) as subscription surfaces. The
+// unversioned paths serve the first two in the format they began with
+// (atom_v1.go). Each is served from the same cached snapshot its page renders
+// from. When discovery is enabled, the v2 feeds check the selected entries
+// against Hopper before publishing badges.
 
 import (
 	"cmp"
@@ -14,6 +16,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -50,6 +53,14 @@ var (
 	}
 	falloutFeed = atomFeed{
 		Title: "OpenHash: Fallout", Path: "/v2/fallout.atom", Page: "/fallout", ID: "/v2/fallout.atom",
+		Rights: atomRights, Entry: atomEntryV2,
+	}
+	reviewFeed = atomFeed{
+		Title: "OpenHash: Review", Path: "/v2/review.atom", Page: "/review", ID: "/v2/review.atom",
+		Rights: atomRights, Entry: atomEntryV2,
+	}
+	reviewPURLFeed = atomFeed{
+		Title: "OpenHash: Review (PURLs)", Path: "/v2/review-purl.atom", Page: "/review", ID: "/v2/review-purl.atom",
 		Rights: atomRights, Entry: atomEntryV2,
 	}
 	malwareFeedV1 = atomFeed{
@@ -134,8 +145,12 @@ func atomTitle(row *feedRow, reason string) string {
 
 // atomSummary is the whole reason, then one "key: value" line for each fact a
 // responder looks up: what to search for, since when, and how far it spread.
+// A Review entry also says which Fallout bars it missed.
 func atomSummary(row *feedRow, reason string) string {
 	lines := []string{cmp.Or(reason, "Classified "+row.Classification+" by litmus analysis.")}
+	if len(row.Misses) > 0 {
+		lines = append(lines, "missed fallout: "+strings.Join(row.Misses, "; "))
+	}
 	if row.PURLBase != "" {
 		lines = append(lines, "purl: "+purlWithVersion(row.PURLBase, row.Version))
 	}
@@ -184,7 +199,7 @@ type atomDoc struct {
 
 // buildAtomFeed renders newest-first rows as Atom 1.0 for feed. base is the
 // request origin ("https://sha256.is"); entry ids use the urn:sha256 form so
-// they stay stable across hosts, reorderings, and the two feeds.
+// they stay stable across hosts, reorderings, and feeds.
 func buildAtomFeed(feed atomFeed, rows []feedRow, base string, now time.Time) ([]byte, error) {
 	if len(rows) > atomFeedLimit {
 		rows = rows[:atomFeedLimit]
@@ -263,15 +278,33 @@ func handleMalwareAtom(feed atomFeed) http.HandlerFunc {
 	}
 }
 
-// handleFalloutAtom serves the newest catches of the last weeks calendar weeks
-// as feed, through the same gate as the Fallout page, one entry per catch.
-func handleFalloutAtom(feed atomFeed, weeks int) http.HandlerFunc {
+// weekRows picks a feed's rows from a week's snapshot, newest first.
+type weekRows func(rows []feedRow, week falloutWeek) []feedRow
+
+// falloutFeedRows picks the Fallout page's catches at its default settings.
+func falloutFeedRows(rows []feedRow, week falloutWeek) []feedRow {
+	return falloutRowsInWindow(rows, week, falloutAny, sensDefault)
+}
+
+// reviewFeedRows picks the Review page's near misses.
+func reviewFeedRows(rows []feedRow, week falloutWeek) []feedRow {
+	return reviewRows(rows, week, false)
+}
+
+// reviewPURLFeedRows picks the near misses that have a PURL.
+func reviewPURLFeedRows(rows []feedRow, week falloutWeek) []feedRow {
+	return slices.DeleteFunc(reviewRows(rows, week, false), func(r feedRow) bool { return r.PURLBase == "" })
+}
+
+// handleWeeklyAtom serves as feed the newest rows pick takes from the last
+// weeks calendar weeks, one entry per file.
+func handleWeeklyAtom(feed atomFeed, weeks int, pick weekRows) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hopperStore.Load() == nil {
 			http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		rows, err := recentFallout(r.Context(), time.Now().UTC(), weeks)
+		rows, err := recentWeekRows(r.Context(), time.Now().UTC(), weeks, pick)
 		if err != nil {
 			logger.Warn("atom feed: snapshot unavailable", "feed", feed.Path, "error", err)
 			http.Error(w, "feed unavailable", http.StatusServiceUnavailable)
@@ -281,11 +314,11 @@ func handleFalloutAtom(feed atomFeed, weeks int) http.HandlerFunc {
 	}
 }
 
-// recentFallout returns this week's catches, newest first, then those of the
-// weeks before it, up to weeks in all, until there are enough to fill a feed:
-// with one week, Monday empties it. Any week failing is an error: a short feed
-// would read as catches withdrawn.
-func recentFallout(ctx context.Context, now time.Time, weeks int) ([]feedRow, error) {
+// recentWeekRows returns the rows pick takes from this week, newest first,
+// then from the weeks before it, up to weeks in all, until there are enough to
+// fill a feed: with one week, Monday empties it. Any week failing is an error:
+// a short feed would read as catches withdrawn.
+func recentWeekRows(ctx context.Context, now time.Time, weeks int, pick weekRows) ([]feedRow, error) {
 	var rows []feedRow
 	for i := range weeks {
 		if len(rows) >= atomFeedLimit {
@@ -297,7 +330,7 @@ func recentFallout(ctx context.Context, now time.Time, weeks int) ([]feedRow, er
 		if err != nil {
 			return nil, fmt.Errorf("week %s: %w", week.Date, err)
 		}
-		rows = append(rows, falloutRowsInWindow(feedRowsFromSnapshot(snapshot), week, falloutAny, sensDefault)...)
+		rows = append(rows, pick(feedRowsFromSnapshot(snapshot), week)...)
 	}
 	return rows, nil
 }
