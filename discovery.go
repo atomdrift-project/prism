@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,35 +17,58 @@ import (
 
 var discoveryEnabled = os.Getenv("PRISM_DISCOVERY") != "0"
 
+// discoveryTimeout bounds how long a page waits for its badges. Hopper gives up
+// on the same read after five seconds, so a longer wait is for a stalled host.
+const discoveryTimeout = 5 * time.Second
+
+// liveDiscovery asks hopper for the current award of each hash. A failed read
+// awards nothing, and is logged and counted: a page without badges looks the
+// same as one where nothing was seen here first.
 func liveDiscovery(ctx context.Context, hashes []string) map[string]*hopper.Discovery {
 	if !discoveryEnabled || len(hashes) == 0 || hopperClient == nil || hopperAPIAddr == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
+	start := time.Now()
+	results, err := fetchDiscovery(ctx, hashes)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			recordDep(ctx, "hopper-api", "discovery", "error", start)
+			logger.WarnContext(ctx, "discovery read failed; showing no first-seen badges",
+				"error", err, "hashes", len(hashes), "hopper_api_addr", hopperAPIAddr,
+				"duration_ms", time.Since(start).Milliseconds())
+		}
+		return nil
+	}
+	recordDep(ctx, "hopper-api", "discovery", "ok", start)
+	return results
+}
+
+func fetchDiscovery(ctx context.Context, hashes []string) (map[string]*hopper.Discovery, error) {
+	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
 	body, err := json.Marshal(hopper.DiscoveryHashes{SHA256: hashes})
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("encode request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(hopperAPIAddr, "/")+"/v1/discovery", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, backendURL(hopperAPIAddr, "/v1/discovery"), bytes.NewReader(body))
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	authorizeHopper(req)
 	resp, err := hopperClient.Do(req)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("hopper request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }() //nolint:errcheck // response body cleanup
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return nil, fmt.Errorf("hopper answered %s", resp.Status)
 	}
 	var results map[string]*hopper.Discovery
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&results); err != nil {
-		return nil
+		return nil, fmt.Errorf("decode response: %w", err)
 	}
-	return results
+	return results, nil
 }
 
 // Attach awards after reading the cached feed snapshot. Failed reads leave a

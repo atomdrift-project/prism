@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestBackendHealthURL(t *testing.T) {
+func TestBackendURL(t *testing.T) {
 	tests := []struct {
 		addr string
 		path string
@@ -21,8 +21,8 @@ func TestBackendHealthURL(t *testing.T) {
 		{"://bad", "/healthz", ""},
 	}
 	for _, tt := range tests {
-		if got := backendHealthURL(tt.addr, tt.path); got != tt.want {
-			t.Errorf("backendHealthURL(%q, %q) = %q, want %q", tt.addr, tt.path, got, tt.want)
+		if got := backendURL(tt.addr, tt.path); got != tt.want {
+			t.Errorf("backendURL(%q, %q) = %q, want %q", tt.addr, tt.path, got, tt.want)
 		}
 	}
 }

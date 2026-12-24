@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,8 @@ func TestDiscoveryRenderedFromLiveEvidence(t *testing.T) {
 	}))
 	defer srv.Close()
 	oldAPI, oldClient, enabled := hopperAPIAddr, hopperClient, discoveryEnabled
-	hopperAPIAddr, hopperClient, discoveryEnabled = srv.URL, srv.Client(), true
+	// A bare host:port, as production configures it.
+	hopperAPIAddr, hopperClient, discoveryEnabled = strings.TrimPrefix(srv.URL, "http://"), srv.Client(), true
 	t.Cleanup(func() { hopperAPIAddr, hopperClient, discoveryEnabled = oldAPI, oldClient, enabled })
 	snap := cachedFeedSnapshot{Rows: []cachedFeedSample{
 		{SHA256: testSHAHero, Classification: "hostile"},

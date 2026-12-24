@@ -52,20 +52,20 @@ func newBackendAvailabilityMonitor(hopperAddr string, client *http.Client) *back
 		client: client,
 		hopper: &backendProbe{
 			name: "hopper-api",
-			url:  backendHealthURL(hopperAddr, "/_/health"),
+			url:  backendURL(hopperAddr, "/_/health"),
 		},
 		beamline: &backendProbe{
 			name: "beamline-api",
-			url:  backendHealthURL(beamlineAPIAddr, "/healthz"),
+			url:  backendURL(beamlineAPIAddr, "/healthz"),
 		},
 		interval: backendProbeInterval,
 	}
 }
 
-// backendHealthURL turns an operator-configured host[:port] or base URL into
-// its liveness endpoint. Invalid/disabled addresses stay empty and therefore
-// unavailable without making a network request.
-func backendHealthURL(addr, healthPath string) string {
+// backendURL joins an API path to an operator-configured host[:port] or base
+// URL. Invalid/disabled addresses stay empty and therefore unavailable without
+// making a network request.
+func backendURL(addr, apiPath string) string {
 	base := strings.TrimSpace(addr)
 	if base == "" {
 		return ""
@@ -77,7 +77,7 @@ func backendHealthURL(addr, healthPath string) string {
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + healthPath
+	u.Path = strings.TrimRight(u.Path, "/") + apiPath
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
