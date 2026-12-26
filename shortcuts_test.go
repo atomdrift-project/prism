@@ -16,7 +16,9 @@ import (
 // true.
 func TestResultPageLoadsShortcuts(t *testing.T) {
 	var buf bytes.Buffer
-	if err := resultTemplateForTest(t).Execute(&buf, archiveData()); err != nil {
+	d := archiveData()
+	d.RefreshAllowed = true
+	if err := resultTemplateForTest(t).Execute(&buf, d); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	out := buf.String()

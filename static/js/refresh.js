@@ -2,13 +2,12 @@
 //
 // Rescan POSTs to /file/<sha>/refresh with a CSRF token and, on success, waits
 // for the worker to finish before reloading the page, so the reader sees fresh
-// results without a manual refresh. It is rendered only when the last analysis
-// is older than refreshCooldown; abuse is bounded server-side by CSRF, a
-// global token bucket, and a per-SHA cooldown.
+// results without a manual refresh. The page enables it once the latest
+// analysis reaches refreshCooldown. The server checks CSRF and rate limits.
 //
 // Appeal is rendered on a hostile page with false-positive reports configured.
 // It asks first (#appeal-dialog); yes POSTs to /file/<sha>/appeal, shows the
-// outcome, and rescans if the page offers Rescan.
+// outcome, and rescans if the page enables Rescan.
 //
 // The menu closes on a choice, so progress shows in #action-note under the
 // title.

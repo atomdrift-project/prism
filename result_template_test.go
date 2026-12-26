@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"strings"
 	"testing"
+	"time"
 )
 
 // resultTemplateForTest parses the result template with the same funcs
@@ -351,26 +352,32 @@ func archiveData() resultData {
 	}
 }
 
-// The actions menu always offers Rescan, which asks nothing, and on a hostile
-// page with false-positive reports configured it offers Appeal, which asks
-// first. Anything short of both renders neither Appeal nor its dialog.
-func TestResultOffersAppealOnlyWhenHostile(t *testing.T) {
+func TestResultRescanAndAppeal(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 	cases := []struct {
-		name       string
-		riskLevel  string
-		token      string
-		wantDialog bool
+		name         string
+		riskLevel    string
+		token        string
+		age          time.Duration
+		wantRescan   bool
+		wantDisabled bool
+		wantAppeal   bool
 	}{
-		{name: "hostile_configured", riskLevel: "hostile", token: "123.sig", wantDialog: true},
-		{name: "hostile_unconfigured", riskLevel: "hostile"},
-		{name: "suspicious_configured", riskLevel: "suspicious", token: "123.sig"},
-		{name: "benign_configured", riskLevel: "benign", token: "123.sig"},
+		{name: "hostile_configured", riskLevel: "hostile", token: "123.sig", age: 31 * time.Minute, wantRescan: true, wantAppeal: true},
+		{name: "hostile_recent", riskLevel: "hostile", token: "123.sig", age: 29 * time.Minute, wantDisabled: true, wantAppeal: true},
+		{name: "hostile_unconfigured", riskLevel: "hostile", age: 31 * time.Minute, wantRescan: true},
+		{name: "suspicious_configured", riskLevel: "suspicious", token: "123.sig", age: 31 * time.Minute, wantRescan: true},
+		{name: "benign_configured", riskLevel: "benign", token: "123.sig", age: 31 * time.Minute, wantRescan: true},
+		{name: "benign_recent", riskLevel: "benign", token: "123.sig", age: 29 * time.Minute},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			d := archiveData()
-			d.RefreshAllowed = true
+			now := time.Now()
+			d := prepareResultData("sample.exe", strings.Repeat("a", 64), &storedResult{
+				CreatedAt:  now.Add(-time.Hour),
+				AnalyzedAt: now.Add(-tc.age),
+				CachedAt:   now,
+			})
 			d.RiskLevel = tc.riskLevel
 			d.AppealToken = tc.token
 			var buf bytes.Buffer
@@ -378,10 +385,16 @@ func TestResultOffersAppealOnlyWhenHostile(t *testing.T) {
 				t.Fatalf("execute: %v", err)
 			}
 			out := buf.String()
-			for _, want := range []string{`aria-label="Rescan analysis. Shortcut: r"`, "<b>Rescan</b>", "r rescan"} {
-				if !strings.Contains(out, want) {
-					t.Errorf("missing %q", want)
+			for _, want := range []string{`aria-label="Rescan analysis. Shortcut: r"`, "r rescan"} {
+				if got := strings.Contains(out, want); got != tc.wantRescan {
+					t.Errorf("contains %q = %v, want %v", want, got, tc.wantRescan)
 				}
+			}
+			if got := strings.Contains(out, `<button type="button" disabled><b>Rescan</b><span>Available 30 minutes after the latest analysis</span>`); got != tc.wantDisabled {
+				t.Errorf("disabled Rescan shown = %v, want %v", got, tc.wantDisabled)
+			}
+			if got := strings.Contains(out, "<b>Rescan</b>"); got != (tc.wantRescan || tc.wantDisabled) {
+				t.Errorf("Rescan shown = %v, want %v", got, tc.wantRescan || tc.wantDisabled)
 			}
 			if strings.Contains(out, ">Refresh</button>") || strings.Contains(out, "r refresh") {
 				t.Error("page still says Refresh")
@@ -393,8 +406,8 @@ func TestResultOffersAppealOnlyWhenHostile(t *testing.T) {
 				`value="appeal">Yes, False Positive</button>`,
 				`value="cancel" autofocus>Cancel</button>`,
 			} {
-				if got := strings.Contains(out, want); got != tc.wantDialog {
-					t.Errorf("contains %q = %v, want %v", want, got, tc.wantDialog)
+				if got := strings.Contains(out, want); got != tc.wantAppeal {
+					t.Errorf("contains %q = %v, want %v", want, got, tc.wantAppeal)
 				}
 			}
 		})

@@ -202,11 +202,9 @@ const (
 	// bounds is drift for a sample nobody rescans — hence a long 24-hour
 	// envelope. A hard refresh (Cache-Control: no-cache) bypasses it on demand.
 	auxCacheTTL = 24 * time.Hour
-	// rescanCooldown is the minimum age of the most recent analysis
-	// before another rescan request is accepted. Enforced both
-	// client-side (button hidden) and server-side (atomic check in the
-	// UPDATE statement), so a race or hand-crafted POST can't bypass.
-	refreshCooldown = 15 * time.Minute
+	// refreshCooldown is the minimum age of the latest analysis before
+	// the result page offers an enabled Rescan button.
+	refreshCooldown = 30 * time.Minute
 )
 
 // csrfKey is the 32-byte key for HMAC-signing CSRF tokens. Tokens are
@@ -931,7 +929,7 @@ type resultData struct {
 	// least one child (an archive), not a lone file whose tree is one node.
 	HasTree        bool
 	LimitedInfo    bool
-	RefreshAllowed bool // last analysis is older than rescanCooldown — the refresh button is hidden when false
+	RefreshAllowed bool // the latest analysis is at least refreshCooldown old
 }
 
 // storedResult is what we persist in fido/datastore.
@@ -4411,21 +4409,14 @@ func feedDate(t, now time.Time) string {
 	return t.Local().Format("Jan 2") //nolint:gosmopolitan // server-local rendering is intentional for the public feed
 }
 
-// errSampleNotEligible is returned by requestRefresh when the SHA matches no
-// top-level, non-skipped sample in the hopper database OR when the sample
-// was analyzed within the rescanCooldown window. Distinguishing between
-// the two cases would require a second query; the handler surfaces a
-// single user-facing message covering both possibilities.
+// errSampleNotEligible represents Hopper's conflict response to a requeue request.
 var errSampleNotEligible = errors.New("sample not found, is an archive child, is marked skip, or is within the rescan cooldown")
 
 // tokenBucket is a minimal global rate limiter. Tokens refill continuously
 // at refillRate per second up to capacity; Allow consumes one token and
 // returns false when none are available. Safe for concurrent use.
 //
-// Used for the rescan endpoint: a public-facing operator action whose
-// rate must be capped to protect hopper from coordinated re-queue storms.
-// The per-SHA 15-minute cooldown handles single-sample spam; this caps
-// aggregate pressure across all samples.
+// Used to cap aggregate pressure from public rescan requests.
 type tokenBucket struct {
 	last       time.Time
 	mu         sync.Mutex
@@ -9089,15 +9080,13 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 		data.SHA256Short = sha256Hex[:12] + "..."
 	}
 
-	if !res.CachedAt.IsZero() {
-		analyzedAt := res.AnalyzedAt
-		if analyzedAt.IsZero() {
-			analyzedAt = res.CachedAt
-		}
+	analyzedAt := cmp.Or(res.AnalyzedAt, res.CachedAt)
+	if !analyzedAt.IsZero() {
+		age := time.Since(analyzedAt)
 		data.AnalyzedAt = analyzedAt.Format("2 Jan 2006 15:04 UTC")
-		data.AnalyzedAgo = timeAgo(time.Since(analyzedAt))
+		data.AnalyzedAgo = timeAgo(age)
 		data.AnalyzedAtMillis = analyzedAt.UnixMilli()
-		data.RefreshAllowed = time.Since(analyzedAt) >= refreshCooldown
+		data.RefreshAllowed = age >= refreshCooldown
 	}
 	data.SourceURL, data.SourceLabel = sourceDisplay(browsableURL(res.SourceURL, sha256Hex), res.SourceDomain)
 	data.PURL = purlDisplay(res)
