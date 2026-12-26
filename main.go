@@ -825,15 +825,8 @@ type resultData struct {
 	ReleaseFiles       []releaseArtifact
 	ReleaseFilesHidden int
 	ReleaseFilesURL    string
-	// DetectedBy lists the external sources that have also cited this sample
-	// (hopper's sightings ledger, keyed by sha256 + purl_base, then narrowed to
-	// the claims that actually cover this release — see detectedBy), filtered to
-	// the sources we name publicly: open databases (osv, opensourcemalware) and blogs
-	// (cyclotron:*). Commercial vendors and scanners are not name-dropped;
-	// they are rolled up into MoreSources, a pre-formatted count chip ("+2
-	// more", "3 sources"; empty when zero). Both empty hides the "also
-	// detected by" row. Populated at render time from a live SightingsFor
-	// read, so a newly-arrived citation shows without a rescan.
+	// DetectedBy lists the public references that cite this release. MoreSources
+	// summarizes the remaining sources as a count (see detectedBy).
 	DetectedBy     []Citation
 	MoreSources    string
 	FirstSeenTip   string
@@ -5104,14 +5097,23 @@ func purlIndexURL(base string) string {
 	return "/" + path
 }
 
-// Citation is one external source that has cited this sample, shown as a chip
-// in the detail page's "also detected by" row. Source is the public display
-// name ("osv", "bleepingcomputer"); URL links to the advisory/report when the
-// source gave one; Note is the source's own tag.
+// Citation is a source that cited this sample. Note can carry the article
+// title or advisory ID. Source is the ledger's public name or feed address.
 type Citation struct {
 	Source string
 	URL    string
 	Note   string
+}
+
+// Title gives the reference a readable label even when the source only supplied a URL.
+func (c Citation) Title() string {
+	if note := strings.TrimSpace(c.Note); note != "" && webURL(note) == "" {
+		return note
+	}
+	if site := cmp.Or(c.URL, webURL(c.Source), webURL(c.Note)); site != "" {
+		return strings.TrimPrefix(hostOfURL(site), "www.")
+	}
+	return c.Source
 }
 
 // citationDisplayName maps a sightings-ledger source to the name we show
@@ -5166,8 +5168,8 @@ func rememberClaims(ctx context.Context, sha string, f *store.File) {
 	}
 }
 
-// detectedBy returns one chip per distinct nameable source among claims that
-// cited THIS RELEASE, plus a count chip covering the sources we leave unnamed.
+// detectedBy returns one reference per distinct nameable source that cited
+// this release, plus a count covering the sources we leave unnamed.
 //
 // version is why this takes a second argument. The ledger keys package claims on
 // the version-less purl_base, so SightingsFor answers about the PACKAGE: ask it
@@ -5183,7 +5185,7 @@ func rememberClaims(ctx context.Context, sha string, f *store.File) {
 // judgement rather than a fourth copy of it.
 //
 // Claim is filtered here too: a CVE is a defect in legitimate software, and
-// listing one under "also flagged by" states the opposite of what it says.
+// including a CVE here would imply a malware citation.
 func detectedBy(claims []hopper.Sighting, version string) (named []Citation, more string) {
 	seen := make(map[string]bool)
 	unnamed := 0
@@ -5201,13 +5203,15 @@ func detectedBy(claims []hopper.Sighting, version string) (named []Citation, mor
 			unnamed++
 			continue
 		}
-		named = append(named, Citation{Source: name, URL: s.URL, Note: s.Note})
+		named = append(named, Citation{Source: name, URL: webURL(s.URL), Note: s.Note})
 	}
 	sort.Slice(named, func(i, j int) bool { return named[i].Source < named[j].Source })
 	switch {
 	case unnamed == 0:
+	case len(named) > 0 && unnamed == 1:
+		more = "1 other source"
 	case len(named) > 0:
-		more = fmt.Sprintf("+%d more", unnamed)
+		more = fmt.Sprintf("%d other sources", unnamed)
 	case unnamed == 1:
 		more = "1 source"
 	default:

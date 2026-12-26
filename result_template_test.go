@@ -78,8 +78,12 @@ func TestResultTemplateParses(t *testing.T) {
 		}},
 		// A file found inside an archive lists the archive in the rail.
 		{name: "parents", data: parentsAndReferrersData(), want: []string{"Found inside", "inner.zip"}, dontWant: []string{"dropper.elf"}},
-		// External citations read as one sentence.
-		{name: "detected_by", data: detectedByData(), want: []string{"Also flagged by", "bleepingcomputer", `href="https://osv.dev/x"`, "2 more."}},
+		{name: "references", data: detectedByData(), want: []string{
+			`<span id="references-label">References</span>`, `<li>bleepingcomputer</li>`,
+			`href="https://osv.dev/x" target="_blank" rel="noopener noreferrer">MAL-2026-1234</a>`,
+			`href="https://news.example/story" target="_blank" rel="noopener noreferrer">Incident analysis</a>`,
+			`<li>2 other sources</li>`,
+		}, dontWant: []string{"Also flagged by", "https://feeds.example/rss", ">https://"}},
 		// A file caught here first says so above who else flagged it.
 		{name: "first_seen", data: firstSeenData(), want: []string{`class="first-badge"`, "First seen here — caught before external threat feeds."}},
 		{name: "not_first_seen", data: detectedByData(), dontWant: []string{`class="first-badge"`}},
@@ -243,16 +247,16 @@ func fileViewData() resultData {
 	return d
 }
 
-// detectedByData is a benign single-file page that also carries corroboration
-// chips: a linked open database, a blog with no URL, and two unnamed vendor
-// sources already rolled up into the count chip.
+// detectedByData exercises titled references, a fallback label, and the count
+// of sources without a public name.
 func detectedByData() resultData {
 	d := singleFileData()
 	d.DetectedBy = []Citation{
-		{Source: "bleepingcomputer", Note: "malware"},
+		{Source: "bleepingcomputer"},
 		{Source: "osv", URL: "https://osv.dev/x", Note: "MAL-2026-1234"},
+		{Source: "https://feeds.example/rss", URL: "https://news.example/story", Note: "Incident analysis"},
 	}
-	d.MoreSources = "+2 more"
+	d.MoreSources = "2 other sources"
 	return d
 }
 

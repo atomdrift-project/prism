@@ -556,30 +556,28 @@ func isOffsetZeroNoise(f *finding) bool {
 	return true
 }
 
-// markContainers flags every file whose own bytes are packed member data (an
-// archive/compressed container), so nativeFindings never windows a trait against
-// those bytes. A file is a container when some file names it as parent via a
-// *containment* pid edge — an extracted archive member — or, for reports
-// predating `pid` or whose members were omitted, when its own type is a known
-// archive/compressed format. A "fetched" dependency or a "registry" sidecar also
-// carries a pid, but it names the file that *declared* it, not a container, so
-// those edges are excluded — otherwise a PKGBUILD that fetched a tarball would be
-// marked a container and lose its own findings. The signals are unioned and
-// neither is a false positive, so together they survive messy `!!`/`!` paths and
-// truncated file lists.
+// markContainers flags files with packed member data. A known archive type is
+// enough on its own. For other types, a containment edge is evidence of a
+// container only when the parent has no decoded source lines. Source files
+// can have children too, such as shell steps extracted from a workflow.
 func markContainers(files []cleaveFile) {
-	idToIdx := make(map[int]int, len(files))
+	possibleParents := make(map[int]*cleaveFile, len(files))
 	for i := range files {
-		idToIdx[files[i].ID] = i
+		file := &files[i]
+		if isContainerType(file.FileType) {
+			file.Container = true
+		} else if !slices.ContainsFunc(file.Ctx, func(w contextWindow) bool {
+			return len(w.Data) > 0 && (w.isTextChunk() || w.isSourceLine())
+		}) {
+			possibleParents[file.ID] = file
+		}
 	}
 	for i := range files {
-		if p := files[i].Parent; p != nil && containmentRel(files[i].Rel) && !carvedPath(files[i].Path) {
-			if j, ok := idToIdx[*p]; ok {
-				files[j].Container = true
+		file := &files[i]
+		if p := file.Parent; p != nil && containmentRel(file.Rel) && !carvedPath(file.Path) {
+			if parent := possibleParents[*p]; parent != nil {
+				parent.Container = true
 			}
-		}
-		if isContainerType(files[i].FileType) {
-			files[i].Container = true
 		}
 	}
 }

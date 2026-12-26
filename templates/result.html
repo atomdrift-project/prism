@@ -191,6 +191,9 @@
         .cites { font-size: 12.5px; color: var(--ink-mid); }
         .cites .first-badge { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; }
         .cites a, .note a { color: var(--blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+        .references { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 6px 14px; }
+        .references > span { font-weight: 600; }
+        .references ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
         h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); }
         .evidence { display: flex; flex-direction: column; gap: 20px; }
         .region { position: relative; display: flex; flex-direction: column; gap: 8px; padding-left: 18px; }
@@ -305,6 +308,7 @@
             .id-line .v { white-space: normal; overflow-wrap: anywhere; }
             .release-files { flex-direction: column; gap: 6px; }
             .release-files .k { width: auto; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+            .references { grid-template-columns: minmax(0, 1fr); }
             .region { padding-left: 12px; }
             .region-head { flex-wrap: wrap; gap: 4px 10px; }
             .region-head .region-title { flex: 1 1 0; min-width: 0; }
@@ -406,14 +410,21 @@
                     {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
                 </div>
                 {{with .FirstSeenTip}}<p class="cites"><span class="first-badge">{{$.DiscoveryBadge}}</span> {{.}}.</p>{{end}}
-                {{if .DetectedBy}}<p class="cites">Also flagged by {{range $i, $c := .DetectedBy}}{{if $i}}, {{end}}{{if $c.URL}}<a href="{{$c.URL}}" target="_blank" rel="noopener noreferrer">{{$c.Source}}</a>{{else}}{{$c.Source}}{{end}}{{with $c.Note}} ({{.}}){{end}}{{end}}{{with .MoreSources}} {{.}}{{end}}.</p>{{end}}
+                {{if or .DetectedBy .MoreSources}}
+                <div class="cites references">
+                    <span id="references-label">References</span>
+                    <ul role="list" aria-labelledby="references-label">
+                        {{range .DetectedBy}}<li>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}
+                        {{with .MoreSources}}<li>{{.}}</li>{{end}}
+                    </ul>
+                </div>
+                {{end}}
             </div>
             <h2>Evidence</h2>
             <div class="evidence" id="evidence">
                 {{if .DeferredMembers}}<div class="evidence-pending" id="members-loading" role="status"><span class="sr-only">Loading archive evidence.</span><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div></div>{{end}}
-                {{template "contentBody" .}}
-                {{with .MembersHTML}}{{.}}{{end}}
-                {{if and (not .FileViews) (not .DeferredMembers) (not .MembersHTML)}}<p class="note">No evidence locations recorded. <a href="/{{.SHA256}}.json">Raw result</a></p>{{end}}
+                {{if .MembersHTML}}{{.MembersHTML}}{{else}}{{template "contentBody" .}}{{end}}
+                {{if and (not .FileViews) (not .MembersHTML)}}<p class="note" id="evidence-empty"{{if .DeferredMembers}} hidden{{end}}>No evidence locations recorded. <a href="/{{.SHA256}}.json">Raw result</a></p>{{end}}
             </div>
         </main>
         <aside class="rail">
@@ -468,24 +479,28 @@
     {{end}}
     {{if .DeferredMembers}}
     <script nonce="{{.Nonce}}">
-    // A compacted archive stores its members separately; fetch them once and
-    // drop the rendered regions into the evidence list.
+    // The members response ranks the parent and member regions together.
     (function () {
         var url = "/file/{{.SHA256}}/members";
-        fetch(url, { headers: { Accept: "application/json" } }).then(function (r) { return r.ok ? r.json() : null; }).then(function (m) {
-            var note = document.getElementById("members-loading");
-            if (!m) {
-                if (note) { note.className = "note"; note.textContent = "Archive members failed to load."; }
-                return;
+        var note = document.getElementById("members-loading");
+        fetch(url, { headers: { Accept: "application/json" } }).then(function (r) {
+            if (!r.ok) throw new Error("Member request failed");
+            return r.json();
+        }).then(function (m) {
+            if (m.has_content) {
+                document.getElementById("evidence").innerHTML = m.content_html;
+            } else {
+                if (note) note.remove();
+                var empty = document.getElementById("evidence-empty");
+                if (empty) empty.hidden = false;
             }
-            if (note) note.remove();
             var live = document.getElementById("a11y-live");
-            if (live) live.textContent = "Evidence loaded.";
-            var host = document.getElementById("evidence");
-            host.insertAdjacentHTML("beforeend", m.content_html);
+            if (live) live.textContent = m.has_content ? "Evidence loaded." : "No additional evidence locations found.";
             var badges = document.querySelector(".badges-slot");
             if (badges && m.traits_html) badges.outerHTML = m.traits_html;
-        }).catch(function () {});
+        }).catch(function () {
+            if (note) { note.className = "note"; note.textContent = "Additional evidence failed to load."; }
+        });
     })();
     </script>
     {{end}}

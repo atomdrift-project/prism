@@ -215,21 +215,19 @@ func TestFlaggedDepsNamesLookupRaisers(t *testing.T) {
 	}
 }
 
-// Member evidence inlined from the members cache is evidence: the page must
-// not also claim none was recorded.
-func TestResultTemplateInlinedMembersSuppressNoEvidenceNote(t *testing.T) {
+func TestResultTemplateUsesInlinedEvidenceWhenPresent(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
-	data := singleFileData()
-	data.FileViews = nil
-	data.DeferredMembers = false
-	data.MembersHTML = template.HTML(`<div id="file-x">member evidence</div>`)
+	data := fileViewData()
+	data.MembersHTML = template.HTML(`<div id="file-deadbeef">combined evidence</div>`)
 
 	var sb strings.Builder
 	if err := tmpl.Execute(&sb, data); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if strings.Contains(sb.String(), "No evidence locations recorded") {
-		t.Error("inlined member evidence rendered beside the no-evidence note")
+	page := sb.String()
+	if strings.Contains(page, "No evidence locations recorded") ||
+		!strings.Contains(page, "combined evidence") || strings.Count(page, `id="file-deadbeef"`) != 1 {
+		t.Error("expected exactly one copy of the combined evidence")
 	}
 }
 

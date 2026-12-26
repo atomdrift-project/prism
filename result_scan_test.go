@@ -12,6 +12,29 @@ import (
 	"github.com/atomdrift-project/hopper/mol"
 )
 
+func TestWorkflowEvidenceWithExtractedStep(t *testing.T) {
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const report = `{"ml":{"v":"7","files":[]},"llm":{},"raw":{"v":8,"files":[
+		{"id":0,"path":"workflow.yml","type":"github_actions","size":19,
+		 "ctx":[{"ln":0,"line":1,"col":1,"s":"name: Test workflow"}],
+		 "traits":[{"id":"objectives/test/workflow","desc":"Workflow finding","crit":5,"spans":[[6,4]]}]},
+		{"id":1,"pid":0,"depth":1,"path":"workflow.yml!!/jobs/test/steps/0/run","type":"shell"}
+	]}}`
+	data := prepareResultData("workflow.yml", sha, &storedResult{RawLitmus: report, Classification: "hostile"})
+	if len(data.FileViews) != 1 || data.FileViews[0].Filename != "workflow.yml" {
+		t.Fatalf("expected evidence on the workflow, got %+v", data.FileViews)
+	}
+	var html bytes.Buffer
+	if err := resultTemplateForTest(t).Execute(&html, data); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for _, want := range []string{`class="line hit hit-hostile"`, "Workflow finding"} {
+		if !strings.Contains(html.String(), want) {
+			t.Errorf("workflow evidence missing %q", want)
+		}
+	}
+}
+
 // TestResultPageFromRealScan drives the sample page from a real atomscan
 // envelope (paysafe-kyc 1.0.2, a hostile npm package) through the same
 // preparation the handler uses, then renders it: the badges name the hostile
