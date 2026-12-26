@@ -79,12 +79,13 @@ func TestResultTemplateParses(t *testing.T) {
 		// A file found inside an archive lists the archive in the rail.
 		{name: "parents", data: parentsAndReferrersData(), want: []string{"Found inside", "inner.zip"}, dontWant: []string{"dropper.elf"}},
 		{name: "references", data: detectedByData(), want: []string{
-			`<span id="references-label">References</span>`, `<li>bleepingcomputer</li>`,
+			`<div class="id-line references">`, `<span class="k" id="references-label">References</span>`,
+			`<ul class="v" role="list" aria-labelledby="references-label">`, `<li>bleepingcomputer</li>`,
 			`href="https://osv.dev/x" target="_blank" rel="noopener noreferrer">MAL-2026-1234</a>`,
 			`href="https://news.example/story" target="_blank" rel="noopener noreferrer">Incident analysis</a>`,
 			`<li>2 other sources</li>`,
 		}, dontWant: []string{"Also flagged by", "https://feeds.example/rss", ">https://"}},
-		// A file caught here first says so above who else flagged it.
+		// First-seen attribution is shown alongside the report metadata.
 		{name: "first_seen", data: firstSeenData(), want: []string{`class="first-badge"`, "First seen here — caught before external threat feeds."}},
 		{name: "not_first_seen", data: detectedByData(), dontWant: []string{`class="first-badge"`}},
 	}
