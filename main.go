@@ -2324,8 +2324,8 @@ func main() {
 	cli.StringVar(&beamlineAPIAddr, "beamline-api-addr", beamlineAPIAddr, "Beamline API base URL (also reads BEAMLINE_API_ADDR)")
 	var beamlineTokenFile string
 	cli.StringVar(&beamlineTokenFile, "beamline-token-file", "", "file holding prism's Beamline API bearer token, an internal team's, for uploads and false-positive reports (else BEAMLINE_TOKEN, else ~/.tok/beamline)")
-	cli.StringVar(&donateURL, "donate-url", os.Getenv("DONATE_URL"), "donation link on the Contributing page (overrides DONATE_URL env; empty omits it)")
-	cli.StringVar(&sponsorURL, "sponsor-url", os.Getenv("SPONSOR_URL"), "sponsor contact on the Contributing page (overrides SPONSOR_URL env; empty omits it)")
+	cli.StringVar(&donateURL, "donate-url", os.Getenv("DONATE_URL"), "donation link on the About page (overrides DONATE_URL env; empty omits it)")
+	cli.StringVar(&sponsorURL, "sponsor-url", os.Getenv("SPONSOR_URL"), "sponsor contact on the About page (overrides SPONSOR_URL env; empty omits it)")
 	var rateLimit int
 	var rateWindow time.Duration
 	var botDelay time.Duration
@@ -2499,9 +2499,9 @@ func main() {
 		logger.Error("failed to parse purl template", "error", tmplErr)
 		os.Exit(1)
 	}
-	contributingTemplate, tmplErr = template.New("contributing.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/contributing.html")
+	aboutTemplate, tmplErr = template.New("about.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/about.html")
 	if tmplErr != nil {
-		logger.Error("failed to parse contributing template", "error", tmplErr)
+		logger.Error("failed to parse about template", "error", tmplErr)
 		os.Exit(1)
 	}
 	resultTemplate, tmplErr = template.New("result.html").Funcs(funcs).ParseFS(templatesFS, "templates/base.html", "templates/result.html")
@@ -2787,7 +2787,8 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /review", handleReview)
 	mux.HandleFunc("GET /api", handleAPI)
 	mux.HandleFunc("GET /purl", handlePURLs)
-	mux.HandleFunc("GET /contributing", handleContributing)
+	mux.HandleFunc("GET /about", handleAbout)
+	mux.Handle("GET /contributing", http.RedirectHandler("/about", http.StatusMovedPermanently))
 	mux.HandleFunc("GET "+malwareFeed.Path, handleMalwareAtom(malwareFeed))
 	mux.HandleFunc("GET "+falloutFeed.Path, handleWeeklyAtom(falloutFeed, 2, falloutFeedRows))
 	mux.HandleFunc("GET "+reviewFeed.Path, handleWeeklyAtom(reviewFeed, 2, reviewFeedRows))

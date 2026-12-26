@@ -448,10 +448,11 @@ func TestHomePreviews(t *testing.T) {
 func TestStaticPages(t *testing.T) {
 	homeTemplate = parseForTest(t, "home.html")
 	apiTemplate = parseForTest(t, "api.html")
-	contributingTemplate = parseForTest(t, "contributing.html")
-	savedDonate := donateURL
+	aboutTemplate = parseForTest(t, "about.html")
+	savedDonate, savedSponsor := donateURL, sponsorURL
 	t.Cleanup(func() {
-		homeTemplate, apiTemplate, contributingTemplate, donateURL = nil, nil, nil, savedDonate
+		homeTemplate, apiTemplate, aboutTemplate = nil, nil, nil
+		donateURL, sponsorURL = savedDonate, savedSponsor
 	})
 	mux := newMux()
 	get := func(path string) string {
@@ -467,6 +468,7 @@ func TestStaticPages(t *testing.T) {
 	home := get("/")
 	for _, want := range []string{
 		`Look up a hash or a <a href="/purl">PURL</a>`,
+		`<a href="/about">About</a>`,
 		`<form method="GET" action="/firehose" class="search-form" id="search-form"`,
 	} {
 		if !strings.Contains(home, want) {
@@ -483,6 +485,7 @@ func TestStaticPages(t *testing.T) {
 		"<h1>JSON API</h1>",
 		"Single file shortcut. No API key necessary.",
 		sha256API + "{sha256}",
+		`data-url="` + exampleLookup + `"`,
 		"/static/js/api.js",
 		`<a href="/api" aria-current="page">API</a>`,
 		"2,048 requests a day (anonymous)",
@@ -512,14 +515,54 @@ func TestStaticPages(t *testing.T) {
 		}
 	}
 
-	// No link, no row: the page never points nowhere.
-	donateURL = ""
-	if page := get("/contributing"); strings.Contains(page, "<h2>Money</h2>") || !strings.Contains(page, "<h2>Support</h2>") {
-		t.Error("contributing without links: want Support and no Money card")
+	donateURL, sponsorURL = "", ""
+	about := get("/about")
+	for _, want := range []string{
+		`<link rel="canonical" href="/about"`,
+		`<a href="/about" aria-current="page">About</a>`,
+		`<h1>About litmus</h1>`,
+		"Uploads are public.",
+		"openhash at atomdrift dot org",
+		"curl " + exampleLookup,
+		`href="/purl"`,
+		`href="/api"`,
+		`href="https://github.com/atomdrift-project/prism/issues"`,
+		`href="https://console.atomdrift.com/me/plan"`,
+	} {
+		if !strings.Contains(about, want) {
+			t.Errorf("about page missing %q", want)
+		}
 	}
-	donateURL = "https://example.test/donate"
-	if page := get("/contributing"); !strings.Contains(page, `href="https://example.test/donate"`) {
-		t.Error("contributing does not show the donation link it was given")
+	if strings.Contains(about, `id="logs"`) {
+		t.Error("self-hosted about page shows the OpenHash retention policy")
+	}
+	aboutTemplate = parseForTest(t, "about.html").Funcs(template.FuncMap{"isPublic": func() bool { return true }})
+	donateURL, sponsorURL = "https://example.test/donate", "https://example.test/sponsor"
+	about = get("/about")
+	if !strings.Contains(about, "<h1>About OpenHash</h1>") || !strings.Contains(about, `href="https://atomdrift.org/mission/"`) {
+		t.Error("public about page missing OpenHash heading or mission link")
+	}
+	if !strings.Contains(about, "Our request logs expire within a week.") {
+		t.Error("public about page missing request log retention")
+	}
+	if strings.Contains(about, "openhash@atomdrift.org") {
+		t.Error("about page exposes the full contact address in its HTML")
+	}
+	for _, link := range []string{donateURL, sponsorURL} {
+		if !strings.Contains(about, `href="`+link+`"`) {
+			t.Errorf("about page missing configured link %q", link)
+		}
+	}
+	if strings.Contains(about, "https://console.atomdrift.com/me/plan") {
+		t.Error("about page still shows the default sponsor link")
+	}
+}
+
+func TestContributingRedirect(t *testing.T) {
+	rr := httptest.NewRecorder()
+	newMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/contributing", http.NoBody))
+	if got := rr.Header().Get("Location"); rr.Code != http.StatusMovedPermanently || got != "/about" {
+		t.Errorf("GET /contributing = %d to %q, want 301 to /about", rr.Code, got)
 	}
 }
 

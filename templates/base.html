@@ -121,6 +121,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         @media (max-width: 760px) {
             .search-form { order: 3; flex-basis: 100%; max-width: none; margin-bottom: 4px; }
         }
+        @media (max-width: 480px) {
+            .site-nav { column-gap: 10px; font-size: 13px; }
+            .upload-btn { padding: 0 10px; font-size: 13px; }
+        }
 {{end}}
 {{- /* sitestyle is the whole look of a page built from the shared parts:
        tokens, chrome, ruled sections and the list every index page is made
@@ -152,7 +156,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--toxic-muted); box-shadow: 0 0 0 4px var(--toxic-dim); }
         .notice { padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-mid); }
         .empty { padding: 28px 0; border-bottom: 1px solid var(--rule); color: var(--ink-mid); }
-        /* Two-column fact rows: the API reference, Contributing. */
+        /* Two-column fact rows for the API reference. */
         .kv { margin: 0; padding: 0; list-style: none; }
         .kv li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 24px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--rule); }
         .kv li > :first-child { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
@@ -288,7 +292,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             <a href="/malware"{{if eq .Nav "malware"}} aria-current="page"{{end}}>Malware</a>
             <a href="/firehose"{{if eq .Nav "firehose"}} aria-current="page"{{end}}>Firehose</a>
             <a href="/api"{{if eq .Nav "api"}} aria-current="page"{{end}}>API</a>
-            <a href="/contributing"{{if eq .Nav "contributing"}} aria-current="page"{{end}}>Contributing</a>
+            <a href="/about"{{if eq .Nav "about"}} aria-current="page"{{end}}>About</a>
             {{if .UploadEnabled}}
             <form method="POST" action="/upload{{if .Refresh}}?refresh=1{{end}}" enctype="multipart/form-data" id="upload-form" class="top-upload">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}" />

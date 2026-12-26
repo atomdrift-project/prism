@@ -273,6 +273,9 @@ func TestAnswerForReviewed(t *testing.T) {
 func TestSHARouteReadsFPRPolicyFromHopper(t *testing.T) {
 	w := newTestStore(t)
 	const report = `{"mol":"H"}`
+	// At a cutoff of 3000 and a firing level of 1000, the likelihood rounds
+	// from 12000 / 13000 to 92%. Changing the request budget only changes severity.
+	const wantLikelihood = 0.92
 	sha := hexDigest("policy fixture")
 	files := []map[string]any{{
 		"sha256": sha, "size": 7, "type": "text", "report": sumOf(report),
@@ -297,7 +300,7 @@ func TestSHARouteReadsFPRPolicyFromHopper(t *testing.T) {
 			t.Fatal(err)
 		}
 		if rr.Code != http.StatusOK || answer.Cutoff == nil || *answer.Cutoff != 3000 ||
-			answer.Likelihood == nil || *answer.Likelihood != 0.95 || answer.Severity != tc.severity {
+			answer.Likelihood == nil || *answer.Likelihood != wantLikelihood || answer.Severity != tc.severity {
 			t.Errorf("GET %s got %d %s", tc.query, rr.Code, rr.Body.String())
 		}
 	}

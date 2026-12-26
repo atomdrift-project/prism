@@ -14,8 +14,11 @@ import (
 	"time"
 )
 
-// sha256API is the lookup API's front door.
-const sha256API = "https://sha256.is/"
+const (
+	// sha256API is the lookup API's front door.
+	sha256API     = "https://sha256.is/"
+	exampleLookup = sha256API + "c2f4dc64aec4631540a568e88932b61daebbfb7e8281b812fa01b7215f9be9ea"
+)
 
 // homeRows is how many rows each list on the home page previews.
 const homeRows = 5
@@ -36,19 +39,18 @@ const versionPills = 10
 const platformPills = 6
 
 var (
-	homeTemplate         *template.Template
-	apiTemplate          *template.Template
-	contributingTemplate *template.Template
+	homeTemplate  *template.Template
+	apiTemplate   *template.Template
+	aboutTemplate *template.Template
 
-	// donateURL and sponsorURL fill the Contributing page's Money card. Unset,
-	// the row is left out rather than pointing nowhere.
+	// Optional support links on the About page.
 	donateURL  string
 	sponsorURL string
 )
 
 // chrome is what the shared header needs from a request.
 type chrome struct {
-	// Nav names the current page: "fallout", "malware", "api", "contributing",
+	// Nav names the current page: "fallout", "malware", "firehose", "api", "about",
 	// or "" when the page is none of them.
 	Nav string
 	// Query fills the search box.
@@ -123,8 +125,7 @@ type homePageData struct {
 	HasHopper   bool
 }
 
-// staticPageData is a page with nothing of its own to look up: API,
-// Contributing.
+// staticPageData serves the API and About pages.
 type staticPageData struct {
 	Nonce       string // script-src nonce
 	StyleNonce  string // style-src nonce
@@ -325,11 +326,15 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPI(w http.ResponseWriter, r *http.Request) {
-	renderStatic(w, r, apiTemplate, "api", map[string]string{"SHA256": sha256API})
+	renderStatic(w, r, apiTemplate, "api", map[string]string{"SHA256": sha256API, "Example": exampleLookup})
 }
 
-func handleContributing(w http.ResponseWriter, r *http.Request) {
-	renderStatic(w, r, contributingTemplate, "contributing", map[string]string{"Donate": donateURL, "Sponsor": sponsorURL})
+func handleAbout(w http.ResponseWriter, r *http.Request) {
+	renderStatic(w, r, aboutTemplate, "about", map[string]string{
+		"Example": exampleLookup,
+		"Donate":  donateURL,
+		"Sponsor": sponsorURL,
+	})
 }
 
 func renderStatic(w http.ResponseWriter, r *http.Request, tmpl *template.Template, nav string, links map[string]string) {
