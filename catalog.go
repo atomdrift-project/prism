@@ -586,6 +586,7 @@ func fillStub(stub map[string]json.RawMessage, report []byte, idOf map[string]in
 // cached record the detail page renders.
 func storedResultFromSample(s *store.Sample, filename string, env []byte) storedResult {
 	res := storedResult{
+		Drift:       recordedDrift(s.Opinions),
 		Filename:    filename,
 		RawLitmus:   string(env),
 		FileType:    s.Type,

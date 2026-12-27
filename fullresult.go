@@ -49,16 +49,18 @@ type fullFile struct {
 		Children []int    `json:"children"`
 		Paths    []string `json:"paths"`
 	} `json:"contents"`
-	SHA256  string          `json:"sha256"`
-	Type    string          `json:"type"`
-	Report  string          `json:"report"` // sha256 of its report line
-	Verdict json.RawMessage `json:"verdict"`
-	ML      json.RawMessage `json:"ml"`
-	Floor   json.RawMessage `json:"floor"`
-	LLM     json.RawMessage `json:"llm"`
-	Ident   json.RawMessage `json:"ident"`
-	report  []byte          // the report line; nil without one
-	Size    int64           `json:"size"`
+	SHA256     string          `json:"sha256"`
+	Type       string          `json:"type"`
+	Report     string          `json:"report"` // sha256 of its report line
+	Verdict    json.RawMessage `json:"verdict"`
+	ML         json.RawMessage `json:"ml"`
+	Floor      json.RawMessage `json:"floor"`
+	LLM        json.RawMessage `json:"llm"`
+	DriftRules json.RawMessage `json:"drift_heuristic"`
+	DriftLLM   json.RawMessage `json:"drift_llm"`
+	Ident      json.RawMessage `json:"ident"`
+	report     []byte          // the report line; nil without one
+	Size       int64           `json:"size"`
 }
 
 // parseFullResult splits a full result into its header and files, each file
@@ -124,11 +126,19 @@ func parseFullResult(body []byte) (fullHeader, []fullFile, error) {
 // from. An absent or null object is no statement.
 func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.Opinion {
 	ops := map[string]store.Opinion{}
-	for name, obj := range map[string]json.RawMessage{"atomscan": f.Verdict, "ml": f.ML, "floor": f.Floor, "llm": f.LLM} {
+	for name, obj := range map[string]json.RawMessage{
+		"atomscan":        f.Verdict,
+		"ml":              f.ML,
+		"floor":           f.Floor,
+		"llm":             f.LLM,
+		"drift_heuristic": f.DriftRules,
+		"drift_llm":       f.DriftLLM,
+	} {
 		var o struct {
 			FiresAt *int   `json:"fires_at"`
 			Outcome string `json:"outcome"`
 			Class   string `json:"class"`
+			Ruleset string `json:"ruleset"`
 		}
 		if len(obj) == 0 || string(obj) == "null" || json.Unmarshal(obj, &o) != nil {
 			continue
@@ -146,9 +156,13 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 				}
 			}
 		}
+		ruleset := stamp.Ruleset
+		if name == "drift_heuristic" || name == "drift_llm" {
+			ruleset = cmp.Or(o.Ruleset, ruleset)
+		}
 		ops[name] = store.Opinion{
 			FormedAt: at, FiresAt: o.FiresAt, Outcome: cmp.Or(o.Outcome, "ok"),
-			Class: o.Class, Ruleset: stamp.Ruleset, Summary: obj,
+			Class: o.Class, Ruleset: ruleset, Summary: obj,
 		}
 	}
 	return ops

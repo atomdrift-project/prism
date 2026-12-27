@@ -714,6 +714,8 @@ type resultData struct {
 	Pending        bool
 	PendingUpload  bool
 	PendingStarted int64
+	HasDrift       bool
+	Drift          *driftView
 	SHA256JSON     template.JS
 	SHA256Short    string
 	Filename       string
@@ -927,6 +929,7 @@ type resultData struct {
 
 // storedResult is what we persist in fido/datastore.
 type storedResult struct {
+	Drift *driftRecord
 	// ReviewDescription is what the person who ruled on the file said it is,
 	// while their ruling stands (store.Sample.Description from a ruling).
 	ReviewDescription string
@@ -6413,6 +6416,10 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	)
 	prepStart := time.Now()
 	data := prepareResultData(res.Filename, sha, &res)
+	data.HasDrift = res.Drift != nil && res.Drift.Baseline != sha
+	if data.HasDrift && r.URL.Query().Get("tab") == "drift" {
+		data.Drift = loadDrift(ctx, &res)
+	}
 	if claims, err := claimsCache.FetchTTL(ctx, sha, verdictTTL, func(lctx context.Context) ([]hopper.Sighting, error) {
 		return claimsAbout(lctx, sha, res.PURLBase)
 	}); err != nil {
@@ -6436,30 +6443,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	}
 	data.DownloadEnabled = hopperAPIAvailable()
 	data.TakedownURL = takedownURL(takedowns.notice(sha, res.PURLBase, res.Version))
-	// A compacted-archive envelope carries member stubs but no member bodies;
-	// the browser hydrates the Content + galaxy from /file/{sha}/members after
-	// first paint.
-	data.DeferredMembers = membersDeferred(res.RawLitmus)
-	if data.DeferredMembers {
-		// Warming means this is usually already built by the time anyone asks.
-		// When it is, inline it: a second round trip the browser cannot even
-		// start until the HTML has parsed costs more than the bytes do.
-		//
-		// Not for bots or non-browser fetches: most never fetch the members,
-		// and a crawler walking the catalog misses this cache on every page, so
-		// each warm was a whole render thrown away (2026-12-01: Lightpanda;
-		// 2026-12-17: residential-proxy scrapers spoofing Chrome UAs without
-		// running JS). Requiring a full browser navigation (Fetch Metadata +
-		// browser Accept + non-bot UA) and bounding warmMembers concurrency
-		// keeps wasted background renders from saturating CPU and DB slots.
-		if cached, ok, cerr := membersCache.Get(ctx, membersKey(sha)); cerr == nil && ok && cached.HasContent {
-			data.MembersHTML = template.HTML(cached.ContentHTML)  //nolint:gosec // rendered by our own templates
-			data.MembersTraits = template.HTML(cached.TraitsHTML) //nolint:gosec // rendered by our own templates
-			data.DeferredMembers = false
-		} else if isBrowserNavigation(r) && hasBrowserAccept(r) {
-			warmMembers(ctx, sha, &res)
-		}
-	}
+	prepareDeferredMembers(r, &res, &data)
 	var reportDur, parentsDur time.Duration
 	if hopperStore.Load() != nil {
 		reportStart := time.Now()
@@ -6541,6 +6525,35 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 		"template_ms", tmplDur.Milliseconds(),
 		"total_ms", totalDur.Milliseconds(),
 	)
+}
+
+func prepareDeferredMembers(r *http.Request, res *storedResult, data *resultData) {
+	// A compacted-archive envelope carries member stubs but no member bodies;
+	// the browser hydrates the Content + galaxy from /file/{sha}/members after
+	// first paint.
+	data.DeferredMembers = data.Drift == nil && membersDeferred(res.RawLitmus)
+	if !data.DeferredMembers {
+		return
+	}
+	ctx, sha := r.Context(), data.SHA256
+	// Warming means this is usually already built by the time anyone asks.
+	// When it is, inline it: a second round trip the browser cannot even
+	// start until the HTML has parsed costs more than the bytes do.
+	//
+	// Not for bots or non-browser fetches: most never fetch the members,
+	// and a crawler walking the catalog misses this cache on every page, so
+	// each warm was a whole render thrown away (2026-12-01: Lightpanda;
+	// 2026-12-17: residential-proxy scrapers spoofing Chrome UAs without
+	// running JS). Requiring a full browser navigation (Fetch Metadata +
+	// browser Accept + non-bot UA) and bounding warmMembers concurrency
+	// keeps wasted background renders from saturating CPU and DB slots.
+	if cached, ok, cerr := membersCache.Get(ctx, membersKey(sha)); cerr == nil && ok && cached.HasContent {
+		data.MembersHTML = template.HTML(cached.ContentHTML)  //nolint:gosec // rendered by our own templates
+		data.MembersTraits = template.HTML(cached.TraitsHTML) //nolint:gosec // rendered by our own templates
+		data.DeferredMembers = false
+	} else if isBrowserNavigation(r) && hasBrowserAccept(r) {
+		warmMembers(ctx, sha, res)
+	}
 }
 
 // clientTiming is the render-timing beacon molecule.js posts after the detail

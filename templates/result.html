@@ -49,6 +49,36 @@
 {{- with .FlaggedDepsHidden}}<span class="badge">+{{.}} more</span>{{end -}}
 </div>{{end}}{{end}}
 {{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{end}}
+{{define "driftBody"}}
+<section class="drift-view" aria-labelledby="drift-heading">
+    <div class="drift-heading">
+        <div><h2 id="drift-heading">Release drift</h2><a href="/{{.Baseline}}">Baseline {{.BaselineLabel}} ↗</a></div>
+        {{with .Heuristic.Class}}<span class="verdict {{.}}">{{.}}</span>{{end}}
+    </div>
+    {{with .Ruleset}}<p class="note drift-ruleset">Comparison ruleset <code>{{.}}</code></p>{{end}}
+    {{with .LLM.Reason}}<p class="drift-reason">{{.}}</p>{{end}}
+    {{with .Status}}<p class="note">{{.}}</p>{{end}}
+    {{if .DifferentTraits}}<p class="note">These scans used different traits versions. Only overlapping recorded code is compared.</p>{{end}}
+    {{if .Files}}
+    <p class="note">Diffs cover overlapping context captured by both scans.</p>
+    {{range .Files}}
+    <section class="drift-file">
+        <h3>{{.Name}}</h3>
+        {{with .State}}<p class="note">{{.}}</p>{{end}}
+        {{if or .Gained .Lost}}<div class="drift-findings">
+            {{range .Gained}}<span class="added"><span class="sr-only">Gained </span>+ {{.}}</span>{{end}}
+            {{range .Lost}}<span class="removed"><span class="sr-only">Lost </span>− {{.}}</span>{{end}}
+        </div>{{end}}
+        {{range .Regions}}<div class="drift-code"><table aria-label="Recorded context diff">
+            <thead><tr><th scope="col">Old</th><th scope="col">New</th><th scope="col" colspan="2">Context</th></tr></thead>
+            <tbody>{{range .}}<tr class="{{.Kind}}"><td>{{.OldLine}}</td><td>{{.NewLine}}</td><td>{{.Marker}}</td><td><code>{{.Text}}</code></td></tr>{{end}}</tbody>
+        </table></div>{{end}}
+    </section>
+    {{end}}
+    {{if .Omitted}}<p class="note">{{.Omitted}} additional recorded paths omitted.</p>{{end}}
+    {{end}}
+</section>
+{{end}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -92,6 +122,29 @@
             flex-direction: column;
         }
         a { color: inherit; text-decoration: none; }
+        .detail-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); margin: 18px 0 24px; }
+        .detail-tabs a { padding: 8px 2px; border-bottom: 2px solid transparent; color: var(--ink-soft); }
+        .detail-tabs a:hover, .detail-tabs a[aria-current] { color: var(--ink); border-color: var(--ink); }
+        .drift-heading { display: flex; gap: 16px; justify-content: space-between; align-items: start; }
+        .drift-ruleset { overflow-wrap: anywhere; }
+        .drift-heading h2, .drift-file h3 { margin: 0; }
+        .drift-heading a { color: var(--blue); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+        .drift-heading a:hover { text-decoration: underline; }
+        .drift-reason { max-width: 70ch; }
+        .drift-file { margin-top: 24px; border-top: 1px solid var(--rule); padding-top: 12px; }
+        .drift-file h3 { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+        .drift-findings { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+        .drift-findings span { overflow-wrap: anywhere; }
+        .drift-findings > span { padding: 2px 6px; font-family: var(--mono); font-size: 11px; }
+        .drift-code { overflow-x: auto; border: 1px solid var(--rule); margin: 10px 0 0; }
+        .drift-code table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+        .drift-code th { text-align: left; color: var(--ink-soft); background: var(--rule-soft); font-weight: 500; }
+        .drift-code td, .drift-code th { padding: 1px 6px; }
+        .drift-code td:nth-child(-n+2) { width: 1%; text-align: right; color: var(--ink-soft); border-right: 1px solid var(--rule); }
+        .drift-code td:nth-child(3) { width: 1%; }
+        .drift-code code { white-space: pre; unicode-bidi: isolate; font: inherit; }
+        .drift-view .added { background: #e4f3e9; }
+        .drift-view .removed { background: var(--hostile-bg); }
         {{template "chromestyle" .}}
         .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; padding: 28px 24px 48px; max-width: var(--width); margin: 0 auto; }
         .rail { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; gap: 28px; }
@@ -418,12 +471,20 @@
                 </div>
                 {{with .FirstSeenTip}}<p class="cites"><span class="first-badge">{{$.DiscoveryBadge}}</span> {{.}}.</p>{{end}}
             </div>
+            {{if .HasDrift}}
+            <nav class="detail-tabs" aria-label="Analysis views">
+                <a href="/{{.SHA256}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
+                <a href="/{{.SHA256}}?tab=drift"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
+            </nav>
+            {{end}}
+            {{if .Drift}}{{template "driftBody" .Drift}}{{else}}
             <h2>Evidence</h2>
             <div class="evidence" id="evidence">
                 {{if .DeferredMembers}}<div class="evidence-pending" id="members-loading" role="status"><span class="sr-only">Loading archive evidence.</span><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div></div>{{end}}
                 {{if .MembersHTML}}{{.MembersHTML}}{{else}}{{template "contentBody" .}}{{end}}
                 {{if and (not .FileViews) (not .MembersHTML)}}<p class="note" id="evidence-empty"{{if .DeferredMembers}} hidden{{end}}>No evidence locations recorded. <a href="/{{.SHA256}}.json">Raw result</a></p>{{end}}
             </div>
+            {{end}}
         </main>
         <aside class="rail">
             {{if .MaleculeSVG}}

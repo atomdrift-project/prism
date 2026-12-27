@@ -145,6 +145,26 @@ func TestHeadlinePrefersBackedTraits(t *testing.T) {
 	}
 }
 
+func TestHeadlineUsesHierarchyWeightsWithinATier(t *testing.T) {
+	findings := []finding{
+		{ID: "well-known/app/utility::identity", Crit: 3, Conf: 0.90},
+		{ID: "micro-behaviors/fs/write::write", Crit: 3, Conf: 0.93},
+		{ID: "objectives/execution::launch", Crit: 3, Conf: 0.89},
+		{ID: "well-known/malware/backdoor::identity", Crit: 3, Conf: 0.82},
+		{ID: "micro-behaviors/fs/read::read", Crit: 3, Conf: 0.99},
+		{ID: "metadata/signature/invalid::tampered", Crit: 4, Conf: 0.50},
+	}
+	chips := headlineTraits([]cleaveFile{{Findings: findings}}, nil, len(findings))
+	got := make([]string, 0, len(chips))
+	for _, chip := range chips {
+		got = append(got, chip.f.ID)
+	}
+	want := []string{findings[5].ID, findings[4].ID, findings[3].ID, findings[2].ID, findings[0].ID, findings[1].ID}
+	if !slices.Equal(got, want) {
+		t.Errorf("headline order: got %q, want %q", got, want)
+	}
+}
+
 func TestTraitStanding(t *testing.T) {
 	composite := func(crit int, uses ...int) finding {
 		return finding{ID: "objectives/x::c" + string(rune('0'+crit)), Crit: crit, Conf: 0.9, Uses: uses}
@@ -163,9 +183,9 @@ func TestTraitStanding(t *testing.T) {
 		crit int
 		want standing
 	}{
-		{"metadata/package/scripts::postinstall", 3, standing{tier: 5, weight: 1.5}},
-		{"metadata/path/base::readme", 3, standing{tier: 0, weight: 1}},
-		{"metadata/path/base::forged", 4, standing{tier: 4, weight: 1}},
+		{"metadata/package/scripts::postinstall", 3, standing{tier: 5, weight: 1.35}},
+		{"metadata/path/base::readme", 3, standing{tier: 0, weight: 0.90}},
+		{"metadata/path/base::forged", 4, standing{tier: 4, weight: 0.90}},
 		{"micro-behaviors/fs/write::w", 1, standing{tier: 5, weight: 1.25}},
 		{"third_party/SigBase/WEBSHELL", 5, standing{tier: 3, weight: 1}},
 	} {

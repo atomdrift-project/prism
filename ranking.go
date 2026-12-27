@@ -7,14 +7,14 @@ package main
 //
 //   - criticality wins, and a trait counts as severe as the gravest composite
 //     drawing on it;
-//   - within a tier, confidence, raised for each composite the trait backs;
+//   - within a tier, confidence weighted by taxonomy and raised for each
+//     composite the trait backs;
 //   - a family of traits already shown counts for half, so the slots spread
 //     across what the sample does;
 //   - a metadata trait no composite draws on yields to everything else.
 //
-// prism differs in two ways. It shows composites, where interpret withholds
-// them from the grader; and its chips, which have no bytes to weigh, prefer a
-// telling branch of the taxonomy (traitIsTelling) over a hair of confidence.
+// Prism shows composites, which interpret withholds from the grader. Its
+// chips rank by weight without accounting for the size of their evidence.
 
 import (
 	"cmp"
@@ -113,7 +113,7 @@ func (r traitRanker) standing(file int, id string, crit int, conf float64) stand
 	b := r[traitKey{id, file}]
 	s := standing{
 		tier:   max(crit, b.crit),
-		weight: conf * (1 + backerWeight*float64(min(b.composites, maxBackers))),
+		weight: conf * (1 + backerWeight*float64(min(b.composites, maxBackers))) * traitHierarchyWeight(id),
 	}
 	if b.composites == 0 && crit < minSuspiciousCrit && strings.HasPrefix(id, "metadata/") {
 		// A README's name, an import: true of any package, evidence of nothing.
@@ -123,6 +123,23 @@ func (r traitRanker) standing(file int, id string, crit int, conf float64) stand
 		s.tier = min(s.tier, minNotableCrit)
 	}
 	return s
+}
+
+// Keep these within-tier weights in sync with Scan's hierarchy_weight.
+func traitHierarchyWeight(id string) float64 {
+	switch traitFamily(id, 1) {
+	case "well-known":
+		if traitFamily(id, 2) == "well-known/malware" {
+			return 1.20
+		}
+		return 1.05
+	case "objectives":
+		return 1.10
+	case "metadata":
+		return 0.90
+	default:
+		return 1.0
+	}
 }
 
 // familyDecay discounts trait families already shown. A family is a trait's
@@ -179,36 +196,31 @@ func headlineTraits(files []cleaveFile, ranker traitRanker, limit int) []topCand
 	type scored struct {
 		topCand
 		standing
-
-		telling bool
 	}
 	compare := func(a, b *scored, aDecay, bDecay float64) int {
 		return cmp.Or(
 			cmp.Compare(a.crit, b.crit),
 			cmp.Compare(a.tier, b.tier),
-			compareBool(a.telling, b.telling),
 			cmp.Compare(a.weight*aDecay, b.weight*bDecay),
-			// Of two equals, what it is for says more than how it does it.
-			compareBool(strings.HasPrefix(a.f.ID, "objectives/"), strings.HasPrefix(b.f.ID, "objectives/")),
 		)
 	}
 	best := make(map[string]*scored)
 	for i := range files {
-		for j := range files[i].Findings {
-			f := &files[i].Findings[j]
+		file := &files[i]
+		for j := range file.Findings {
+			f := &file.Findings[j]
 			if f.Crit < minNotableCrit || isOffsetZeroNoise(f) {
 				continue
 			}
 			s := &scored{
-				topCand:  topCand{f: f, host: &files[i], desc: cmp.Or(f.Desc, traitDisplayID(f.ID)), crit: f.Crit},
-				standing: ranker.standing(files[i].ID, f.ID, f.Crit, f.Conf),
-				telling:  traitIsTelling(f.ID),
+				topCand:  topCand{f: f, host: file, desc: cmp.Or(f.Desc, traitDisplayID(f.ID)), crit: f.Crit},
+				standing: ranker.standing(file.ID, f.ID, f.Crit, f.Conf),
 			}
 			// Backing speaks for evidence milder than the composite. A
 			// suspicious finding is a conclusion of its own, and between
 			// equals backing would put a leg ahead of what it supports.
 			if f.Crit >= minSuspiciousCrit || s.tier <= f.Crit {
-				s.tier, s.weight = min(s.tier, f.Crit), f.Conf
+				s.tier, s.weight = min(s.tier, f.Crit), f.Conf*traitHierarchyWeight(f.ID)
 			}
 			if e, ok := best[f.ID]; !ok || compare(s, e, 1, 1) > 0 {
 				best[f.ID] = s
@@ -235,17 +247,6 @@ func headlineTraits(files []cleaveFile, ranker traitRanker, limit int) []topCand
 		delete(best, top.f.ID)
 	}
 	return out
-}
-
-// compareBool orders false before true.
-func compareBool(a, b bool) int {
-	if a == b {
-		return 0
-	}
-	if a {
-		return 1
-	}
-	return -1
 }
 
 // region is one context window competing for a place on the page.
