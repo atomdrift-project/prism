@@ -34,7 +34,6 @@ import (
 	"github.com/codeGROOVE-dev/fido"
 
 	"github.com/atomdrift-project/hopper"
-	"github.com/atomdrift-project/hopper/store"
 )
 
 const (
@@ -190,9 +189,8 @@ func ossfStandingOf(claims []hopper.Sighting, pkg osvPackage, version string) os
 func ossfAccusers(claims []hopper.Sighting, version string) int {
 	by := map[string]bool{}
 	for i := range claims {
-		c := &claims[i]
-		if accuses(&store.Sighting{Claim: string(c.Claim), Subject: c.Subject, Affected: c.Affected}, version) {
-			by[c.Source] = true
+		if accuses(claims, &claims[i], version) {
+			by[claims[i].Source] = true
 		}
 	}
 	return len(by)

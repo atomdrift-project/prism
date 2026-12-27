@@ -28,6 +28,10 @@ func TestFalloutMisses(t *testing.T) {
 		{"LLM disagrees", func(r *feedRow) { r.LLMGrade = "suspicious" }, []string{"LLM: suspicious"}},
 		{"no summary", func(r *feedRow) { r.Why = "" }, []string{"no summary"}},
 		{"reviewed bad needs no LLM", func(r *feedRow) { r.Why, r.LLMGrade, r.ReviewedBad = "", "", true }, nil},
+		{"vetted clears every bar", func(r *feedRow) {
+			r.Classification, r.FiresAt, r.LLMGrade, r.Why, r.Feed, r.FileType, r.Vetted = "suspicious", new(900), "suspicious", "", "bazaar", "pe", true
+		}, nil},
+		{"vetted but benign", func(r *feedRow) { r.Classification, r.Vetted = "benign", true }, []string{"benign"}},
 		{"off-topic", func(r *feedRow) { r.Feed, r.FileType = "bazaar", "pe" }, []string{"off-topic"}},
 		{
 			"every bar",

@@ -7,6 +7,7 @@ func TestVerdictTip(t *testing.T) {
 	tests := []struct {
 		name     string
 		level    *int
+		own      *int
 		cutoff   *uint16
 		rawClass *int
 		llm      llmInterpretation
@@ -44,6 +45,17 @@ func TestVerdictTip(t *testing.T) {
 			want:     "Detected at S7 (FPR 100/100M); ML rated as benign, LLM escalated to hostile",
 		},
 		{
+			name: "raised by other evidence", level: ptr(1), own: ptr(2288), cutoff: new(uint16(404)),
+			rawClass: ptr(0),
+			llm:      llmInterpretation{Grade: "hostile", Outcome: "suspicious"},
+			want: "Raised to S0 (FPR 1/100M) by other evidence; atomscan alone: S8 (FPR 2288/100M); " +
+				"ML rated as benign, LLM escalated to suspicious",
+		},
+		{
+			name: "raised from benign", level: ptr(1), own: ptr(-1),
+			want: "Raised to S0 (FPR 1/100M) by other evidence; atomscan alone: benign",
+		},
+		{
 			name: "strictest level", level: ptr(0),
 			want: "Detected at S0 (FPR 0/100M)",
 		},
@@ -62,7 +74,7 @@ func TestVerdictTip(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := verdictTip(tc.level, tc.cutoff, tc.rawClass, tc.llm)
+			got := verdictTip(tc.level, tc.own, tc.cutoff, tc.rawClass, tc.llm)
 			if got != tc.want {
 				t.Errorf("verdictTip = %q, want %q", got, tc.want)
 			}

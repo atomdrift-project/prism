@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -679,6 +680,68 @@ func TestRowAccusers(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Errorf("counted %d rows, want only the cited one", len(got))
+	}
+}
+
+// Each feed spells the releases it accuses its own way. Only a malware report
+// at OSV or GHSA that says it covers the release vets it.
+func TestAccusesAndVets(t *testing.T) {
+	for _, tt := range []struct {
+		source, claim, affected, version string
+		accuses, vets                    bool
+		basis                            hopper.Basis // reviewed unless given
+	}{
+		{"ghsa", "malicious", "= 2.1.0", "2.1.0", true, true, ""}, // pkg:pypi/httpfetch, 2026-12-26
+		{"ghsa", "malicious", "= 2.0.0", "2.1.0", false, false, ""},
+		{"ghsa", "malicious", "> 0", "2.1.0", true, true, ""},
+		{"ghsa", "malicious", ">= 0", "2.1.0", true, true, ""},
+		{"ghsa", "malicious", ">= 1.0.0", "2.1.0", false, false, ""},
+		{"ghsa", "malicious", "<= 2.1.0", "2.1.0", false, false, ""},
+		{"ghsa", "vulnerable", "= 2.1.0", "2.1.0", false, false, ""},
+		{"osv", "malicious", "1.0.0, 1.1.0, 2.0.0, 2.1.0", "2.1.0", true, true, ""},
+		{"osv", "malicious", "1.0.0, 1.1.0", "2.1.0", false, false, ""},
+		{"osv", "malicious", "*", "2.1.0", true, true, ""},
+		{"osv", "malicious", "1.2.3", "v1.2.3", true, true, ""}, // Go
+		{"osv", "malicious", "2.1.0", "", false, false, ""},
+		{"osv", "malicious", "", "2.1.0", true, false, ""}, // no scope given
+		{"osv", "suspicious", "2.1.0", "2.1.0", true, false, ""},
+		{"aikido", "malicious", "2.1.0", "2.1.0", true, false, ""},
+		{"aikido", "malicious", "> 0", "2.1.0", false, false, ""},
+		{"ghsa", "malicious", "> 0", "2.1.0", false, false, hopper.BasisPredicted},
+		{"ghsa", "malicious", "= 2.1.0", "2.1.0", true, false, hopper.BasisPredicted},
+	} {
+		g := store.Sighting{
+			Subject: "pkg:pypi/httpfetch", Source: tt.source, Claim: tt.claim, Affected: tt.affected,
+			Basis: string(cmp.Or(tt.basis, hopper.BasisReviewed)),
+		}
+		sha := bytes.Repeat([]byte{0xab}, 32)
+		rows := []store.FeedRow{{SHA256: sha, Name: g.Subject, Version: tt.version, Cited: true}}
+		got := summarizeSightings(rows, map[string][]store.Sighting{g.Subject: {g}})[string(sha)]
+		if (len(got.accusers) == 1) != tt.accuses || got.vetted != tt.vets {
+			t.Errorf("%s %s %q at %q: accused by %q, vetted %v, want %v and %v",
+				tt.source, tt.claim, tt.affected, tt.version, got.accusers, got.vetted, tt.accuses, tt.vets)
+		}
+	}
+}
+
+// An advisory that names releases beside ">= 0" accuses and vets those alone:
+// GHSA-rqxj-g25x-4v9v is about one compromised release of a real package.
+func TestAdvisoryNamingReleasesNarrowsItsRange(t *testing.T) {
+	const purl = "pkg:npm/tensorlake"
+	claim := func(affected string) store.Sighting {
+		return store.Sighting{
+			Subject: purl, Source: "ghsa", Claim: "malicious", Affected: affected,
+			Basis: string(hopper.BasisReviewed), URL: "https://github.com/advisories/GHSA-rqxj-g25x-4v9v",
+		}
+	}
+	ledger := map[string][]store.Sighting{purl: {claim("= 0.5.144"), claim(">= 0")}}
+	for version, want := range map[string]bool{"0.5.144": true, "0.5.149": false} {
+		sha := bytes.Repeat([]byte{0xab}, 32)
+		rows := []store.FeedRow{{SHA256: sha, Name: purl, Version: version, Cited: true}}
+		got := summarizeSightings(rows, ledger)[string(sha)]
+		if got.vetted != want || (len(got.accusers) == 1) != want {
+			t.Errorf("%s: vetted %v by %q, want %v", version, got.vetted, got.accusers, want)
+		}
 	}
 }
 

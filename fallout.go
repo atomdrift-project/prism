@@ -721,10 +721,10 @@ func weeklyHostileCount(ctx context.Context, loc *time.Location) int {
 	seen := make(map[string]bool)
 	for i := range snapshot.Rows {
 		row := &snapshot.Rows[i]
-		if !row.DualUse && falloutGraded(row.Classification, row.FiresAt, row.Cutoff, row.LabelBad, len(row.Accusers), sensDefault) &&
+		if !row.DualUse && falloutGraded(row.Classification, row.FiresAt, row.Cutoff, row.LabelBad || row.Vetted, len(row.Accusers), sensDefault) &&
 			week.holds(row.CreatedAt) && !falloutOld(row.CreatedAt, row.Published, row.ModTime) &&
-			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad) && falloutTraceable(row.PURLBase, row.URLHost) &&
-			!falloutOffTopic(row.Feed, row.Ecosystem, row.FileType) {
+			falloutQualifies(row.Why, row.LLMGrade, row.ReviewedBad || row.Vetted) && falloutTraceable(row.PURLBase, row.URLHost) &&
+			(row.Vetted || !falloutOffTopic(row.Feed, row.Ecosystem, row.FileType)) {
 			if key := releaseKey(row.PURLBase, row.Version); key != "" {
 				if seen[key] {
 					continue
@@ -781,7 +781,8 @@ func publicationKnown(urlHost string, onRecord bool) bool {
 
 // falloutQualifies gates a hostile catch into the log. Beyond the hostile
 // verdict (which the blend may reach on ML weight alone), the log shows a
-// catch only when a review ruled it bad, or when the LLM interpretation pass
+// catch only when a review ruled it bad, ours or the one behind an OSV or GHSA
+// malware report (feedRow.Vetted), or when the LLM interpretation pass
 // ran, agreed the sample looks hostile (its own grade), and left a summary to
 // display — and only when the catch is on-topic (falloutOffTopic, applied by
 // each caller alongside this bar). A reviewed catch with no summary shows its
@@ -796,7 +797,7 @@ func falloutQualifies(why, llmGrade string, reviewedBad bool) bool {
 // relative to its model's cutoff (sens is a 0–9 preset where 5 = 1× cutoff).
 // A catch makes the grade when it is
 //
-//   - labelled bad, or
+//   - labelled bad, or named in an OSV or GHSA malware report, or
 //   - accused by two or more distinct sources, or
 //   - accused by one and fired at (sens+accusedSlack)'s FPR budget or stricter, or
 //   - fired at sens's FPR budget or stricter.
@@ -1115,12 +1116,13 @@ func (w falloutWeek) holds(t time.Time) bool {
 // falloutMisses names each bar a catch fails on its way into the log, nil
 // when it clears them all: the detection grade (falloutGraded) at sens, the
 // LLM's agreement (falloutQualifies) and the off-topic policy
-// (falloutOffTopic). The log keeps the catches with none; Review lists the
+// (falloutOffTopic). A suspicious or hostile catch OSV or GHSA has vetted
+// clears them all. The log keeps the catches with none; Review lists the
 // traceable ones with some at the default sensitivity, and shows these as the
 // reasons.
 func falloutMisses(r *feedRow, sens sensitivity) []string {
 	var misses []string
-	if !falloutGraded(r.Classification, r.FiresAt, r.Cutoff, r.LabelBad, len(r.Accusers), sens) {
+	if !falloutGraded(r.Classification, r.FiresAt, r.Cutoff, r.LabelBad || r.Vetted, len(r.Accusers), sens) {
 		switch {
 		case r.Classification != "hostile" && r.Classification != "suspicious":
 			misses = append(misses, cmp.Or(r.Classification, "unrated"))
@@ -1132,7 +1134,7 @@ func falloutMisses(r *feedRow, sens sensitivity) []string {
 			misses = append(misses, sensitivityLabel(*r.FiresAt, r.Cutoff)+" alone")
 		}
 	}
-	if !falloutQualifies(r.Why, r.LLMGrade, r.ReviewedBad) {
+	if !falloutQualifies(r.Why, r.LLMGrade, r.ReviewedBad || r.Vetted) {
 		switch {
 		case r.LLMGrade == "":
 			misses = append(misses, "no LLM read")
@@ -1142,7 +1144,7 @@ func falloutMisses(r *feedRow, sens sensitivity) []string {
 			misses = append(misses, "no summary")
 		}
 	}
-	if falloutOffTopic(r.Feed, r.Ecosystem, r.FileType) {
+	if !r.Vetted && falloutOffTopic(r.Feed, r.Ecosystem, r.FileType) {
 		misses = append(misses, "off-topic")
 	}
 	return misses

@@ -986,6 +986,9 @@ type storedResult struct {
 	// Reviewed is the review hopper's lookup says settled the verdict; nil
 	// when none did.
 	Reviewed *hopper.LookupReview
+	// OwnLevel is atomscan's own level when threat-feed citations, or what the
+	// file holds or points at, raised the verdict past it; nil when none did.
+	OwnLevel *int
 	// RaisedBy is what hopper's lookup says tightened the verdict past
 	// atomscan's own reading: hostile references and members. The page names
 	// the references so a dependency-raised verdict explains itself.
@@ -1124,6 +1127,9 @@ type feedRow struct {
 	ReviewedGood bool
 	// LabelBad marks a file hopper labels bad, by a review or a pool.
 	LabelBad bool
+	// Vetted marks a release OSV or GHSA has published a reviewed malware
+	// report on, which puts it in the Fallout log whatever our scanners say.
+	Vetted bool
 	// Fresh marks a row analyzed within freshAge: its time reads in ink.
 	Fresh       bool
 	Downloads   int64
@@ -1646,6 +1652,7 @@ type cachedFeedSample struct {
 	Conf         int
 	Corroborated bool
 	Reported     bool // see feedRow
+	Vetted       bool // see feedRow
 	DualUse      bool // see feedRow
 	ReviewedBad  bool // see feedRow
 	ReviewedGood bool // see feedRow
@@ -3246,7 +3253,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v22:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	return "feed-v23:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -3689,7 +3696,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		// churn) the shared per-SHA result cache.
 		row := feedRowFromStore(&rows[i], now)
 		if s, ok := sightings[string(rows[i].SHA256)]; ok {
-			row.Accusers, row.Reported, row.SightedAt = s.accusers, s.reported, s.earliest
+			row.Accusers, row.Vetted, row.Reported, row.SightedAt = s.accusers, s.vetted, s.reported, s.earliest
 		}
 		// Belt-and-suspenders check that the row's class falls into the
 		// requested set even after hopper's SQL filter. The criticality
@@ -3777,11 +3784,13 @@ func admitCited(
 }
 
 // rowSighting summarizes the sightings of one row: the distinct sources that
-// accuse it, sorted, the earliest accusing timestamp among them, and whether
-// a malware report at OSV or OSSF covers it (reportsRelease).
+// accuse it, sorted, the earliest accusing timestamp among them, whether one
+// is a reviewed malware report at OSV or GHSA, and whether a malware report at
+// OSV or OSSF covers it (reportsRelease).
 type rowSighting struct {
 	earliest time.Time
 	accusers []string
+	vetted   bool
 	reported bool
 }
 
@@ -3832,21 +3841,28 @@ func summarizeSightings(rows []store.FeedRow, ledger map[string][]store.Sighting
 			continue
 		}
 		var s rowSighting
-		consider := func(claims []store.Sighting, version string) {
+		consider := func(subject, version string) {
+			claims := ledger[subject]
+			sightings := hopper.SightingsOfStore(claims)
 			for j := range claims {
 				s.reported = s.reported || reportsRelease(&claims[j], version)
-				if !accuses(&claims[j], version) {
+				g := &sightings[j]
+				if !accuses(sightings, g, version) {
 					continue
 				}
-				s.accusers = append(s.accusers, claims[j].Source)
+				s.accusers = append(s.accusers, g.Source)
+				// A package claim with no scope does not say it means this
+				// release, so it accuses but does not vet.
+				scoped := g.Affected != "" || !strings.HasPrefix(subject, "pkg:")
+				s.vetted = s.vetted || scoped && g.Claim == hopper.ClaimMalicious && reviewedReport(g)
 				if t := sightingTime(&claims[j]); !t.IsZero() && (s.earliest.IsZero() || t.Before(s.earliest)) {
 					s.earliest = t
 				}
 			}
 		}
-		consider(ledger[hex.EncodeToString(r.SHA256)], "")
+		consider(hex.EncodeToString(r.SHA256), "")
 		if strings.HasPrefix(r.Name, "pkg:") {
-			consider(ledger[r.Name], r.Version)
+			consider(r.Name, r.Version)
 		}
 		if len(s.accusers) > 0 || s.reported {
 			slices.Sort(s.accusers)
@@ -3872,27 +3888,48 @@ func reportsRelease(g *store.Sighting, version string) bool {
 	return c.Covers(version) || c.Covers(strings.TrimPrefix(version, "v"))
 }
 
-// accuses reports whether g is a malicious or suspicious claim naming the
-// release at version. A digest claim names its one file. A package claim
-// counts when it covers every release (Affected empty or "*") or lists this
-// version exactly; a range needs the ledger's covers(), which a feed read does
-// not reach, so a range never admits a file here.
-func accuses(g *store.Sighting, version string) bool {
-	if g.Claim != "malicious" && g.Claim != "suspicious" {
+// accuses reports whether g, one of claims, is a malicious or suspicious claim
+// naming the release at version. A digest claim names its one file. A package
+// claim counts when it covers every release or lists this version exactly, bare
+// or, as GHSA spells it, "= 1.2.3"; OSV spells Go's versions without their "v".
+// Any other range needs the registry's index to resolve, so it never counts.
+func accuses(claims []hopper.Sighting, g *hopper.Sighting, version string) bool {
+	if g.Claim != hopper.ClaimMalicious && g.Claim != hopper.ClaimSuspicious {
 		return false
 	}
-	if !strings.HasPrefix(g.Subject, "pkg:") || g.Affected == "" || g.Affected == "*" {
+	if !strings.HasPrefix(g.Subject, "pkg:") {
 		return true
+	}
+	switch strings.ReplaceAll(g.Affected, " ", "") {
+	case "", hopper.AllVersions:
+		return true
+	case ">0", ">=0":
+		// GHSA has no "*", so this is how it says every release. From a feed
+		// nobody reviews it may only be a default, and beside releases the
+		// same advisory names it means those: GHSA gives both for a real
+		// package with one compromised release. Hopper's verdicts agree.
+		return reviewedReport(g) && !slices.ContainsFunc(claims, func(o hopper.Sighting) bool {
+			return o.Source == g.Source && o.URL == g.URL && o.Subject == g.Subject &&
+				o.Affected != "" && !strings.ContainsAny(o.Affected, "<>^~*")
+		})
+	default:
 	}
 	if version == "" {
 		return false
 	}
 	for v := range strings.SplitSeq(g.Affected, ",") {
-		if strings.TrimSpace(v) == version {
+		v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "="))
+		if v == version || v == strings.TrimPrefix(version, "v") {
 			return true
 		}
 	}
 	return false
+}
+
+// reviewedReport reports whether g is OSV's or GHSA's, and a person reviewed it
+// before it was published.
+func reviewedReport(g *hopper.Sighting) bool {
+	return (g.Source == "osv" || g.Source == "ghsa") && g.Basis == hopper.BasisReviewed
 }
 
 func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
@@ -3937,6 +3974,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			FiresAt:        sample.FiresAt,
 			Cutoff:         sample.Cutoff,
 			Accusers:       sample.Accusers,
+			Vetted:         sample.Vetted,
 			Published:      sample.Published,
 			ModTime:        sample.ModTime,
 			SightedAt:      sample.SightedAt,
@@ -4345,6 +4383,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			FiresAt:        row.FiresAt,
 			Cutoff:         row.Cutoff,
 			Accusers:       row.Accusers,
+			Vetted:         row.Vetted,
 			URLHost:        row.URLHost,
 			CreatedAt:      row.AnalyzedAt,
 		})
@@ -4755,15 +4794,24 @@ func classLabel(class int) string {
 // level (non-nil, != -1), so an empty string is returned otherwise. When an LLM
 // interpretation pass moved the verdict off the raw ML class, the tip also
 // names the disagreement: "...; ML rated as hostile, LLM downgraded to suspicious".
-func verdictTip(level *int, cutoff *uint16, rawClass *int, llm llmInterpretation) string {
+//
+// own is atomscan's level when other evidence raised the verdict past it
+// (storedResult.OwnLevel), nil otherwise. The tip then gives both, since the
+// lists grade a file on atomscan's: "Raised to S0 (FPR 1/100M) by other
+// evidence; atomscan alone: S8 (FPR 2288/100M)".
+func verdictTip(level, own *int, cutoff *uint16, rawClass *int, llm llmInterpretation) string {
 	if level == nil || *level < 0 {
 		return ""
 	}
-	at := sensitivityLabel(*level, cutoff)
-	if !strings.HasPrefix(at, "past") {
-		at = "at " + at
+	at := func(l int) string { return fmt.Sprintf("%s (FPR %d/100M)", sensitivityLabel(l, cutoff), l) }
+	tip := strings.Replace("Detected at "+at(*level), "at past", "past", 1)
+	if own != nil {
+		alone := "benign"
+		if *own >= 0 {
+			alone = at(*own)
+		}
+		tip = "Raised to " + at(*level) + " by other evidence; atomscan alone: " + alone
 	}
-	tip := fmt.Sprintf("Detected %s (FPR %d/100M)", at, *level)
 	if llm.Grade != "" && rawClass != nil {
 		if outClass, ok := classificationClass(llm.Outcome); ok && outClass != *rawClass {
 			dir := "escalated"
@@ -9329,7 +9377,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// renders for a non-benign level (Level set and != -1), so build the tip for
 	// that case. When the LLM interpretation moved the verdict off the raw ML
 	// class, the tip names the disagreement too.
-	data.VerdictTip = verdictTip(data.Level, data.Cutoff, mlResp.RawClass, llm)
+	data.VerdictTip = verdictTip(data.Level, res.OwnLevel, data.Cutoff, mlResp.RawClass, llm)
 	applyLabel(&data, res, classification)
 
 	// Flag when we have limited analysis info (unknown file type AND no findings)

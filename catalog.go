@@ -170,6 +170,9 @@ func catalogResult(ctx context.Context, st *store.Store, sha string) (storedResu
 	res.Formula = mol
 	if raised != nil {
 		res.RaisedBy, res.Reviewed = raised.RaisedBy, raised.Reviewed
+		if own := raised.OwnFiresAt; raised.Reviewed == nil && own != nil && level != nil && *own != *level {
+			res.OwnLevel = own
+		}
 	}
 	res.VerdictKey = verdictKey(raised)
 	return res, nil
