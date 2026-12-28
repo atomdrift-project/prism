@@ -112,10 +112,11 @@ type fileView struct {
 type fileWindow struct {
 	// Title names the region by its strongest finding; Crit is that
 	// finding's severity class; Range is the lines the region covers.
-	Title  string
-	Crit   string
-	Range  string
-	Blocks []contextBlock
+	Changes []driftHeading // signed findings supported by this window
+	Title   string
+	Crit    string
+	Range   string
+	Blocks  []contextBlock
 }
 
 // compositeLink points a cross-file composite at one member it drew from. Anchor

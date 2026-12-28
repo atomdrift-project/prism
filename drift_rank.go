@@ -155,36 +155,58 @@ func compareDriftFindings(a, b *finding) int {
 	return cmp.Or(cmp.Compare(b.Crit, a.Crit), cmp.Compare(b.Conf, a.Conf), strings.Compare(a.ID, b.ID))
 }
 
-type driftFindings map[string]*driftTrait
-
-func (changes driftFindings) add(name string, findings []*finding) {
-	for _, f := range findings {
-		t := changes[f.ID]
-		if t == nil {
-			t = &driftTrait{}
-			changes[f.ID] = t
-		}
-		if t.best == nil || compareDriftFindings(f, t.best) < 0 {
-			t.best = f
-		}
-		if len(t.Paths) == 0 || t.Paths[len(t.Paths)-1] != name {
-			t.Paths = append(t.Paths, name)
-		}
+// Archive-level traits can cite a decoded member with no risk score of
+// its own. Fetch that member before spending the budget on unrelated files.
+func prioritizeDriftSources(pairs []driftPair, before, after []cleaveFile) {
+	if len(before) == 0 || len(after) == 0 {
+		return
 	}
+	sources := func(from, other *cleaveFile) map[int]int {
+		out := make(map[int]int)
+		for _, f := range driftChanges(from, other) {
+			for _, src := range f.From {
+				out[src.File] = max(out[src.File], f.Crit)
+			}
+		}
+		return out
+	}
+	old, current := sources(&before[0], &after[0]), sources(&after[0], &before[0])
+	priority := func(p driftPair) int {
+		if p.name == "" {
+			return 6
+		}
+		var score int
+		if p.new != nil {
+			score = current[p.new.ID]
+		}
+		if p.old != nil {
+			score = max(score, old[p.old.ID])
+		}
+		return score
+	}
+	slices.SortStableFunc(pairs, func(a, b driftPair) int {
+		return cmp.Compare(priority(b), priority(a))
+	})
 }
 
-func (changes driftFindings) ranked(kind string, opposite driftFindings) []driftTrait {
-	var traits []driftTrait
-	for id, t := range changes {
-		if opposite[id] != nil {
-			continue
+func driftTraits(pairs []driftPair) {
+	added, removed := make(map[string]bool), make(map[string]bool)
+	for i := range pairs {
+		p := &pairs[i]
+		p.gained, p.lost = driftChanges(p.new, p.old), driftChanges(p.old, p.new)
+		for _, f := range p.gained {
+			added[f.ID] = true
 		}
-		t.ID, t.Kind = id, kind
-		t.Desc, t.Crit = cmp.Or(t.best.Desc, traitChipID(id)), critIntToString(t.best.Crit)
-		traits = append(traits, *t)
+		for _, f := range p.lost {
+			removed[f.ID] = true
+		}
 	}
-	slices.SortFunc(traits, func(a, b driftTrait) int { return compareDriftFindings(a.best, b.best) })
-	return traits[:min(len(traits), 6)]
+	for i := range pairs {
+		p := &pairs[i]
+		p.gained = slices.DeleteFunc(p.gained, func(f *finding) bool { return removed[f.ID] })
+		p.lost = slices.DeleteFunc(p.lost, func(f *finding) bool { return added[f.ID] })
+		slices.SortFunc(p.gained, compareDriftFindings)
+	}
 }
 
 // Within a severity tier, the best hunk's focus precedes confidence

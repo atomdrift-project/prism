@@ -6,11 +6,23 @@
 {{- $file := . -}}
 {{range .Windows}}
 <section class="region file-card">
+    {{if .Changes}}
+    {{$range := .Range}}
+    {{range $i, $change := .Changes}}
+    <header class="region-head">
+        {{template "changeMark" .Kind}}
+        <span class="crit-dot {{.Crit}}" aria-hidden="true"></span>
+        <h3 class="region-title" title="{{.ID}}"><span class="sr-only">{{.Crit}}: </span>{{.Desc}}</h3>
+        {{if not $i}}<span class="region-loc" title="{{$file.Path}}">{{$file.Filename}}{{with $range}} · {{.}}{{end}}</span>{{end}}
+    </header>
+    {{end}}
+    {{else}}
     <header class="region-head">
         {{if or .Crit $file.Anchor}}<span class="crit-dot {{if .Crit}}{{.Crit}}{{else}}notable{{end}}" aria-hidden="true"></span>{{end}}
         <h3 class="region-title"{{if not .Title}} title="{{$file.Path}}"{{end}}>{{with .Crit}}<span class="sr-only">{{.}}: </span>{{end}}{{if .Title}}{{.Title}}{{else}}{{$file.Filename}}{{end}}</h3>
         <span class="region-loc">{{if not $file.Solo}}{{if $file.Anchor}}<a href="#{{$file.Anchor}}" title="{{$file.Path}}">{{$file.Filename}}</a>{{if .Range}} · {{end}}{{else if .Title}}<span title="{{$file.Path}}">{{$file.Filename}}</span>{{if .Range}} · {{end}}{{end}}{{end}}{{.Range}}</span>
     </header>
+    {{end}}
     {{range .Blocks}}
     {{$hex := .Hex}}
     <div class="code {{if .Hex}}hex{{else}}chroma{{end}}{{if .Diff}} diff{{end}}"{{if .Diff}} role="group" aria-label="Recorded context diff"{{end}}>
@@ -52,40 +64,15 @@
 {{- with .FlaggedDepsHidden}}<span class="badge">+{{.}} more</span>{{end -}}
 </div>{{end}}{{end}}
 {{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{end}}
-{{define "changeMark"}}<span class="change-mark{{if .}} {{.}}{{end}}">{{if .}}<span class="sr-only">{{.}} </span><span aria-hidden="true">{{if eq . "added"}}+{{else if eq . "removed"}}−{{else}}~{{end}}</span>{{end}}</span>{{end}}
+{{define "changeMark"}}<span class="change-mark{{if .}} {{.}}{{end}}">{{if .}}<span class="sr-only">{{.}} </span><span aria-hidden="true">{{if eq . "added"}}+{{else}}−{{end}}</span>{{end}}</span>{{end}}
 {{define "driftBody"}}
 <section class="drift-view evidence" aria-labelledby="drift-heading">
     <h2 id="drift-heading">Drift
-        {{with .Heuristic.Class}}<span class="verdict {{.}}">{{.}}</span>{{end}}
         <span class="drift-versions"><a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>{{with .CurrentLabel}} → {{.}}{{end}}</span>
     </h2>
     {{with .Status}}<p class="note">{{.}}</p>{{end}}
     {{if .DifferentTraits}}<p class="note">Different trait versions. Comparing context only.</p>{{end}}
-    {{if .Traits}}
-    <div class="badges" role="group" aria-label="Trait changes">
-        {{range .Traits}}
-        <details class="drift-trait">
-            <summary class="badge {{.Crit}}">{{template "changeMark" .Kind}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>{{.Desc}}</summary>
-            <div class="drift-paths"><code>{{.ID}}</code>{{range .Paths}}<div>{{.}}</div>{{end}}</div>
-        </details>
-        {{end}}
-    </div>
-    {{end}}
     {{range .FileViews}}{{template "region" .}}{{end}}
-    {{if or .Files .LLM.Reason .Ruleset}}
-    <details class="drift-details note"{{if and .Files (not .FileViews) (not .Traits)}} open{{end}}>
-        <summary>Comparison details</summary>
-        {{with .LLM.Reason}}<p>{{.}}</p>{{end}}
-        {{if .Files}}
-        <div class="drift-paths" role="group" aria-label="Changed paths in recorded scans">
-            {{range .Files}}<div>{{template "changeMark" .Kind}}{{.Name}}</div>{{end}}
-        </div>
-        {{if .Omitted}}<p>{{.Omitted}} more {{if eq .Omitted 1}}path{{else}}paths{{end}} omitted.</p>{{end}}
-        {{end}}
-        {{if .FileViews}}<p>Only overlapping scan context is shown.</p>{{end}}
-        {{with .Ruleset}}<p>Comparison ruleset <code>{{.}}</code></p>{{end}}
-    </details>
-    {{end}}
 </section>
 {{end}}
 <!doctype html>
@@ -270,20 +257,9 @@
         .drift-view { overflow-wrap: anywhere; }
         #drift-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
         .drift-versions { margin-left: auto; color: var(--ink-soft); font: 12px var(--mono); letter-spacing: normal; }
-        .drift-versions a, .drift-details summary:hover { color: var(--blue); }
+        .drift-versions a { color: var(--blue); }
         .drift-versions a:hover { text-decoration: underline; }
-        .drift-view summary { cursor: pointer; }
-        .drift-view .badges { border-top: 0; margin-top: -12px; }
-        .drift-trait summary { list-style: none; }
-        .drift-trait summary::-webkit-details-marker { display: none; }
-        .drift-trait summary::after { content: ""; margin: 0 4px 0 auto; width: 5px; height: 5px; flex: none; border: solid var(--field); border-width: 0 1px 1px 0; transform: rotate(45deg); }
-        .drift-trait[open] summary::after { transform: rotate(225deg); }
-        .drift-trait summary:hover, .drift-trait[open] summary { background: var(--cream); }
-        .drift-paths { color: var(--ink-soft); font: 12px/1.7 var(--mono); padding: 8px 0; }
-        .drift-trait .drift-paths { padding-left: 46px; border-bottom: 1px solid var(--rule); }
-        .drift-paths > div { display: flex; gap: 8px; }
-        .drift-paths code { color: var(--ink); font: inherit; }
-        .drift-details { border-top: 1px solid var(--rule); padding-top: 10px; }
+        .drift-view .region-head .change-mark { align-self: flex-start; margin-top: 2px; }
         .drift-view .region-loc { white-space: normal; max-width: 50%; }
         .change-mark { flex: none; width: 18px; text-align: center; font: bold 14px/18px var(--mono); user-select: none; }
         .added { --change: var(--benign); --wash: #eaf8ee; }
@@ -467,10 +443,12 @@
                 </div>
                 <h1>{{.Headline}}</h1>
                 <p class="action-note" id="action-note"></p>
+                {{if not .Drift}}
                 {{with .Summary}}<p class="summary">{{.}}</p>{{end}}
                 {{with .RegistryDesc}}<p class="registry-desc">“{{.}}”</p>{{end}}
                 {{template "depbadges" .}}
                 {{if .MembersTraits}}{{.MembersTraits}}{{else}}{{template "findingsbody" .}}{{end}}
+                {{end}}
                 {{if .ReleaseFiles}}
                 <nav class="release-files" aria-label="Files in this release">
                     <span class="k">Files</span>

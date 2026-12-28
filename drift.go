@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	driftFileLimit   = 8
 	driftRegionLimit = 4
 	driftRowLimit    = 48
 	driftLineLimit   = 300
@@ -69,24 +68,9 @@ type driftView struct {
 
 	BaselineLabel   string
 	CurrentLabel    string
-	Traits          []driftTrait
-	FileViews       []fileView
 	Status          string
-	Files           []driftFile
+	FileViews       []fileView
 	DifferentTraits bool
-	Omitted         int
-}
-
-type driftFile struct {
-	Name string
-	Kind string
-}
-
-type driftTrait struct {
-	best           *finding
-	ID, Desc, Crit string
-	Kind           string
-	Paths          []string
 }
 
 type driftRow struct {
@@ -98,7 +82,7 @@ type driftRow struct {
 type driftPair struct {
 	old, new     *cleaveFile
 	name         string
-	gained       []*finding
+	gained, lost []*finding
 	hunks        []driftHunk
 	risk, weight int
 }
@@ -124,9 +108,11 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 	pairs := changedDriftFiles(baselineFiles, currentFiles, base.Version, current.Version)
 	// The parent is already present. Use Evidence's member budget for
 	// deferred reports, then rank the actual changes before the display cap.
-	total := len(pairs)
 	baseDeferred, currentDeferred := membersDeferred(base.RawLitmus), membersDeferred(current.RawLitmus)
 	if baseDeferred || currentDeferred {
+		if !view.DifferentTraits {
+			prioritizeDriftSources(pairs, baselineFiles, currentFiles)
+		}
 		limit := maxMemberFetch
 		if len(pairs) > 0 && pairs[0].name == "" {
 			limit++
@@ -180,7 +166,6 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 		p.name = cmp.Or(p.name, current.Filename)
 	}
 	view.compare(pairs)
-	view.Omitted = total - len(view.Files)
 	return view
 }
 
@@ -189,20 +174,8 @@ func (v *driftView) compare(pairs []driftPair) {
 		v.Status = cmp.Or(v.Status, "No changed files.")
 		return
 	}
-	gains, losses := driftFindings{}, driftFindings{}
 	if !v.DifferentTraits {
-		for i := range pairs {
-			p := &pairs[i]
-			p.gained = driftChanges(p.new, p.old)
-			gains.add(p.name, p.gained)
-			losses.add(p.name, driftChanges(p.old, p.new))
-		}
-	}
-	v.Traits = append(gains.ranked("added", losses), losses.ranked("removed", gains)...)
-	for i := range pairs {
-		p := &pairs[i]
-		p.gained = slices.DeleteFunc(p.gained, func(f *finding) bool { return losses[f.ID] != nil })
-		slices.SortFunc(p.gained, compareDriftFindings)
+		driftTraits(pairs)
 	}
 	// Fully stored archives may have many more members than we can diff.
 	// Bound the line comparisons after ranking all available findings.
@@ -224,46 +197,39 @@ func (v *driftView) compare(pairs []driftPair) {
 		}
 	}
 	slices.SortStableFunc(pairs, compareDriftPairs)
+	v.FileViews = driftProofs(pairs)
+	if len(v.FileViews) > 0 {
+		return
+	}
+	// Even when no trait has a location, two overlapping captures can
+	// demonstrate a literal edit. Don't attach a finding to it by proximity.
 	left := maxEvidenceBlocks
-	for _, p := range pairs[:min(driftFileLimit, len(pairs))] {
-		file := driftFile{Name: p.name}
-		switch {
-		case p.old == nil:
-			file.Kind = "added"
-		case p.new == nil:
-			file.Kind = "removed"
-		default:
-			file.Kind = "modified"
-		}
+	for i := range pairs {
+		p := &pairs[i]
 		if len(p.hunks) > 0 && left > 0 {
 			count := min(left, driftRegionLimit, len(p.hunks))
 			v.FileViews = append(v.FileViews, p.fileView(count))
 			left -= count
 		}
-		v.Files = append(v.Files, file)
+	}
+	if len(v.FileViews) == 0 && v.Status == "" {
+		v.Status = "No recorded context for these changes."
 	}
 }
 
 func (p *driftPair) fileView(count int) fileView {
 	view := fileView{Path: p.name, Filename: extractBasename(p.name)}
+	// Unlabelled edits in one file share its heading. A single range
+	// would imply we had also compared the gaps between blocks.
+	var w fileWindow
 	for _, h := range p.hunks[:count] {
-		w := driftWindow(h.rows, view.Filename, isBinaryType(p.new.FileType))
-		if h.title.Crit >= minNotableCrit {
-			w.Title = cmp.Or(h.title.Desc, traitChipID(h.title.ID))
-			w.Crit = critIntToString(h.title.Crit)
+		block := driftWindow(h.rows, view.Filename, isBinaryType(p.new.FileType))
+		if count == 1 {
+			w.Range = block.Range
 		}
-		// Consecutive excerpts with the same heading share it. Each block
-		// still has its own addresses, so no range bridges an unseen gap.
-		if n := len(view.Windows); n > 0 {
-			last := &view.Windows[n-1]
-			if last.Title == w.Title && last.Crit == w.Crit {
-				last.Blocks = append(last.Blocks, w.Blocks...)
-				last.Range = ""
-				continue
-			}
-		}
-		view.Windows = append(view.Windows, w)
+		w.Blocks = append(w.Blocks, block.Blocks...)
 	}
+	view.Windows = []fileWindow{w}
 	return view
 }
 
@@ -410,9 +376,17 @@ func diffDriftContexts(old, current *cleaveFile, gains []*finding, ranker traitR
 			}
 			binary := isBinaryType(old.FileType)
 			if binary {
+				// Differently aligned captures have no comparable hex rows.
+				if left[0].pos%hexStride != right[0].pos%hexStride {
+					continue
+				}
 				start := max(left[0].pos, right[0].pos)
 				end := min(left[len(left)-1].pos, right[len(right)-1].pos)
 				left, right = withinDriftRange(left, start, end), withinDriftRange(right, start, end)
+				last := len(left) - 1
+				if len(left[last].text) != len(right[last].text) {
+					left, right = left[:last], right[:last]
+				}
 			}
 			rows := diffDriftLines(left, right, binary)
 			if slices.ContainsFunc(rows, func(row driftRow) bool { return row.Kind != "" }) {
@@ -463,7 +437,9 @@ func diffDriftLines(before, after []driftLine, binary bool) []driftRow {
 			j++
 		//nolint:gosec // G602: both input lengths are capped at driftRowLimit, and common includes the extra row and column.
 		case i < len(before) && (j == len(after) || common[i+1][j] >= common[i][j+1]):
-			rows = append(rows, driftRow{Old: before[i].pos, Text: truncateRunes(before[i].text, driftLineLimit), Kind: "removed"})
+			rows = append(rows, driftRow{
+				Old: before[i].pos, offset: before[i].offset, Text: truncateRunes(before[i].text, driftLineLimit), Kind: "removed",
+			})
 			i++
 		default:
 			rows = append(rows, driftRow{

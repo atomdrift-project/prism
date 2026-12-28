@@ -39,7 +39,7 @@ func TestDriftRecordedComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := body.String()
-	for _, want := range []string{"/" + digest, `?tab=drift" aria-current="page"`, "Comparison ruleset <code>traits-at-comparison</code>", "Recorded context diff", "&#39;&lt;script&gt;&#39;", `class="region file-card"`, `class="code chroma diff"`, `class="line hit added"`, "lines 10–12"} {
+	for _, want := range []string{"/" + digest, `?tab=drift" aria-current="page"`, "Recorded context diff", "&#39;&lt;script&gt;&#39;", `class="region file-card"`, `class="code chroma diff"`, `class="line hit added"`, "lines 10–12"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("rendered page missing %q", want)
 		}
@@ -79,19 +79,17 @@ func TestDriftRanksBeforeLimiting(t *testing.T) {
 	pairs = append(pairs, driftPair{name: "z.js", old: &before, new: &after})
 	v := driftView{driftRecord: &driftRecord{}}
 	v.compare(pairs)
-	if len(v.Traits) != 3 || v.Traits[0].ID != "z" || len(v.Traits[0].Paths) != 2 || v.Traits[1].ID != "a" || v.Traits[2].Kind != "removed" {
-		t.Fatalf("wrong trait order, duplicate, or move: %+v", v.Traits)
-	}
 	var body bytes.Buffer
 	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
 		t.Fatal(err)
 	}
 	page := body.String()
-	if strings.Count(page, "New behavior") != 1 || !strings.Contains(page, `class="badge hostile"`) ||
-		!strings.Contains(page, `class="change-mark removed"`) || !strings.Contains(page, "Old behavior") {
-		t.Error("expected signed, deduplicated Evidence badges with descriptions")
+	for _, unsupported := range []string{"New behavior", "Old behavior", ">moved<", "<details", "Comparison ruleset"} {
+		if strings.Contains(page, unsupported) {
+			t.Errorf("unexpected %q without matched context", unsupported)
+		}
 	}
-	if v.Files[0].Name != "z.js" || len(v.FileViews) != 1 || v.FileViews[0].Windows[0].Blocks[0].Rows[1].Loc != "91" {
+	if len(v.FileViews) != 1 || v.FileViews[0].Path != "z.js" || v.FileViews[0].Windows[0].Blocks[0].Rows[1].Loc != "91" {
 		t.Fatalf("late high-priority change dropped: %+v", v)
 	}
 }
@@ -125,7 +123,7 @@ func TestDriftBinary(t *testing.T) {
 	copy(after.Ctx[0].Data[16*9:], "hello")
 	v := driftView{DifferentTraits: true, driftRecord: &driftRecord{}}
 	v.compare([]driftPair{{name: "lib.so", old: &before, new: &after}})
-	if len(v.Traits) != 0 {
+	if len(v.FileViews[0].Windows[0].Changes) != 0 {
 		t.Fatal("trait versions differ")
 	}
 	w := v.FileViews[0].Windows[0]
@@ -164,5 +162,62 @@ func TestDriftBinaryPriority(t *testing.T) {
 	hunks := diffDriftContexts(&before, &after, driftChanges(&after, &before), nil)
 	if len(hunks) != 3 || hunks[0].title.Desc != "New string" || hunks[1].rows[0].Old != 256 || hunks[2].rows[0].Old != 0 {
 		t.Fatalf("expected gained span, printable bytes, then header: %+v", hunks)
+	}
+}
+
+func TestDriftLabelsBothSidesOfReplacement(t *testing.T) {
+	side := func(id, desc, source string) *cleaveFile {
+		return &cleaveFile{
+			FileType: "javascript",
+			Findings: []finding{{ID: id, Desc: desc, Crit: 4, Spans: [][2]int64{{105, 3}}}},
+			Ctx:      []contextWindow{{Offset: 100, Line: new(int64(10)), Data: []byte("same\n" + source + "\nend")}},
+		}
+	}
+	v := driftView{driftRecord: &driftRecord{}}
+	v.compare([]driftPair{{name: "app.js", old: side("a", "Old behavior", "old()"), new: side("b", "New behavior", "now()")}})
+	var body bytes.Buffer
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+		t.Fatal(err)
+	}
+	page := body.String()
+	for _, want := range []string{"Old behavior", "New behavior", `class="change-mark added"`, `class="change-mark removed"`, `class="line hit added"`, `class="line hit removed"`, "app.js", "old", "now"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q in %s", want, page)
+		}
+	}
+	if strings.Contains(page, "<details") || strings.Contains(page, "badges") || strings.Count(page, "Recorded context diff") != 1 {
+		t.Error("expected one visible diff with its own signed headings")
+	}
+}
+
+func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
+	f := finding{ID: "shadow", Desc: "Attaches a shadow root", Crit: 3, From: []compactSource{{File: 36}}}
+	root := cleaveFile{Findings: []finding{f}}
+	member := cleaveFile{ID: 36, Path: "lib.so!!##javascript@0x123", FileType: "javascript"}
+	before := []cleaveFile{{}}
+	after := []cleaveFile{root, member}
+	pairs := []driftPair{{name: "other", new: &cleaveFile{ID: 1, Risk: 100}}, {name: member.Path, new: &member}}
+	prioritizeDriftSources(pairs, before, after)
+	if pairs[0].new.ID != 36 {
+		t.Fatal("missing cited member")
+	}
+	member.Findings = []finding{{ID: f.ID, Desc: f.Desc, Crit: f.Crit, Spans: [][2]int64{{605, 12}}}}
+	compare := func() driftView {
+		var v driftView
+		v.compare([]driftPair{{name: "root", old: &before[0], new: &root}, {name: member.Path, new: &member}})
+		return v
+	}
+	if v := compare(); len(v.FileViews) != 0 {
+		t.Fatal("offset without source shown as a change")
+	}
+	code := strings.Repeat("next;\n", 100) + "node.attachShadow({});\n"
+	member.Ctx = []contextWindow{{Line: new(int64(1)), Data: []byte(code)}}
+	v := compare()
+	if len(v.FileViews) != 1 || v.FileViews[0].Path != member.Path {
+		t.Fatalf("wanted the member, got %+v", v.FileViews)
+	}
+	w := v.FileViews[0].Windows[0]
+	if len(w.Changes) != 1 || w.Changes[0].Kind != "added" || w.Blocks[0].Diff || w.Blocks[0].Rows[2].Loc != "101" || w.Blocks[0].Rows[2].Crit != "notable" {
+		t.Fatalf("expected actual matching line without claiming a two-sided diff: %+v", w)
 	}
 }
