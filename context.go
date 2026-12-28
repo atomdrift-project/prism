@@ -93,6 +93,7 @@ func byteTextDecode(s string) ([]byte, error) {
 type contextBlock struct {
 	Rows []contextRow
 	Hex  bool
+	Diff bool
 }
 
 // contextRow is one display row — a source line or a hex row. Loc is the line
@@ -102,6 +103,7 @@ type contextBlock struct {
 // holds the hex row's printable gutter. Annos are the trailing trait
 // annotations for matches that begin on this row (File view only).
 type contextRow struct {
+	Drift *driftRow // old/new positions and change direction on the Drift tab
 	Loc   string
 	Crit  string
 	Segs  []contextSeg
@@ -958,23 +960,7 @@ func renderHexWindow(
 		row := win.Data[start:min(start+hexStride, len(win.Data))]
 		rowBase := win.Offset + int64(start)
 		spans, crit := spansForRow(findingsByID, rowBase, len(row), filterID)
-		// Always emit hexStride cells, padding a short final row with blanks
-		// ("  " = the width of a hex pair, " " for ascii). Every hex window then
-		// has an identical, fully-populated grid, so the offset / hex / ascii
-		// columns line up within a window and across files.
-		hexCells := make([]contextSeg, hexStride)
-		asciiCells := make([]contextSeg, hexStride)
-		for k := range hexStride {
-			if k >= len(row) {
-				hexCells[k] = contextSeg{Text: "  "}
-				asciiCells[k] = contextSeg{Text: " "}
-				continue
-			}
-			b := row[k]
-			sev := spanSeverityAt(spans, k)
-			hexCells[k] = contextSeg{Text: fmt.Sprintf("%02x", b), Crit: sev}
-			asciiCells[k] = contextSeg{Text: printableByte(b), Crit: sev}
-		}
+		hexCells, asciiCells := renderHexCells(row, spans)
 		block.Rows = append(block.Rows, contextRow{
 			Loc:   fmt.Sprintf("0x%x", rowBase),
 			Crit:  crit,
@@ -984,6 +970,27 @@ func renderHexWindow(
 		})
 	}
 	return block
+}
+
+func renderHexCells(row []byte, spans []rowSpan) (hexCells, asciiCells []contextSeg) {
+	// Always emit hexStride cells, padding a short final row with blanks
+	// ("  " = the width of a hex pair, " " for ascii). Every hex window then
+	// has an identical, fully-populated grid, so the offset / hex / ascii
+	// columns line up within a window and across files.
+	hexCells = make([]contextSeg, hexStride)
+	asciiCells = make([]contextSeg, hexStride)
+	for k := range hexStride {
+		if k >= len(row) {
+			hexCells[k] = contextSeg{Text: "  "}
+			asciiCells[k] = contextSeg{Text: " "}
+			continue
+		}
+		b := row[k]
+		sev := spanSeverityAt(spans, k)
+		hexCells[k] = contextSeg{Text: fmt.Sprintf("%02x", b), Crit: sev}
+		asciiCells[k] = contextSeg{Text: printableByte(b), Crit: sev}
+	}
+	return hexCells, asciiCells
 }
 
 // rowSpan is a matched byte range within a row's content [Start, End) at the

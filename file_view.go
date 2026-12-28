@@ -759,10 +759,8 @@ func contentLocCh(views []fileView) (src, hex int) {
 				if b.Hex {
 					n = &hex
 				}
-				for _, r := range b.Rows {
-					if len(r.Loc) > *n {
-						*n = len(r.Loc)
-					}
+				for j := range b.Rows {
+					*n = max(*n, len(b.Rows[j].Loc))
 				}
 			}
 		}

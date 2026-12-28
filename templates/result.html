@@ -7,22 +7,25 @@
 {{range .Windows}}
 <section class="region file-card">
     <header class="region-head">
-        <span class="crit-dot {{if .Crit}}{{.Crit}}{{else}}notable{{end}}" aria-hidden="true"></span>
-        <h3 class="region-title">{{with .Crit}}<span class="sr-only">{{.}}: </span>{{end}}{{if .Title}}{{.Title}}{{else}}{{$file.Filename}}{{end}}</h3>
-        <span class="region-loc">{{if not $file.Solo}}<a href="#{{$file.Anchor}}" title="{{$file.Path}}">{{$file.Filename}}</a>{{if .Range}} · {{end}}{{end}}{{.Range}}</span>
+        {{if or .Crit $file.Anchor}}<span class="crit-dot {{if .Crit}}{{.Crit}}{{else}}notable{{end}}" aria-hidden="true"></span>{{end}}
+        <h3 class="region-title"{{if not .Title}} title="{{$file.Path}}"{{end}}>{{with .Crit}}<span class="sr-only">{{.}}: </span>{{end}}{{if .Title}}{{.Title}}{{else}}{{$file.Filename}}{{end}}</h3>
+        <span class="region-loc">{{if not $file.Solo}}{{if $file.Anchor}}<a href="#{{$file.Anchor}}" title="{{$file.Path}}">{{$file.Filename}}</a>{{if .Range}} · {{end}}{{else if .Title}}<span title="{{$file.Path}}">{{$file.Filename}}</span>{{if .Range}} · {{end}}{{end}}{{end}}{{.Range}}</span>
     </header>
     {{range .Blocks}}
-    {{if .Hex}}
-    <div class="code hex">
-        {{range .Rows}}{{if .Gap}}<div class="line gap"><span class="ln">⋯</span><span class="src">{{.Gap}} more {{if eq .Gap 1}}row{{else}}rows{{end}}</span></div>{{else}}<div class="line{{if .Crit}}{{if .Cont}} cont cont-{{.Crit}}{{else}} hit hit-{{.Crit}}{{end}}{{end}}"{{if .Annos}} title="{{range $i, $a := .Annos}}{{if $i}} · {{end}}{{$a.Desc}}{{end}}"{{end}}><span class="ln">{{.Loc}}</span><span class="src">{{range .Segs}}<span class="cell">{{.Text}}</span>{{end}}</span><span class="ascii">{{range .ASCII}}{{.Text}}{{end}}</span>{{template "anno" .}}</div>{{end}}
+    {{$hex := .Hex}}
+    <div class="code {{if .Hex}}hex{{else}}chroma{{end}}{{if .Diff}} diff{{end}}"{{if .Diff}} role="group" aria-label="Recorded context diff"{{end}}>
+        {{range .Rows}}
+        {{if .Gap}}
+        <div class="line gap"><span class="ln">⋯</span><span class="src">{{.Gap}} {{if $hex}}more {{if eq .Gap 1}}row{{else}}rows{{end}}{{else}}{{if eq .Gap 1}}line{{else}}lines{{end}}{{end}}</span></div>
+        {{else}}
+        <div class="line{{with .Drift}}{{if .Kind}} hit {{.Kind}}{{end}}{{else}}{{if .Crit}}{{if .Cont}} cont cont-{{.Crit}}{{else}} hit hit-{{.Crit}}{{end}}{{end}}{{end}}"{{if .Annos}} title="{{range $i, $a := .Annos}}{{if $i}} · {{end}}{{$a.Desc}}{{end}}"{{end}}>
+            {{if and .Drift (not $hex)}}<span class="ln">{{with .Drift.OldLine}}<span class="sr-only">Old line </span>{{.}}{{end}}</span><span class="ln">{{with .Drift.NewLine}}<span class="sr-only">New line </span>{{.}}{{end}}</span>{{else}}<span class="ln">{{.Loc}}</span>{{end}}
+            {{with .Drift}}{{template "changeMark" .Kind}}{{end}}
+            {{if $hex}}<span class="src">{{range .Segs}}<span class="cell">{{.Text}}</span>{{end}}</span><span class="ascii">{{range .ASCII}}{{.Text}}{{end}}</span>{{else}}<span class="src">{{if .Lead}}<span class="clip">… </span>{{end}}{{range .Segs}}{{if .Class}}<span class="{{.Class}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{if .Trail}}<span class="clip"> …</span>{{end}}</span>{{end}}{{template "anno" .}}
+        </div>
+        {{end}}
         {{end}}
     </div>
-    {{else}}
-    <div class="code chroma">
-        {{range .Rows}}{{if .Gap}}<div class="line gap"><span class="ln">⋯</span><span class="src">{{.Gap}} {{if eq .Gap 1}}line{{else}}lines{{end}}</span></div>{{else}}<div class="line{{if .Crit}}{{if .Cont}} cont cont-{{.Crit}}{{else}} hit hit-{{.Crit}}{{end}}{{end}}"{{if .Annos}} title="{{range $i, $a := .Annos}}{{if $i}} · {{end}}{{$a.Desc}}{{end}}"{{end}}><span class="ln">{{.Loc}}</span><span class="src">{{if .Lead}}<span class="clip">… </span>{{end}}{{range .Segs}}{{if .Class}}<span class="{{.Class}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{if .Trail}}<span class="clip"> …</span>{{end}}</span>{{template "anno" .}}</div>{{end}}
-        {{end}}
-    </div>
-    {{end}}
     {{end}}
 </section>
 {{end}}
@@ -49,33 +52,39 @@
 {{- with .FlaggedDepsHidden}}<span class="badge">+{{.}} more</span>{{end -}}
 </div>{{end}}{{end}}
 {{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{end}}
+{{define "changeMark"}}<span class="change-mark{{if .}} {{.}}{{end}}">{{if .}}<span class="sr-only">{{.}} </span><span aria-hidden="true">{{if eq . "added"}}+{{else if eq . "removed"}}−{{else}}~{{end}}</span>{{end}}</span>{{end}}
 {{define "driftBody"}}
-<section class="drift-view" aria-labelledby="drift-heading">
-    <div class="drift-heading">
-        <div><h2 id="drift-heading">Release drift</h2><a href="/{{.Baseline}}">Baseline {{.BaselineLabel}} ↗</a></div>
+<section class="drift-view evidence" aria-labelledby="drift-heading">
+    <h2 id="drift-heading">Drift
         {{with .Heuristic.Class}}<span class="verdict {{.}}">{{.}}</span>{{end}}
-    </div>
-    {{with .Ruleset}}<p class="note drift-ruleset">Comparison ruleset <code>{{.}}</code></p>{{end}}
-    {{with .LLM.Reason}}<p class="drift-reason">{{.}}</p>{{end}}
+        <span class="drift-versions"><a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>{{with .CurrentLabel}} → {{.}}{{end}}</span>
+    </h2>
     {{with .Status}}<p class="note">{{.}}</p>{{end}}
-    {{if .DifferentTraits}}<p class="note">These scans used different traits versions. Only overlapping recorded code is compared.</p>{{end}}
-    {{if .Files}}
-    <p class="note">Diffs cover overlapping context captured by both scans.</p>
-    {{range .Files}}
-    <section class="drift-file">
-        <h3>{{.Name}}</h3>
-        {{with .State}}<p class="note">{{.}}</p>{{end}}
-        {{if or .Gained .Lost}}<div class="drift-findings">
-            {{range .Gained}}<span class="added"><span class="sr-only">Gained </span>+ {{.}}</span>{{end}}
-            {{range .Lost}}<span class="removed"><span class="sr-only">Lost </span>− {{.}}</span>{{end}}
-        </div>{{end}}
-        {{range .Regions}}<div class="drift-code"><table aria-label="Recorded context diff">
-            <thead><tr><th scope="col">Old</th><th scope="col">New</th><th scope="col" colspan="2">Context</th></tr></thead>
-            <tbody>{{range .}}<tr class="{{.Kind}}"><td>{{.OldLine}}</td><td>{{.NewLine}}</td><td>{{.Marker}}</td><td><code>{{.Text}}</code></td></tr>{{end}}</tbody>
-        </table></div>{{end}}
-    </section>
+    {{if .DifferentTraits}}<p class="note">Different trait versions. Comparing context only.</p>{{end}}
+    {{if .Traits}}
+    <div class="badges" role="group" aria-label="Trait changes">
+        {{range .Traits}}
+        <details class="drift-trait">
+            <summary class="badge {{.Crit}}">{{template "changeMark" .Kind}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>{{.Desc}}</summary>
+            <div class="drift-paths"><code>{{.ID}}</code>{{range .Paths}}<div>{{.}}</div>{{end}}</div>
+        </details>
+        {{end}}
+    </div>
     {{end}}
-    {{if .Omitted}}<p class="note">{{.Omitted}} additional recorded paths omitted.</p>{{end}}
+    {{range .FileViews}}{{template "region" .}}{{end}}
+    {{if or .Files .LLM.Reason .Ruleset}}
+    <details class="drift-details note"{{if and .Files (not .FileViews) (not .Traits)}} open{{end}}>
+        <summary>Comparison details</summary>
+        {{with .LLM.Reason}}<p>{{.}}</p>{{end}}
+        {{if .Files}}
+        <div class="drift-paths" role="group" aria-label="Changed paths in recorded scans">
+            {{range .Files}}<div>{{template "changeMark" .Kind}}{{.Name}}</div>{{end}}
+        </div>
+        {{if .Omitted}}<p>{{.Omitted}} more {{if eq .Omitted 1}}path{{else}}paths{{end}} omitted.</p>{{end}}
+        {{end}}
+        {{if .FileViews}}<p>Only overlapping scan context is shown.</p>{{end}}
+        {{with .Ruleset}}<p>Comparison ruleset <code>{{.}}</code></p>{{end}}
+    </details>
     {{end}}
 </section>
 {{end}}
@@ -122,29 +131,9 @@
             flex-direction: column;
         }
         a { color: inherit; text-decoration: none; }
-        .detail-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); margin: 18px 0 24px; }
+        .detail-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); }
         .detail-tabs a { padding: 8px 2px; border-bottom: 2px solid transparent; color: var(--ink-soft); }
         .detail-tabs a:hover, .detail-tabs a[aria-current] { color: var(--ink); border-color: var(--ink); }
-        .drift-heading { display: flex; gap: 16px; justify-content: space-between; align-items: start; }
-        .drift-ruleset { overflow-wrap: anywhere; }
-        .drift-heading h2, .drift-file h3 { margin: 0; }
-        .drift-heading a { color: var(--blue); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-        .drift-heading a:hover { text-decoration: underline; }
-        .drift-reason { max-width: 70ch; }
-        .drift-file { margin-top: 24px; border-top: 1px solid var(--rule); padding-top: 12px; }
-        .drift-file h3 { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
-        .drift-findings { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-        .drift-findings span { overflow-wrap: anywhere; }
-        .drift-findings > span { padding: 2px 6px; font-family: var(--mono); font-size: 11px; }
-        .drift-code { overflow-x: auto; border: 1px solid var(--rule); margin: 10px 0 0; }
-        .drift-code table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
-        .drift-code th { text-align: left; color: var(--ink-soft); background: var(--rule-soft); font-weight: 500; }
-        .drift-code td, .drift-code th { padding: 1px 6px; }
-        .drift-code td:nth-child(-n+2) { width: 1%; text-align: right; color: var(--ink-soft); border-right: 1px solid var(--rule); }
-        .drift-code td:nth-child(3) { width: 1%; }
-        .drift-code code { white-space: pre; unicode-bidi: isolate; font: inherit; }
-        .drift-view .added { background: #e4f3e9; }
-        .drift-view .removed { background: var(--hostile-bg); }
         {{template "chromestyle" .}}
         .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; padding: 28px 24px 48px; max-width: var(--width); margin: 0 auto; }
         .rail { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; gap: 28px; }
@@ -278,6 +267,35 @@
         .hex .cell { display: inline-block; width: 2ch; margin-right: 0.5ch; }
         .hex .ascii { color: var(--ink-light); white-space: pre; }
         .note { margin: 0; font-size: 13px; color: var(--ink-mid); }
+        .drift-view { overflow-wrap: anywhere; }
+        #drift-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .drift-versions { margin-left: auto; color: var(--ink-soft); font: 12px var(--mono); letter-spacing: normal; }
+        .drift-versions a, .drift-details summary:hover { color: var(--blue); }
+        .drift-versions a:hover { text-decoration: underline; }
+        .drift-view summary { cursor: pointer; }
+        .drift-view .badges { border-top: 0; margin-top: -12px; }
+        .drift-trait summary { list-style: none; }
+        .drift-trait summary::-webkit-details-marker { display: none; }
+        .drift-trait summary::after { content: ""; margin: 0 4px 0 auto; width: 5px; height: 5px; flex: none; border: solid var(--field); border-width: 0 1px 1px 0; transform: rotate(45deg); }
+        .drift-trait[open] summary::after { transform: rotate(225deg); }
+        .drift-trait summary:hover, .drift-trait[open] summary { background: var(--cream); }
+        .drift-paths { color: var(--ink-soft); font: 12px/1.7 var(--mono); padding: 8px 0; }
+        .drift-trait .drift-paths { padding-left: 46px; border-bottom: 1px solid var(--rule); }
+        .drift-paths > div { display: flex; gap: 8px; }
+        .drift-paths code { color: var(--ink); font: inherit; }
+        .drift-details { border-top: 1px solid var(--rule); padding-top: 10px; }
+        .drift-view .region-loc { white-space: normal; max-width: 50%; }
+        .change-mark { flex: none; width: 18px; text-align: center; font: bold 14px/18px var(--mono); user-select: none; }
+        .added { --change: var(--benign); --wash: #eaf8ee; }
+        .removed { --change: var(--hostile); --wash: var(--hostile-bg); }
+        .change-mark.added, .change-mark.removed { color: var(--change); border-radius: 3px; background: var(--wash); }
+        .diff .line { display: grid; grid-template-columns: 5ch 5ch 18px minmax(0, 1fr); gap: 8px; }
+        .diff .ln { margin: 0; padding: 0; overflow-wrap: normal; }
+        .diff.hex .line { grid-template-columns: 80px 18px minmax(41ch, 1fr) 17ch; min-width: calc(58ch + 146px); }
+        .diff .line.hit { background: var(--wash); box-shadow: inset 3px 0 var(--change); }
+        .diff .gap .src { grid-column: 2 / -1; }
+        .diff.hex .line .src { white-space: pre; }
+        .diff.hex { overflow-x: auto; }
         /* Single-key shortcuts must be switchable off (WCAG 2.1.4); the switch
            is out of sight until a keyboard reaches it, like the skip link. */
         .kbd-note { position: fixed; left: 8px; bottom: 8px; z-index: 100; max-width: min(520px, calc(100vw - 16px)); margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-size: 13px; transform: translateY(150%); }
@@ -368,6 +386,14 @@
             .line { grid-template-columns: 36px minmax(0, 1fr); gap: 8px; padding: 2px 8px; font-size: 12px; }
             .hex .line { grid-template-columns: 60px minmax(0, 1fr); }
             .hex .ascii { display: none; }
+            .drift-view .region-loc { max-width: none; }
+            .diff .line { grid-template-columns: 4ch 4ch 18px minmax(0, 1fr); gap: 6px; }
+            .diff.hex .line { grid-template-columns: 64px 18px minmax(41ch, 1fr); min-width: calc(41ch + 110px); }
+        }
+        @media (max-width: 465px) {
+            .diff.hex .line { grid-template-columns: 64px 18px minmax(0, 1fr); min-width: 0; gap: 4px; }
+            .diff.hex .line .src { display: grid; grid-template-columns: repeat(8, 1fr); }
+            .diff.hex .gap .src { display: block; }
         }
     </style>
 </head>

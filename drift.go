@@ -2,8 +2,8 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -68,6 +68,9 @@ type driftView struct {
 	*driftRecord
 
 	BaselineLabel   string
+	CurrentLabel    string
+	Traits          []driftTrait
+	FileViews       []fileView
 	Status          string
 	Files           []driftFile
 	DifferentTraits bool
@@ -75,34 +78,40 @@ type driftView struct {
 }
 
 type driftFile struct {
-	Name    string
-	State   string
-	Regions [][]driftRow
-	Gained  []string
-	Lost    []string
+	Name string
+	Kind string
+}
+
+type driftTrait struct {
+	best           *finding
+	ID, Desc, Crit string
+	Kind           string
+	Paths          []string
 }
 
 type driftRow struct {
-	Text     string
-	Kind     string
-	Marker   string
-	Old, New int64
+	Text             string
+	Kind             string
+	offset, Old, New int64
 }
 
 type driftPair struct {
-	old, new *cleaveFile
-	name     string
+	old, new     *cleaveFile
+	name         string
+	gained       []*finding
+	hunks        []driftHunk
+	risk, weight int
 }
 
 // loadDrift reads a baseline only on the Drift tab. The matching archive
 // members are fetched in one batch per release, under the evidence size cap.
 func loadDrift(ctx context.Context, current *storedResult) *driftView {
-	view := &driftView{driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12]}
+	view := &driftView{driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version}
 	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
 	defer cancel()
 	base, err := loadParentSample(ctx, current.Drift.Baseline)
 	if err != nil {
-		view.Status = "The baseline's scan is unavailable."
+		view.Status = "Baseline unavailable."
 		return view
 	}
 	if base.Version != "" {
@@ -113,17 +122,24 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 	view.DifferentTraits = base.TraitsVersion != "" && current.TraitsVersion != "" && base.TraitsVersion != current.TraitsVersion
 	baselineFiles, currentFiles := driftFiles(&base), driftFiles(current)
 	pairs := changedDriftFiles(baselineFiles, currentFiles, base.Version, current.Version)
-	if len(pairs) > driftFileLimit {
-		view.Omitted = len(pairs) - driftFileLimit
-		pairs = pairs[:driftFileLimit]
+	// The parent is already present. Use Evidence's member budget for
+	// deferred reports, then rank the actual changes before the display cap.
+	total := len(pairs)
+	baseDeferred, currentDeferred := membersDeferred(base.RawLitmus), membersDeferred(current.RawLitmus)
+	if baseDeferred || currentDeferred {
+		limit := maxMemberFetch
+		if len(pairs) > 0 && pairs[0].name == "" {
+			limit++
+		}
+		pairs = pairs[:min(len(pairs), limit)]
 	}
 
 	if st := hopperStore.Load(); st != nil {
 		for _, side := range []struct {
-			result *storedResult
-			old    bool
-		}{{&base, true}, {current, false}} {
-			if !membersDeferred(side.result.RawLitmus) {
+			result        *storedResult
+			old, deferred bool
+		}{{&base, true, baseDeferred}, {current, false, currentDeferred}} {
+			if !side.deferred {
 				continue
 			}
 			var wanted []string
@@ -140,44 +156,113 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 				continue
 			}
 			envelope, err := spliceMembers(ctx, st, side.result.RawLitmus, wanted)
-			if err == nil {
-				loaded := storedResult{RawLitmus: envelope}
-				files := driftFiles(&loaded)
-				if side.old {
-					baselineFiles = files
-				} else {
-					currentFiles = files
-				}
+			if err != nil {
+				// Don't compare one release's stubs with the other's
+				// findings if a member lookup fails.
+				pairs = slices.DeleteFunc(pairs, func(p driftPair) bool { return p.name != "" })
+				view.Status = "Archive members unavailable."
+				break
+			}
+			loaded := storedResult{RawLitmus: envelope}
+			files := driftFiles(&loaded)
+			if side.old {
+				baselineFiles = files
+			} else {
+				currentFiles = files
 			}
 		}
 	}
 
 	oldPaths, newPaths := driftPaths(baselineFiles, base.Version), driftPaths(currentFiles, current.Version)
-	for _, pair := range pairs {
-		file := driftFile{Name: pair.name}
-		if file.Name == "" {
-			file.Name = current.Filename
-		}
-		before, after := oldPaths[pair.name], newPaths[pair.name]
-		switch {
-		case before == nil:
-			file.State = "Recorded in the newer release"
-		case after == nil:
-			file.State = "Recorded in the baseline"
-		default:
-			file.Regions = diffDriftContexts(before, after)
-			if !view.DifferentTraits {
-				file.Gained = driftFindings(after, before)
-				file.Lost = driftFindings(before, after)
-			}
-			if len(file.Regions) == 0 {
-				file.State = "No changed lines in overlapping recorded contexts"
-			}
-		}
-		view.Files = append(view.Files, file)
+	for i := range pairs {
+		p := &pairs[i]
+		p.old, p.new = oldPaths[p.name], newPaths[p.name]
+		p.name = cmp.Or(p.name, current.Filename)
 	}
-	if len(view.Files) == 0 {
-		view.Status = "The stored reports show no changed files."
+	view.compare(pairs)
+	view.Omitted = total - len(view.Files)
+	return view
+}
+
+func (v *driftView) compare(pairs []driftPair) {
+	if len(pairs) == 0 {
+		v.Status = cmp.Or(v.Status, "No changed files.")
+		return
+	}
+	gains, losses := driftFindings{}, driftFindings{}
+	if !v.DifferentTraits {
+		for i := range pairs {
+			p := &pairs[i]
+			p.gained = driftChanges(p.new, p.old)
+			gains.add(p.name, p.gained)
+			losses.add(p.name, driftChanges(p.old, p.new))
+		}
+	}
+	v.Traits = append(gains.ranked("added", losses), losses.ranked("removed", gains)...)
+	for i := range pairs {
+		p := &pairs[i]
+		p.gained = slices.DeleteFunc(p.gained, func(f *finding) bool { return losses[f.ID] != nil })
+		slices.SortFunc(p.gained, compareDriftFindings)
+	}
+	// Fully stored archives may have many more members than we can diff.
+	// Bound the line comparisons after ranking all available findings.
+	if len(pairs) > maxMemberFetch+1 {
+		slices.SortStableFunc(pairs, compareDriftPairs)
+		pairs = pairs[:maxMemberFetch+1]
+	}
+	var files []cleaveFile
+	for _, p := range pairs {
+		if p.new != nil {
+			files = append(files, *p.new)
+		}
+	}
+	ranker := newTraitRanker(files)
+	for i := range pairs {
+		p := &pairs[i]
+		if p.old != nil && p.new != nil {
+			p.hunks = diffDriftContexts(p.old, p.new, p.gained, ranker)
+		}
+	}
+	slices.SortStableFunc(pairs, compareDriftPairs)
+	left := maxEvidenceBlocks
+	for _, p := range pairs[:min(driftFileLimit, len(pairs))] {
+		file := driftFile{Name: p.name}
+		switch {
+		case p.old == nil:
+			file.Kind = "added"
+		case p.new == nil:
+			file.Kind = "removed"
+		default:
+			file.Kind = "modified"
+		}
+		if len(p.hunks) > 0 && left > 0 {
+			count := min(left, driftRegionLimit, len(p.hunks))
+			v.FileViews = append(v.FileViews, p.fileView(count))
+			left -= count
+		}
+		v.Files = append(v.Files, file)
+	}
+}
+
+func (p *driftPair) fileView(count int) fileView {
+	view := fileView{Path: p.name, Filename: extractBasename(p.name)}
+	for _, h := range p.hunks[:count] {
+		w := driftWindow(h.rows, view.Filename, isBinaryType(p.new.FileType))
+		if h.title.Crit >= minNotableCrit {
+			w.Title = cmp.Or(h.title.Desc, traitChipID(h.title.ID))
+			w.Crit = critIntToString(h.title.Crit)
+		}
+		// Consecutive excerpts with the same heading share it. Each block
+		// still has its own addresses, so no range bridges an unseen gap.
+		if n := len(view.Windows); n > 0 {
+			last := &view.Windows[n-1]
+			if last.Title == w.Title && last.Crit == w.Crit {
+				last.Blocks = append(last.Blocks, w.Blocks...)
+				last.Range = ""
+				continue
+			}
+		}
+		view.Windows = append(view.Windows, w)
 	}
 	return view
 }
@@ -228,40 +313,27 @@ func changedDriftFiles(baselineFiles, currentFiles []cleaveFile, oldVersion, new
 			pairs = append(pairs, driftPair{name: name, old: file})
 		}
 	}
-	slices.SortFunc(pairs, func(a, b driftPair) int {
-		// Comparable members come first, with the root before other pairs.
-		amissing, bmissing := a.old == nil || a.new == nil, b.old == nil || b.new == nil
-		if amissing != bmissing {
-			if amissing {
-				return 1
-			}
-			return -1
+	for i := range pairs {
+		p := &pairs[i]
+		p.weight = driftPathWeight(p.name)
+		if p.new != nil {
+			p.risk = p.new.Risk
+		} else {
+			p.risk = p.old.Risk
 		}
-		return strings.Compare(a.name, b.name)
+	}
+	slices.SortFunc(pairs, func(a, b driftPair) int {
+		if a.name == "" || b.name == "" {
+			return strings.Compare(a.name, b.name)
+		}
+		return cmp.Or(cmp.Compare(b.risk, a.risk), compareDriftPairs(a, b))
 	})
 	return pairs
 }
 
-func driftFindings(current, baseline *cleaveFile) []string {
-	seen := make(map[string]bool, len(baseline.Findings))
-	for i := range baseline.Findings {
-		seen[baseline.Findings[i].ID] = true
-	}
-	var names []string
-	for i := range current.Findings {
-		finding := &current.Findings[i]
-		if finding.Crit >= minFileCrit && !seen[finding.ID] {
-			seen[finding.ID] = true
-			names = append(names, finding.ID)
-		}
-	}
-	slices.Sort(names)
-	return names[:min(len(names), 6)]
-}
-
 type driftLine struct {
-	text string
-	pos  int64
+	text        string
+	pos, offset int64
 }
 
 func driftRegions(file *cleaveFile) [][]driftLine {
@@ -273,7 +345,8 @@ func driftRegions(file *cleaveFile) [][]driftLine {
 			if binary {
 				data := win.Data[:min(len(win.Data), hexStride*driftRowLimit)]
 				for i := 0; i < len(data); i += hexStride {
-					lines = append(lines, driftLine{pos: win.byteBase() + int64(i), text: hex.EncodeToString(data[i:min(i+hexStride, len(data))])})
+					pos := win.byteBase() + int64(i)
+					lines = append(lines, driftLine{pos: pos, offset: pos, text: string(data[i:min(i+hexStride, len(data))])})
 				}
 				continue
 			}
@@ -285,11 +358,13 @@ func driftRegions(file *cleaveFile) [][]driftLine {
 			if win.Line != nil {
 				n = *win.Line
 			}
+			offset := win.byteBase()
 			for row := range bytes.SplitSeq(win.Data, []byte{'\n'}) {
 				if len(lines) == driftRowLimit {
 					break
 				}
-				lines = append(lines, driftLine{pos: n, text: string(row)})
+				lines = append(lines, driftLine{pos: n, offset: offset, text: string(row)})
+				offset += int64(len(row) + 1)
 				n++
 			}
 			if len(win.Data) > 0 && win.Data[len(win.Data)-1] == '\n' && len(lines) > 0 && lines[len(lines)-1].text == "" {
@@ -299,21 +374,37 @@ func driftRegions(file *cleaveFile) [][]driftLine {
 		if len(lines) != 0 {
 			regions = append(regions, lines)
 		}
-		if len(regions) == driftRegionLimit*2 {
+		if len(regions) == maxContextRows {
 			break
 		}
 	}
 	return regions
 }
 
-func diffDriftContexts(old, current *cleaveFile) [][]driftRow {
+func diffDriftContexts(old, current *cleaveFile, gains []*finding, ranker traitRanker) []driftHunk {
 	if isBinaryType(old.FileType) != isBinaryType(current.FileType) {
 		return nil
 	}
 	before, after := driftRegions(old), driftRegions(current)
-	var regions [][]driftRow
-	for _, right := range after {
+	var regions []driftHunk
+	findings := nativeFindings(current)
+	gained := make(map[string]bool)
+	for _, f := range gains {
+		gained[f.ID] = true
+	}
+	known := make(map[string]bool)
+	if !isBinaryType(current.FileType) {
+		for _, lines := range before {
+			for _, line := range lines {
+				for _, host := range driftHosts(line.text) {
+					known[host] = true
+				}
+			}
+		}
+	}
+	for _, next := range after {
 		for _, left := range before {
+			right := next
 			if left[0].pos > right[len(right)-1].pos || right[0].pos > left[len(left)-1].pos {
 				continue
 			}
@@ -325,14 +416,12 @@ func diffDriftContexts(old, current *cleaveFile) [][]driftRow {
 			}
 			rows := diffDriftLines(left, right, binary)
 			if slices.ContainsFunc(rows, func(row driftRow) bool { return row.Kind != "" }) {
-				regions = append(regions, rows)
-				if len(regions) == driftRegionLimit {
-					return regions
-				}
+				regions = append(regions, rankDriftHunk(rows, current, findings, gained, known, ranker))
 			}
 			break
 		}
 	}
+	slices.SortStableFunc(regions, compareDriftHunks)
 	return regions
 }
 
@@ -374,10 +463,12 @@ func diffDriftLines(before, after []driftLine, binary bool) []driftRow {
 			j++
 		//nolint:gosec // G602: both input lengths are capped at driftRowLimit, and common includes the extra row and column.
 		case i < len(before) && (j == len(after) || common[i+1][j] >= common[i][j+1]):
-			rows = append(rows, driftRow{Old: before[i].pos, Text: truncateRunes(before[i].text, driftLineLimit), Kind: "removed", Marker: "−"})
+			rows = append(rows, driftRow{Old: before[i].pos, Text: truncateRunes(before[i].text, driftLineLimit), Kind: "removed"})
 			i++
 		default:
-			rows = append(rows, driftRow{New: after[j].pos, Text: truncateRunes(after[j].text, driftLineLimit), Kind: "added", Marker: "+"})
+			rows = append(rows, driftRow{
+				New: after[j].pos, offset: after[j].offset, Text: truncateRunes(after[j].text, driftLineLimit), Kind: "added",
+			})
 			j++
 		}
 	}
@@ -395,6 +486,31 @@ func diffDriftLines(before, after []driftLine, binary bool) []driftRow {
 		}
 	}
 	return rows[first:last]
+}
+
+// Keep both line numbers for source edits. Binary rows already align by
+// offset, so a single address suffices, as on the Evidence tab.
+func driftWindow(rows []driftRow, filename string, binary bool) fileWindow {
+	block := contextBlock{Hex: binary, Diff: true}
+	var first, last string
+	for i := range rows {
+		change := &rows[i]
+		row := contextRow{Drift: change, Loc: cmp.Or(change.NewLine(), change.OldLine())}
+		if binary {
+			row.Loc = "0x" + strconv.FormatInt(cmp.Or(change.New, change.Old), 16)
+			row.Segs, row.ASCII = renderHexCells([]byte(change.Text), nil)
+		} else {
+			row.Segs = highlightedSegs(change.Text, nil, filename)
+		}
+		if change.Kind != "removed" {
+			first, last = cmp.Or(first, row.Loc), row.Loc
+		}
+		block.Rows = append(block.Rows, row)
+	}
+	if first == "" {
+		first, last = block.Rows[0].Loc, block.Rows[len(rows)-1].Loc
+	}
+	return fileWindow{Range: locationRange(first, last, binary), Blocks: []contextBlock{foldContext(block)}}
 }
 
 func (row driftRow) OldLine() string {

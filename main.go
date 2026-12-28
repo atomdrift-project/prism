@@ -1705,6 +1705,7 @@ type cleaveFile struct {
 	Ctx         []contextWindow   `json:"ctx,omitempty"`
 	Probability float64           `json:"-"`
 	Threshold   float64           `json:"-"`
+	Risk        int               `json:"-"` // memberRisk on compacted archive stubs
 	Size        int64             `json:"size"`
 	Class       int               `json:"-"`
 	ID          int               `json:"id"`
@@ -1847,6 +1848,7 @@ func (f *cleaveFile) UnmarshalJSON(data []byte) error {
 		Imports     []string                   `json:"is,omitempty"`
 		Sections    []sectionInfo              `json:"sections,omitempty"`
 		Metrics     json.RawMessage            `json:"ms,omitempty"`
+		Risk        int                        `json:"risk"`
 		Size        int64                      `json:"size"`
 		OldSize     int64                      `json:"sz"`
 		ID          int                        `json:"id"`
@@ -1875,6 +1877,7 @@ func (f *cleaveFile) UnmarshalJSON(data []byte) error {
 		depth = raw.OldDepth
 	}
 	*f = cleaveFile{
+		Risk:     raw.Risk,
 		KV:       raw.KV,
 		Parent:   raw.Parent,
 		Path:     raw.Path,

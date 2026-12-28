@@ -88,12 +88,15 @@ func windowRange(block contextBlock) string {
 	if len(block.Rows) == 0 {
 		return ""
 	}
-	first, last := block.Rows[0].Loc, block.Rows[len(block.Rows)-1].Loc
-	if !block.Hex {
+	return locationRange(block.Rows[0].Loc, block.Rows[len(block.Rows)-1].Loc, block.Hex)
+}
+
+func locationRange(first, last string, hex bool) string {
+	if !hex {
 		first, _, _ = strings.Cut(first, ":")
 		last, _, _ = strings.Cut(last, ":")
 	}
-	if block.Hex {
+	if hex {
 		if first == last {
 			return first
 		}
@@ -128,8 +131,9 @@ func foldContext(block contextBlock) contextBlock {
 	}
 	keep := make([]bool, len(block.Rows))
 	matched := false
-	for i, r := range block.Rows {
-		if r.Crit == "" || r.Cont {
+	for i := range block.Rows {
+		r := &block.Rows[i]
+		if (r.Crit == "" || r.Cont) && (r.Drift == nil || r.Drift.Kind == "") {
 			continue
 		}
 		matched = true
@@ -141,7 +145,7 @@ func foldContext(block contextBlock) contextBlock {
 		// Nothing is lit, so nothing earns a full screen. Keep the head of the
 		// window — enough to show the shape of the bytes — and mark the rest.
 		head := 2*keepN + 1
-		out := contextBlock{Hex: block.Hex, Rows: make([]contextRow, 0, head+1)}
+		out := contextBlock{Hex: block.Hex, Diff: block.Diff, Rows: make([]contextRow, 0, head+1)}
 		out.Rows = append(out.Rows, block.Rows[:head]...)
 		out.Rows = append(out.Rows, contextRow{Gap: len(block.Rows) - head})
 		return out
@@ -163,7 +167,7 @@ func foldContext(block contextBlock) contextBlock {
 		}
 		i = j
 	}
-	out := contextBlock{Hex: block.Hex, Rows: make([]contextRow, 0, len(block.Rows))}
+	out := contextBlock{Hex: block.Hex, Diff: block.Diff, Rows: make([]contextRow, 0, len(block.Rows))}
 	gap := 0
 	flush := func() {
 		if gap > 0 {
@@ -171,10 +175,10 @@ func foldContext(block contextBlock) contextBlock {
 			gap = 0
 		}
 	}
-	for i, r := range block.Rows {
+	for i := range block.Rows {
 		if keep[i] {
 			flush()
-			out.Rows = append(out.Rows, r)
+			out.Rows = append(out.Rows, block.Rows[i])
 			continue
 		}
 		gap++

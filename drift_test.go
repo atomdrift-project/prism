@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -19,24 +20,26 @@ func TestDriftRecordedComparison(t *testing.T) {
 	if record == nil || record.Baseline != digest || record.Ruleset != "traits-at-comparison" || record.Heuristic.Class != "hostile" || record.LLM.Class != "" {
 		t.Fatalf("unexpected comparison: %+v", record)
 	}
-	before := cleaveFile{FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(10)), Data: []byte("open();\nclose();\n")}}}
-	after := cleaveFile{FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(10)), Data: []byte("open();\nshow('<script>');\nclose();\n")}}}
-	regions := diffDriftContexts(&before, &after)
-	if len(regions) != 1 || len(regions[0]) != 3 || regions[0][1].Kind != "added" || regions[0][2].Old != 11 || regions[0][2].New != 12 {
-		t.Fatalf("insertion did not align the following context: %+v", regions)
-	}
+	before := cleaveFile{Path: "index.js", FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(10)), Data: []byte("open();\nclose();\n")}}}
+	after := cleaveFile{Path: "index.js", FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(10)), Data: []byte("open();\nshow('<script>');\nclose();\n")}}}
 	data := fileViewData()
 	data.HasDrift = true
-	data.Drift = &driftView{
-		driftRecord: record, BaselineLabel: "1.0.0",
-		Files: []driftFile{{Name: "index.js", Regions: regions}},
+	data.Drift = &driftView{driftRecord: record, BaselineLabel: "1.0.0"}
+	data.Drift.compare([]driftPair{{name: "index.js", old: &before, new: &after}})
+	regions := data.Drift.FileViews[0].Windows
+	if len(regions) != 1 || regions[0].Range != "lines 10–12" {
+		t.Fatalf("unexpected regions: %+v", regions)
+	}
+	rows := regions[0].Blocks[0].Rows
+	if len(rows) != 3 || rows[1].Drift.Kind != "added" || rows[2].Drift.Old != 11 || rows[2].Drift.New != 12 {
+		t.Fatalf("insertion did not align the following context: %+v", regions)
 	}
 	var body bytes.Buffer
 	if err := resultTemplateForTest(t).Execute(&body, data); err != nil {
 		t.Fatal(err)
 	}
 	page := body.String()
-	for _, want := range []string{"/" + digest, `?tab=drift" aria-current="page"`, "Comparison ruleset <code>traits-at-comparison</code>", "Recorded context diff", "show(&#39;&lt;script&gt;&#39;);"} {
+	for _, want := range []string{"/" + digest, `?tab=drift" aria-current="page"`, "Comparison ruleset <code>traits-at-comparison</code>", "Recorded context diff", "&#39;&lt;script&gt;&#39;", `class="region file-card"`, `class="code chroma diff"`, `class="line hit added"`, "lines 10–12"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("rendered page missing %q", want)
 		}
@@ -46,7 +49,120 @@ func TestDriftRecordedComparison(t *testing.T) {
 	}
 
 	after.Ctx[0].Line = new(int64(50))
-	if regions := diffDriftContexts(&before, &after); len(regions) != 0 {
+	if regions := diffDriftContexts(&before, &after, nil, nil); len(regions) != 0 {
 		t.Fatalf("disjoint windows were treated as a code change: %+v", regions)
+	}
+}
+
+func TestDriftRanksBeforeLimiting(t *testing.T) {
+	var pairs []driftPair
+	for i := range maxMemberFetch + 2 {
+		pairs = append(pairs, driftPair{name: fmt.Sprintf("a%d", i), old: &cleaveFile{}, new: &cleaveFile{}})
+	}
+	moved := finding{ID: "moved", Crit: 5}
+	lost := finding{ID: "lost", Desc: "Old behavior", Crit: 4}
+	strong := finding{ID: "z", Desc: "New behavior", Crit: 5, Conf: 0.9}
+	pairs[0].old.Findings = []finding{moved, lost}
+	pairs[1].new.Findings = []finding{moved}
+	pairs[2].new.Findings = []finding{strong}
+	before := cleaveFile{}
+	after := cleaveFile{Findings: []finding{{ID: "a", Crit: 5, Conf: 0.5}, strong}}
+	for i := range 10 {
+		line := int64(1 + i*10)
+		text := "change"
+		if i == 9 {
+			text = "https://added.example/test"
+		}
+		before.Ctx = append(before.Ctx, contextWindow{Line: &line, Data: []byte("old")})
+		after.Ctx = append(after.Ctx, contextWindow{Line: &line, Data: []byte(text)})
+	}
+	pairs = append(pairs, driftPair{name: "z.js", old: &before, new: &after})
+	v := driftView{driftRecord: &driftRecord{}}
+	v.compare(pairs)
+	if len(v.Traits) != 3 || v.Traits[0].ID != "z" || len(v.Traits[0].Paths) != 2 || v.Traits[1].ID != "a" || v.Traits[2].Kind != "removed" {
+		t.Fatalf("wrong trait order, duplicate, or move: %+v", v.Traits)
+	}
+	var body bytes.Buffer
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+		t.Fatal(err)
+	}
+	page := body.String()
+	if strings.Count(page, "New behavior") != 1 || !strings.Contains(page, `class="badge hostile"`) ||
+		!strings.Contains(page, `class="change-mark removed"`) || !strings.Contains(page, "Old behavior") {
+		t.Error("expected signed, deduplicated Evidence badges with descriptions")
+	}
+	if v.Files[0].Name != "z.js" || len(v.FileViews) != 1 || v.FileViews[0].Windows[0].Blocks[0].Rows[1].Loc != "91" {
+		t.Fatalf("late high-priority change dropped: %+v", v)
+	}
+}
+
+func TestDriftFlowOnAddedLine(t *testing.T) {
+	flow := finding{ID: "micro-behaviors/communications/http/request/header-body-flow::post", Desc: "New request flow", Crit: 4, Spans: [][2]int64{{105, 3}}}
+	before := cleaveFile{Ctx: []contextWindow{
+		{Line: new(int64(1)), Data: []byte("https://existing.example")},
+		{Line: new(int64(10)), Offset: 100, Data: []byte("same\nold")},
+	}}
+	after := cleaveFile{Findings: []finding{flow}, Ctx: []contextWindow{
+		{Line: new(int64(1)), Data: []byte("https://new.example")},
+		{Line: new(int64(10)), Offset: 100, Data: []byte("same\nnew")},
+	}}
+	hunks := diffDriftContexts(&before, &after, []*finding{&flow}, nil)
+	if len(hunks) != 2 || !hunks[0].flow || hunks[0].title.Desc != flow.Desc || hunks[1].focus != 2 {
+		t.Fatalf("expected gained flow before new host: %+v", hunks)
+	}
+	after.Findings[0].Spans[0][0] = 100
+	after.Ctx[0].Data = []byte("https://EXISTING.example/path")
+	for _, h := range diffDriftContexts(&before, &after, []*finding{&flow}, nil) {
+		if h.flow || h.focus != 1 || h.title.ID != "" {
+			t.Fatalf("unchanged evidence promoted: %+v", h)
+		}
+	}
+}
+
+func TestDriftBinary(t *testing.T) {
+	before := cleaveFile{FileType: "elf", Ctx: []contextWindow{{Offset: 0x40, Data: make([]byte, 16*10)}}}
+	after := cleaveFile{FileType: "elf", Ctx: []contextWindow{{Offset: 0x40, Data: make([]byte, 16*10)}}, Findings: []finding{{ID: "new", Crit: 4}}}
+	copy(after.Ctx[0].Data[16*9:], "hello")
+	v := driftView{DifferentTraits: true, driftRecord: &driftRecord{}}
+	v.compare([]driftPair{{name: "lib.so", old: &before, new: &after}})
+	if len(v.Traits) != 0 {
+		t.Fatal("trait versions differ")
+	}
+	w := v.FileViews[0].Windows[0]
+	rows := w.Blocks[0].Rows
+	last := rows[len(rows)-1]
+	if !w.Blocks[0].Diff || !w.Blocks[0].Hex || rows[0].Gap == 0 || last.Loc != "0xd0" || last.Segs[0].Text != "68" || last.ASCII[0].Text != "h" {
+		t.Fatalf("binary context not folded or formatted: %+v", w)
+	}
+	var body bytes.Buffer
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`class="code hex diff"`, `class="line hit added"`, `class="line hit removed"`, `class="ascii">hello`, "Different trait versions"} {
+		if !strings.Contains(body.String(), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestDriftMemberSelection(t *testing.T) {
+	files := driftFiles(&storedResult{RawLitmus: `{"raw":{"files":[{"sha":"root"},{"path":"p!!a.md","risk":1},{"path":"p!!z.py","risk":20},{"path":"p!!setup.py","risk":1}]}}`})
+	pairs := changedDriftFiles(nil, files, "", "")
+	if len(pairs) != 4 || pairs[1].name != "z.py" || pairs[2].name != "setup.py" {
+		t.Fatalf("wrong fetch order: %+v", pairs)
+	}
+}
+
+func TestDriftBinaryPriority(t *testing.T) {
+	before, after := cleaveFile{FileType: "elf"}, cleaveFile{FileType: "elf"}
+	for i, data := range []string{"\x00\x01", "new printable text", "matched string"} {
+		offset := int64(i * 256)
+		before.Ctx = append(before.Ctx, contextWindow{Offset: offset, Data: make([]byte, len(data))})
+		after.Ctx = append(after.Ctx, contextWindow{Offset: offset, Data: []byte(data)})
+	}
+	after.Findings = []finding{{ID: "binary/new", Crit: 4, Desc: "New string", Spans: [][2]int64{{512, 14}}}}
+	hunks := diffDriftContexts(&before, &after, driftChanges(&after, &before), nil)
+	if len(hunks) != 3 || hunks[0].title.Desc != "New string" || hunks[1].rows[0].Old != 256 || hunks[2].rows[0].Old != 0 {
+		t.Fatalf("expected gained span, printable bytes, then header: %+v", hunks)
 	}
 }

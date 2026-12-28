@@ -206,8 +206,8 @@ func TestFileViewsCompositePromotesMembers(t *testing.T) {
 func windowAnnos(w fileWindow) []string {
 	var out []string
 	for _, b := range w.Blocks {
-		for _, r := range b.Rows {
-			for _, a := range r.Annos {
+		for i := range b.Rows {
+			for _, a := range b.Rows[i].Annos {
 				out = append(out, a.Desc)
 			}
 		}
