@@ -188,6 +188,9 @@ func TestCatalogResult(t *testing.T) {
 	if res.Registry.License != "MIT" || res.Registry.Repository != "git+https://github.com/evil/evil.git" {
 		t.Errorf("registry %+v", res.Registry)
 	}
+	if res.Judgments == nil || *res.Judgments != (sampleJudgments{Heuristics: "hostile", ML: "hostile", LLM: "hostile"}) {
+		t.Errorf("missing stored judgments: %+v", res.Judgments)
+	}
 	if !membersDeferred(res.RawLitmus) {
 		t.Fatal("an archive's first paint defers its members' reports")
 	}
@@ -1056,5 +1059,32 @@ func TestReason(t *testing.T) {
 		if got := (feedRow{Why: tt.why, Blurb: tt.blurb}).Reason(); got != tt.want {
 			t.Errorf("Reason(%q, %q) = %q, want %q", tt.why, tt.blurb, got, tt.want)
 		}
+	}
+}
+
+func TestWeeklySnapshotDriftMarks(t *testing.T) {
+	w := newTestStore(t)
+	ctx := t.Context()
+	saved := feedDropdownCache
+	feedDropdownCache = openNullCache[feedDropdowns]("test feed dropdowns")
+	t.Cleanup(func() { feedDropdownCache = saved })
+	if _, err := w.Ingest(ctx, []store.Arrival{{
+		SHA256: digest("package bytes"), Size: 4000, Path: "demo.tgz", Name: "pkg:npm/demo", Version: "1",
+	}}, store.QueueNew); err != nil {
+		t.Fatal(err)
+	}
+	pkg, _, files, reports := evilResult()
+	files[0]["drift_heuristic"] = map[string]any{"base": hexDigest("old"), "class": "hostile", "fires_at": 12}
+	files[0]["drift_llm"] = map[string]any{"base": hexDigest("old"), "class": "hostile", "conf": 0.9}
+	fileResult(t, w, files, reports)
+	now := time.Now()
+	args := falloutWeekOf(now, now).snapshotArgs()
+	fetch, err := loadFeedRowsFromHopper(ctx, &args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(fetch.rows)})
+	if len(rows) != 1 || rows[0].SHA256 != pkg || !rows[0].DriftMarks.Heuristic || !rows[0].DriftMarks.LLM {
+		t.Fatalf("expected both Drift marks on the package, got %+v", rows)
 	}
 }

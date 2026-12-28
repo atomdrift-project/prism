@@ -110,6 +110,55 @@ func TestResultTemplateParses(t *testing.T) {
 	}
 }
 
+func TestResultJudgeBoard(t *testing.T) {
+	sha, _, files, reports := evilResult()
+	files[0]["floor"] = map[string]any{"class": "suspicious"}
+	files[0]["ml"] = map[string]any{"class": "benign"}
+	files[0]["llm"] = map[string]any{"outcome": "error", "class": "hostile"}
+	files[0]["drift_heuristic"] = map[string]any{"base": hexDigest("old"), "class": "hostile"}
+	files[0]["drift_llm"] = map[string]any{"base": hexDigest("old"), "class": "suspicious"}
+	res, err := storedResultFromFull(resultBody(t, files, reports), "demo.tgz", sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := prepareResultData(res.Filename, sha, &res)
+	if !data.HasDrift || data.RiskLevel != "hostile" {
+		t.Fatalf("drift=%v, verdict=%s", data.HasDrift, data.RiskLevel)
+	}
+	tmpl := resultTemplateForTest(t)
+	for _, tab := range []string{"evidence", "drift"} {
+		if tab == "drift" {
+			data.Drift = &driftView{driftRecord: res.Drift}
+		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			t.Fatal(err)
+		}
+		page := buf.String()
+		if strings.Count(page, `class="judge`) != 6 { // the board and its five boxes
+			t.Fatalf("%s: expected a single board with five judges", tab)
+		}
+		for _, want := range []string{
+			`aria-label="Heuristics · suspicious">H</span>`,
+			`aria-label="Machine learning · benign">M</span>`,
+			`class="judge" role="img" tabindex="0" aria-label="LLM · no judgment">L</span>`,
+			`aria-label="Drift Heuristics · hostile">D</span>`,
+			`aria-label="Drift LLM · suspicious">DL</span>`,
+		} {
+			var found bool
+			_, page, found = strings.Cut(page, want)
+			if !found {
+				t.Fatalf("%s: missing or out of order: %s", tab, want)
+			}
+		}
+	}
+	res.Drift.Baseline = sha
+	data = prepareResultData(res.Filename, sha, &res)
+	if data.HasDrift || data.Judges[3].Class != "" || data.Judges[4].Class != "" {
+		t.Error("a self-comparison must leave both Drift judges gray")
+	}
+}
+
 func TestResultDownloadTracksHopperAvailability(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 

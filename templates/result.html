@@ -158,6 +158,20 @@
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
         .verdict.dual-use { background: var(--dual-use); }
+        .judges { position: relative; display: inline-flex; gap: 3px; }
+        .judge { display: grid; place-items: center; width: 27px; height: 24px; border-radius: 4px; background: var(--mist); color: var(--ink-light); font: 700 12.5px var(--display); cursor: help; }
+        .judge:nth-child(4) { margin-left: 4px; }
+        .judge.hostile { background: var(--hostile-bg); color: var(--hostile); }
+        .judge.suspicious { background: var(--suspicious-bg); color: var(--suspicious); }
+        .judge.benign { background: #e7f7ec; color: var(--benign); }
+        .judge:hover { box-shadow: inset 0 0 0 1px currentColor; }
+        /* Anchor the tooltip to the whole board so the end labels fit on a phone. */
+        .judge:hover::after, .judges:not(:has(.judge:hover)) .judge:focus::after { content: attr(aria-label); }
+        .judge::after {
+            position: absolute; z-index: 10; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+            width: max-content; max-width: calc(100% + 28px); padding: 6px 9px; border-radius: 5px; pointer-events: none;
+            background: var(--ink); color: white; font: 500 12px/1.4 "Inter", sans-serif; text-align: center;
+        }
         /* Download is what a reader comes for, so it stays out; the menu beside
            it holds the rest. It is a disclosure, so it opens without a script. */
         .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
@@ -366,6 +380,15 @@
             .diff .line { grid-template-columns: 4ch 4ch 18px minmax(0, 1fr); gap: 6px; }
             .diff.hex .line { grid-template-columns: 64px 18px minmax(41ch, 1fr); min-width: calc(41ch + 110px); }
         }
+        @media (max-width: 500px) {
+            .meta:has(.actions) .judges { order: 1; flex-basis: 100%; }
+            .judge { width: 34px; height: 30px; }
+            /* Use the rest of the row for the tapped judge's description. */
+            .meta:has(.actions) .judges .judge::after {
+                left: 196px; right: 0; bottom: 50%; transform: translateY(50%); width: auto; padding: 0;
+                background: none; color: var(--ink-soft); text-align: left; font-size: 11.5px; line-height: 1.25;
+            }
+        }
         @media (max-width: 465px) {
             .diff.hex .line { grid-template-columns: 64px 18px minmax(0, 1fr); min-width: 0; gap: 4px; }
             .diff.hex .line .src { display: grid; grid-template-columns: repeat(8, 1fr); }
@@ -423,6 +446,11 @@
             <div class="head">
                 <div class="meta">
                     <span class="verdict {{.RiskLevel}}" title="{{.VerdictTip}}">{{.RiskLabel}}{{if gt .LevelConfidence 0}} <sup>{{.LevelConfidence}}%</sup>{{end}}{{with .VerdictTip}}<span class="sr-only">. {{.}}</span>{{end}}</span>
+                    {{with .Judges}}
+                    <span class="judges" role="group" aria-label="Individual judgments">
+                        {{range .}}<span class="judge{{with .Class}} {{.}}{{end}}" role="img" tabindex="0" aria-label="{{.Name}} · {{or .Class "no judgment"}}">{{.Code}}</span>{{end}}
+                    </span>
+                    {{end}}
                     {{$canDownload := and (gt .SizeBytes 0) (le .SizeBytes 419430400)}}{{$canAppeal := and .AppealToken (eq .RiskLevel "hostile")}}
                     {{if or .TakedownURL $canDownload .OSSF .RefreshAllowed $canAppeal}}
                     <span class="actions">

@@ -247,21 +247,10 @@ func storedResultFromFull(body []byte, filename, sha string) (storedResult, erro
 	if env, err = inlineReports(env, reports); err != nil {
 		return storedResult{}, fmt.Errorf("full result envelope: %w", err)
 	}
-	now := time.Now().UTC()
-	return storedResult{
-		Filename:       filename,
-		RawLitmus:      string(env),
-		Classification: classificationName(class),
-		Formula:        mol,
-		FileType:       art.Type,
-		Ecosystem:      store.EcosystemOf("", art.Type),
-		TraitsVersion:  head.Scan.Ruleset,
-		CachedAt:       now,
-		CreatedAt:      now,
-		AnalyzedAt:     at,
-		UpdatedAt:      at,
-		SizeBytes:      art.Size,
-	}, nil
+	res := storedResultFromSample(&sample, filename, env)
+	res.Classification, res.Formula = classificationName(class), mol
+	res.CreatedAt, res.TraitsVersion = res.CachedAt, head.Scan.Ruleset
+	return res, nil
 }
 
 // inlineReports fills each member stub of env with its report, by digest. An

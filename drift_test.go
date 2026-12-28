@@ -221,3 +221,75 @@ func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
 		t.Fatalf("expected actual matching line without claiming a two-sided diff: %+v", w)
 	}
 }
+
+func TestHostileDriftMarks(t *testing.T) {
+	sha, base := hexDigest("new"), hexDigest("old")
+	opinion := func(class string) store.Opinion {
+		return store.Opinion{Class: class, Outcome: "ok", Ruleset: "r1", Summary: json.RawMessage(`{"base":"` + base + `"}`)}
+	}
+	stale := opinion("hostile")
+	stale.Ruleset = "old"
+	failed := opinion("hostile")
+	failed.Outcome = "error"
+	for _, tc := range []struct {
+		name       string
+		rules, llm store.Opinion
+		want       driftMarks
+	}{
+		{"neither", opinion("suspicious"), opinion("benign"), driftMarks{}},
+		{"rules", opinion("hostile"), stale, driftMarks{Heuristic: true}},
+		{"llm", store.Opinion{}, opinion("hostile"), driftMarks{LLM: true}},
+		{"both", opinion("hostile"), opinion("hostile"), driftMarks{Heuristic: true, LLM: true}},
+		{"failed", failed, store.Opinion{}, driftMarks{}},
+	} {
+		ops := map[string]store.Opinion{"drift_heuristic": tc.rules, "drift_llm": tc.llm}
+		if got := hostileDrift(sha, ops); got != tc.want {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+		if got := hostileDrift(base, ops); got != (driftMarks{}) {
+			t.Errorf("%s: self comparison marked %+v", tc.name, got)
+		}
+	}
+}
+
+func TestDriftMarksOnFiles(t *testing.T) {
+	tmpl := parseForTest(t, "fallout.html")
+	r := hostileRow(testSHAHero, "npm", "npm", "", "demo", 0)
+	r.Version, r.PURLBase, r.Corroborated = "1", "pkg:npm/demo", true
+	r.DriftMarks = driftMarks{Heuristic: true, LLM: true}
+	const arrow = `aria-label="Drift Heuristics rated this file hostile"`
+	const crystal = `aria-label="Drift LLM rated this file hostile"`
+	render := func(name string, data any) string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := tmpl.ExecuteTemplate(&b, name, data); err != nil {
+			t.Fatal(err)
+		}
+		for _, mark := range []string{arrow, crystal} {
+			if strings.Count(b.String(), mark) != 1 {
+				t.Errorf("expected one %s in %s", mark, b.String())
+			}
+		}
+		return b.String()
+	}
+	if !strings.Contains(render("listrow", r), `aria-label="Sighted elsewhere"`) {
+		t.Error("lost sighting beside Drift marks")
+	}
+	s := r
+	s.SHA256, s.Filename = testSHABare, "other.tgz"
+	r.DriftMarks.LLM, s.DriftMarks.Heuristic = false, false
+	folded := foldReleaseGroup([]feedRow{r, s})
+	for _, page := range []string{
+		render("listrow", folded),
+		render("thread", falloutRow{feedRow: folded, Members: []feedRow{folded}}),
+	} {
+		for hash, mark := range map[string]string{r.SHA256: arrow, s.SHA256: crystal} {
+			_, tail, ok := strings.Cut(page, hash+"</a>")
+			line, _, _ := strings.Cut(tail, "</span>")
+			if !ok || !strings.Contains(line, mark) {
+				t.Errorf("missing %s on hash %s in %s", mark, hash, page)
+			}
+		}
+	}
+	render("thread", falloutRow{feedRow: r, Members: []feedRow{r, s}})
+}

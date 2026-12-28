@@ -8,7 +8,50 @@ import (
 	"time"
 
 	"github.com/atomdrift-project/hopper"
+	"github.com/atomdrift-project/hopper/store"
 )
+
+// Keep the individual calls before a review, dependency or other evidence
+// changes the displayed verdict. An empty class means no judgment.
+type sampleJudgments struct {
+	Heuristics string
+	ML         string
+	LLM        string
+}
+
+func recordedJudgments(opinions map[string]store.Opinion) *sampleJudgments {
+	read := func(key string) string {
+		op := opinions[key]
+		if _, ok := classificationClass(op.Class); ok && op.Outcome == "ok" {
+			return op.Class
+		}
+		return ""
+	}
+	return &sampleJudgments{Heuristics: read("floor"), ML: read("ml"), LLM: read("llm")}
+}
+
+type judge struct {
+	Code  string
+	Name  string
+	Class string
+}
+
+func (j *sampleJudgments) board(drift *driftRecord) []judge {
+	if j == nil {
+		return nil // older cached result without individual judgments
+	}
+	var rules, llm string
+	if drift != nil {
+		rules, llm = drift.Heuristic.Class, drift.LLM.Class
+	}
+	return []judge{
+		{"H", "Heuristics", j.Heuristics},
+		{"M", "Machine learning", j.ML},
+		{"L", "LLM", j.LLM},
+		{"D", "Drift Heuristics", rules},
+		{"DL", "Drift LLM", llm},
+	}
+}
 
 // verdictTTL bounds how stale the verdict on a cached page may be. The page
 // itself is cached far longer (hopperCacheTTL), but its verdict rests on
@@ -57,7 +100,8 @@ func currentVerdict(ctx context.Context, sha string, res *storedResult, reqLogge
 		reqLogger.Warn("verdict check failed; serving the cached verdict", "error", err)
 		return
 	}
-	if key == res.VerdictKey {
+	// Rebuild pre-board cache entries once, even if the final verdict held.
+	if key == res.VerdictKey && res.Judgments != nil {
 		return
 	}
 	if _, busy := refreshInFlight.LoadOrStore(sha, struct{}{}); busy {

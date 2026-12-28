@@ -206,8 +206,10 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         /* A long version gives way before the codes do; past five or so they are
            cut short, and the title has them all. */
         .sighted { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+        .drift-marks { display: inline-flex; align-items: center; flex: none; gap: 3px; font-size: 13px; line-height: 1; color: var(--hostile); }
+        .row-hash:has(.drift-marks) { align-items: center; gap: 5px; }
         .row-hashes { grid-area: h; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-        .row-hash { min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+        .row-hash { min-width: 0; max-width: 100%; display: flex; align-items: baseline; gap: 10px; }
         .file-sha { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-light); font-family: var(--mono); font-size: 9px; font-weight: 400; line-height: 13px; text-align: left; overflow-wrap: anywhere; }
         button.file-sha { cursor: copy; }
         .file-sha:hover { color: var(--ink); }
@@ -321,6 +323,11 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
        confirmed verdict (green check), else sighted by an external feed. Each
        says what it is in its title. */ -}}
 {{define "rowmark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted" .}}{{end}}{{end}}
+{{- /* Drift is independent of the status mark. Keep both calls when they agree. */ -}}
+{{define "driftmarks"}}{{if or .Heuristic .LLM}}<span class="drift-marks">
+    {{- if .Heuristic}}<svg role="img" aria-label="Drift Heuristics rated this file hostile" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><title>Drift Heuristics rated this file hostile</title><path d="M8 14V2m-5 5 5-5 5 5"/></svg>{{end -}}
+    {{- if .LLM}}<span role="img" aria-label="Drift LLM rated this file hostile" title="Drift LLM rated this file hostile">🔮</span>{{end -}}
+</span>{{end}}{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}
@@ -342,7 +349,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
        release's several each lead to their own page. */ -}}
 {{define "rowhashes"}}
                         <span class="row-hashes">
-                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
+                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{template "driftmarks" $a.DriftMarks}}{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
                             {{- else}}<span class="row-hash"><button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{with .Users}}<span class="installs">{{.}} installs</span>{{end}}</span>
                             {{- end -}}
                         </span>
@@ -358,7 +365,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "listrow"}}
                     <li class="row{{if .Fresh}} is-fresh{{end}}">
                         <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
-                        <span class="row-name">{{template "rowname" .}}</span>
+                        <span class="row-name">{{template "rowname" .}}{{if not .Artifacts}}{{template "driftmarks" .DriftMarks}}{{end}}</span>
                         <span class="row-side"><span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span><span class="row-eco">{{template "rowbadge" .}}</span></span>
                         {{- template "rowhashes" .}}
                     </li>
