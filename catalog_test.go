@@ -71,6 +71,8 @@ func newTestStore(t *testing.T) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(readPool.Close)
+	hopperReadPool.Store(readPool)
+	t.Cleanup(func() { hopperReadPool.Store(nil) })
 	hopperStore.Store(reader)
 	t.Cleanup(func() { hopperStore.Store(nil) })
 	return writer
@@ -168,6 +170,40 @@ func evilResult() (pkg, script string, files []map[string]any, reports []string)
 		},
 	}
 	return pkg, script, files, reports
+}
+
+func TestDriftTargetByExactBaseline(t *testing.T) {
+	w := newTestStore(t)
+	previous := driftTargetsCache
+	driftTargetsCache = openNullCache[driftTargets]("test drift targets")
+	t.Cleanup(func() {
+		if err := driftTargetsCache.Close(); err != nil {
+			t.Errorf("close test drift targets cache: %v", err)
+		}
+		driftTargetsCache = previous
+	})
+	const name = "pkg:npm/evil"
+	target, _, files, reports := evilResult()
+	if _, err := w.Ingest(t.Context(), []store.Arrival{{
+		SHA256: digest("package bytes"), Name: name, Version: "4.2.12",
+		Size: 4000, Path: "npm/evil-4.2.12.tgz", Source: "forager", Feed: "npmjs.org",
+	}}, store.QueueNew); err != nil {
+		t.Fatal(err)
+	}
+	base := hexDigest("previous build")
+	files[0]["drift_heuristic"] = map[string]any{"base": base, "class": "benign"}
+	fileResult(t, w, files, reports)
+	if got := lookupDriftTarget(t.Context(), base, name, logger); got == nil || got.SHA256 != target || got.Version != "4.2.12" {
+		t.Fatalf("comparison for the baseline: %+v", got)
+	}
+	for _, sha := range []string{target, hexDigest("other build of the same release")} {
+		if got := lookupDriftTarget(t.Context(), sha, name, logger); got != nil {
+			t.Errorf("unexpected comparison for %s: %+v", sha, got)
+		}
+	}
+	if got := lookupDriftTarget(t.Context(), base, "pkg:npm/unrelated", logger); got != nil {
+		t.Errorf("unrelated package inherited comparison: %+v", got)
+	}
 }
 
 func TestCatalogResult(t *testing.T) {

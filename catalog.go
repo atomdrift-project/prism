@@ -37,6 +37,8 @@ var (
 	// connectHopperWithRetry may publish it from a background goroutine after
 	// a failed first connect; readers take one snapshot with Load.
 	hopperStore atomic.Pointer[store.Store]
+	// The store's existing read-only pool for the reverse Drift lookup.
+	hopperReadPool atomic.Pointer[pgxpool.Pool]
 	// hopperSchema is the schema the store reads (--schema).
 	hopperSchema = defaultHopperSchema
 )
@@ -88,6 +90,40 @@ func openHopperStore(ctx context.Context, dsn, schema string) (*store.Store, *pg
 		return nil, nil, err
 	}
 	return st, pool, nil
+}
+
+// Limit the reverse lookup to this package via samples_name. Prefer the
+// heuristic's base over the LLM's, as recordedDrift does on the target page.
+// The newest comparison wins if multiple releases used the same baseline.
+func catalogDriftTargets(ctx context.Context, pool *pgxpool.Pool, name string) (driftTargets, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT d.base, encode(s.sha256, 'hex'), s.version
+		FROM samples s
+		JOIN LATERAL (
+			SELECT v.summary->>'base' AS base, v.formed_at
+			FROM verdicts v JOIN scanners sc ON sc.id = v.scanner_id
+			WHERE v.sample_id = s.id AND sc.name IN ('drift_heuristic', 'drift_llm')
+				AND v.outcome = 'ok' AND v.class IS NOT NULL AND v.summary->>'base' IS NOT NULL
+			ORDER BY sc.name LIMIT 1
+		) d ON true
+		WHERE s.name_id = (SELECT id FROM names WHERE name = $1) AND s.version <> ''
+		ORDER BY d.formed_at DESC, s.id DESC`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	targets := make(driftTargets)
+	for rows.Next() {
+		var base string
+		var target driftTarget
+		if err := rows.Scan(&base, &target.SHA256, &target.Version); err != nil {
+			return nil, err
+		}
+		if validSHA256(base) && base != target.SHA256 && targets[base] == nil {
+			targets[base] = &target
+		}
+	}
+	return targets, rows.Err()
 }
 
 // maxMemberStubs bounds the members an archive's page lists. Each is a stub

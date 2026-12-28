@@ -10,6 +10,28 @@ import (
 	"github.com/atomdrift-project/hopper/store"
 )
 
+func TestDriftBaselineLink(t *testing.T) {
+	tmpl := resultTemplateForTest(t)
+	data := fileViewData()
+	target := hexDigest("new release")
+	for _, linked := range []bool{false, true} {
+		if linked {
+			data.DriftTarget = &driftTarget{SHA256: target, Version: "4.2.12"}
+		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			t.Fatal(err)
+		}
+		page := buf.String()
+		if strings.Contains(page, `href="/`+target+`?tab=drift"`) != linked || strings.Contains(page, "Baseline for 4.2.12") != linked {
+			t.Errorf("expected baseline link present=%t", linked)
+		}
+		if strings.Contains(page, `class="detail-tabs"`) {
+			t.Error("serving as a baseline should not add a Drift tab")
+		}
+	}
+}
+
 func TestDriftRecordedComparison(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	opinions := map[string]store.Opinion{

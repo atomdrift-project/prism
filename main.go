@@ -115,6 +115,7 @@ var (
 	reportCache        *fido.TieredCache[string, cachedReport]
 	parentArchiveCache *fido.TieredCache[string, cachedParents]
 	siblingsCache      *fido.TieredCache[string, cachedSiblings]
+	driftTargetsCache  *fido.TieredCache[string, driftTargets]
 	membersCache       *fido.TieredCache[string, cachedMembers]
 	logger             *slog.Logger
 	publicMode         bool   // true when --public flag is set; changes branding and shows data-sharing notice
@@ -716,6 +717,7 @@ type resultData struct {
 	PendingStarted int64
 	HasDrift       bool
 	Drift          *driftView
+	DriftTarget    *driftTarget
 	Judges         []judge
 	SHA256JSON     template.JS
 	SHA256Short    string
@@ -2455,6 +2457,7 @@ func main() {
 	// siblingsCache is memory-only for the same reason: one indexed lookup on
 	// samples_release rebuilds it, and toggling between artifacts hits memory.
 	siblingsCache = openNullCache[cachedSiblings]("purl-siblings cache")
+	driftTargetsCache = openNullCache[driftTargets]("drift targets cache")
 	// feedStaleCache is always memory-only (like feedCache) — even under
 	// --no-cache, the in-memory tier is what backs the degraded-mode fallback,
 	// and it holds only last-known-good feed snapshots that are cheap to rebuild.
@@ -2563,6 +2566,7 @@ func main() {
 			)
 			go connectHopperWithRetry(ctx)
 		} else {
+			hopperReadPool.Store(pool)
 			hopperStore.Store(st)
 			logger.Info("hopper connected", "hopper_db_host", hopperDSNHost(dbDSN), "schema", hopperSchema)
 			if err := obspgx.PoolStats("prism", pool); err != nil {
@@ -2652,6 +2656,11 @@ func main() {
 		if siblingsCache != nil {
 			if err := siblingsCache.Close(); err != nil {
 				logger.Error("failed to close fido purl-siblings cache", "error", err)
+			}
+		}
+		if driftTargetsCache != nil {
+			if err := driftTargetsCache.Close(); err != nil {
+				logger.Error("failed to close drift targets cache", "error", err)
 			}
 		}
 		if membersCache != nil {
@@ -6496,6 +6505,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 			parentsDur = time.Since(parentsStart)
 		}
 		if res.PURLBase != "" && res.Version != "" {
+			data.DriftTarget = lookupDriftTarget(ctx, sha, res.PURLBase, reqLogger)
 			siblings := lookupReleaseSiblings(ctx, res.PURLBase, res.Version, reqLogger)
 			data.ReleaseFiles, data.ReleaseFilesHidden, data.ReleaseFilesURL = selectReleaseFiles(
 				siblings, sha, res.Filename, data.RiskLevel, res.PURLBase, res.Version,
@@ -7898,6 +7908,7 @@ func connectHopperWithRetry(ctx context.Context) {
 			if err := obspgx.PoolStats("prism", pool); err != nil {
 				logger.Warn("pool stats registration", "error", err)
 			}
+			hopperReadPool.Store(pool)
 			logger.Info("hopper reconnected",
 				"hopper_db_host", host,
 				"attempt", attempt,

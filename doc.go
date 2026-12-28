@@ -19,6 +19,7 @@
 //   - reportCache        cachedReport (per-SHA AI report)
 //   - claimsCache        []hopper.Sighting (per-SHA ledger claims)
 //   - parentArchiveCache cachedParents (per-SHA "found in N archives" list)
+//   - driftTargetsCache  driftTargets (per-package links from baseline to comparison)
 //
 // Use TieredCache.Fetch / FetchTTL with a loader closure. Fido's Fetch
 // has built-in singleflight: 100 concurrent calls for the same key share

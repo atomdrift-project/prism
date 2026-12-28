@@ -491,6 +491,7 @@
                     <div class="id-line"><span class="k">SHA-256</span><span class="v">{{.SHA256}}</span></div>
                     {{if .ShowFilename}}<div class="id-line"><span class="k">File</span><span class="v">{{.Filename}}</span></div>{{end}}
                     {{if .SourceURL}}<div class="id-line"><span class="k">URL</span><a class="v" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer">{{.SourceURL}}</a></div>{{end}}
+                    {{with .DriftTarget}}<div class="id-line"><span class="k">Drift</span><a class="v" href="/{{.SHA256}}?tab=drift" title="View the comparison with {{.Version}}">Baseline for {{.Version}} <span aria-hidden="true">→</span></a></div>{{end}}
                     {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
                     {{if or .DetectedBy .MoreSources}}
                     <div class="id-line references">

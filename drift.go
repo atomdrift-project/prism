@@ -5,9 +5,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/atomdrift-project/hopper/store"
 )
@@ -75,6 +77,43 @@ func recordedDrift(opinions map[string]store.Opinion) *driftRecord {
 		llm = driftOpinion{}
 	}
 	return &driftRecord{Baseline: comparison.Base, Ruleset: comparison.Ruleset, Heuristic: rules, LLM: llm}
+}
+
+type driftTarget struct {
+	SHA256  string
+	Version string
+}
+
+// Key by the exact baseline bytes, since one version can have many builds.
+type driftTargets map[string]*driftTarget
+
+func lookupDriftTarget(ctx context.Context, sha, purl string, log *slog.Logger) *driftTarget {
+	pool := hopperReadPool.Load()
+	if pool == nil || driftTargetsCache == nil || purl == "" {
+		return nil
+	}
+	name := store.NameOf(purl)
+	targets, err := driftTargetsCache.FetchTTL(ctx, name, verdictTTL, func(ctx context.Context) (driftTargets, error) {
+		if err := dbBreaker.allowBestEffort(); err != nil {
+			recordDep(ctx, "hopper-db", "drift-targets", "rejected", time.Time{})
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, parentLookupTimeout)
+		defer cancel()
+		start := time.Now()
+		found, err := catalogDriftTargets(ctx, pool, name)
+		if err != nil {
+			recordDep(ctx, "hopper-db", "drift-targets", "error", start)
+			return nil, err
+		}
+		recordDep(ctx, "hopper-db", "drift-targets", "ok", start)
+		return found, nil
+	})
+	if err != nil {
+		log.Debug("drift comparison lookup failed", "purl", name, "error", err)
+		return nil
+	}
+	return targets[sha]
 }
 
 type driftView struct {
