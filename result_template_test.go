@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/atomdrift-project/hopper"
 )
 
 // resultTemplateForTest parses the result template with the same funcs
@@ -135,8 +137,8 @@ func TestResultJudgeBoard(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := buf.String()
-		if strings.Count(page, `class="judge`) != 6 { // the board and its five boxes
-			t.Fatalf("%s: expected a single board with five judges", tab)
+		if strings.Count(page, `class="judge`) != 7 { // the board and its six boxes
+			t.Fatalf("%s: expected a single board with six judges", tab)
 		}
 		for _, want := range []string{
 			`aria-label="Heuristics · suspicious">H</span>`,
@@ -144,6 +146,7 @@ func TestResultJudgeBoard(t *testing.T) {
 			`class="judge" role="img" tabindex="0" aria-label="LLM · no judgment">L</span>`,
 			`aria-label="Drift Heuristics · hostile">D</span>`,
 			`aria-label="Drift LLM · suspicious">DL</span>`,
+			`class="judge" role="img" tabindex="0" aria-label="Triage · no judgment">T</span>`,
 		} {
 			var found bool
 			_, page, found = strings.Cut(page, want)
@@ -156,6 +159,23 @@ func TestResultJudgeBoard(t *testing.T) {
 	data = prepareResultData(res.Filename, sha, &res)
 	if data.HasDrift || data.Judges[3].Class != "" || data.Judges[4].Class != "" {
 		t.Error("a self-comparison must leave both Drift judges gray")
+	}
+
+	for _, tc := range []struct{ label, class string }{
+		{hopper.ReviewBad, "hostile"},
+		{hopper.ReviewGood, "benign"},
+		{hopper.ReviewDualUse, "dual-use"},
+	} {
+		res.Reviewed = &hopper.LookupReview{Label: tc.label, Source: "cyclotron:near-miss-24h"}
+		data = prepareResultData(res.Filename, sha, &res)
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`class="judge %s" role="img" tabindex="0" aria-label="Triage · %s · cyclotron:near-miss-24h">T</span>`, tc.class, tc.class)
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("review %s: missing %s", tc.label, want)
+		}
 	}
 }
 

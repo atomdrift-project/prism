@@ -9160,7 +9160,7 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	}
 	data := resultData{
 		HasDrift:     drift != nil,
-		Judges:       res.Judgments.board(drift),
+		Judges:       res.Judgments.board(drift, res.Reviewed),
 		Filename:     html.EscapeString(filename),
 		SHA256:       sha256Hex,
 		SHA256Short:  sha256Hex[:12] + "...",

@@ -31,12 +31,34 @@ func recordedJudgments(opinions map[string]store.Opinion) *sampleJudgments {
 }
 
 type judge struct {
-	Code  string
-	Name  string
-	Class string
+	Code   string
+	Name   string
+	Class  string
+	Source string
 }
 
-func (j *sampleJudgments) board(drift *driftRecord) []judge {
+// Only a review that settled the verdict counts as triage. A pool label
+// or a scanner's verdict alone leaves the box empty.
+func triageJudge(review *hopper.LookupReview) judge {
+	t := judge{Code: "T", Name: "Triage"}
+	if review == nil {
+		return t
+	}
+	switch review.Label {
+	case hopper.ReviewGood:
+		t.Class = "benign"
+	case hopper.ReviewBad:
+		t.Class = "hostile"
+	case hopper.ReviewDualUse:
+		t.Class = "dual-use"
+	default:
+		return t
+	}
+	t.Source = review.Source
+	return t
+}
+
+func (j *sampleJudgments) board(drift *driftRecord, review *hopper.LookupReview) []judge {
 	if j == nil {
 		return nil // older cached result without individual judgments
 	}
@@ -45,11 +67,12 @@ func (j *sampleJudgments) board(drift *driftRecord) []judge {
 		rules, llm = drift.Heuristic.Class, drift.LLM.Class
 	}
 	return []judge{
-		{"H", "Heuristics", j.Heuristics},
-		{"M", "Machine learning", j.ML},
-		{"L", "LLM", j.LLM},
-		{"D", "Drift Heuristics", rules},
-		{"DL", "Drift LLM", llm},
+		{Code: "H", Name: "Heuristics", Class: j.Heuristics},
+		{Code: "M", Name: "Machine learning", Class: j.ML},
+		{Code: "L", Name: "LLM", Class: j.LLM},
+		{Code: "D", Name: "Drift Heuristics", Class: rules},
+		{Code: "DL", Name: "Drift LLM", Class: llm},
+		triageJudge(review),
 	}
 }
 
