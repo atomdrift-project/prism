@@ -539,8 +539,8 @@ func TestStaticPages(t *testing.T) {
 	aboutTemplate = parseForTest(t, "about.html").Funcs(template.FuncMap{"isPublic": func() bool { return true }})
 	donateURL, sponsorURL = "https://example.test/donate", "https://example.test/sponsor"
 	about = get("/about")
-	if !strings.Contains(about, "<h1>About OpenHash</h1>") || !strings.Contains(about, `href="https://atomdrift.org/mission/"`) {
-		t.Error("public about page missing OpenHash heading or mission link")
+	if !strings.Contains(about, "<h1>About OpenHash</h1>") || !strings.Contains(about, `<a href="https://atomdrift.org/">Atomdrift Project</a>`) {
+		t.Error("public about page missing OpenHash heading or Atomdrift Project homepage link")
 	}
 	if !strings.Contains(about, "Our request logs expire within a week.") {
 		t.Error("public about page missing request log retention")

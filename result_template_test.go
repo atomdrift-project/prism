@@ -65,7 +65,10 @@ func TestResultTemplateParses(t *testing.T) {
 		// confidence, the summary line renders, the download link is gated on size.
 		{
 			name: "archive_with_children", data: archiveData(),
-			want: []string{`class="verdict hostile"`, "87%", "No evidence locations"},
+			want: []string{
+				`class="verdict hostile"`, "87%", "No evidence locations",
+				`Powered by <a href="https://atomdrift.org/scan/">Atomdrift Scan</a>`,
+			},
 		},
 		// Per-line context: a region titled by its strongest finding, the matched
 		// line lit whole with its descriptions in the title, and the badge.
