@@ -1,4 +1,4 @@
-.PHONY: build lint run dev dev-watch test integration clean deploy help install-precommit
+.PHONY: build lint run dev dev-watch test integration clean deploy rollout help install-precommit
 
 help:
 	@echo "Available targets:"
@@ -11,6 +11,7 @@ help:
 	@echo "  make clean                  Clean build artifacts"
 	@echo "  make deploy                 git pull + native rollout (Bastille or systemd + Cloudflare)"
 	@echo "                              PRISM_TUNNEL=none skips cloudflared setup (systemd only)"
+	@echo "  make rollout                SSH to bilbo and run git pull && make deploy in ~/prism"
 	@echo "  make install-precommit      Install the pre-commit hook (test + lint + no go.mod overrides)"
 	@echo ""
 
@@ -18,6 +19,8 @@ GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 
 BUILD ?= build
 RUN ?= prism
+ROLLOUT_HOST ?= bilbo
+ROLLOUT_DIR ?= ~/prism
 
 deploy: export MAKEFLAGS :=
 deploy:
@@ -27,6 +30,9 @@ deploy:
 		Linux) ./hacks/rollout-systemd.sh ;; \
 		*) echo "error: deploy supports FreeBSD/Bastille and Linux/systemd"; exit 1 ;; \
 	esac
+
+rollout:
+	ssh $(ROLLOUT_HOST) 'cd $(ROLLOUT_DIR) && git pull && gmake deploy'
 
 build:
 	CGO_ENABLED=0 go build -o prism -ldflags="-s -w -X main.buildCommit=$(GIT_COMMIT)" .

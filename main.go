@@ -117,6 +117,7 @@ var (
 	siblingsCache      *fido.TieredCache[string, cachedSiblings]
 	driftTargetsCache  *fido.TieredCache[string, driftTargets]
 	membersCache       *fido.TieredCache[string, cachedMembers]
+	downloadCache      *fileDownloadCache
 	logger             *slog.Logger
 	publicMode         bool   // true when --public flag is set; changes branding and shows data-sharing notice
 	hopperDBDSN        string // saved for background reconnect after startup failure; never contains user input
@@ -2319,11 +2320,21 @@ func main() {
 	// double-dash forms are both accepted (flag package treats `--foo` as
 	// `-foo`), with `-flag=value` and `-flag value` both supported.
 	var noCache bool
+	var downloadCacheGB int
 	var dbDSN string
 	var listenAddr string
 	var port string
 	cli := flag.NewFlagSet("prism", flag.ExitOnError)
 	cli.BoolVar(&noCache, "no-cache", false, "disable persistent caching (in-memory only)")
+	downloadCacheGBDefault := defaultDownloadCacheGB
+	if envGB := strings.TrimSpace(os.Getenv("DOWNLOAD_CACHE_MAX_GB")); envGB != "" {
+		if n, err := strconv.Atoi(envGB); err == nil && n >= 0 {
+			downloadCacheGBDefault = n
+		} else {
+			logger.Warn("invalid DOWNLOAD_CACHE_MAX_GB; using default", "value", envGB, "default_gb", defaultDownloadCacheGB)
+		}
+	}
+	cli.IntVar(&downloadCacheGB, "download-cache-gb", downloadCacheGBDefault, "max on-disk download cache size in GB (overrides DOWNLOAD_CACHE_MAX_GB; 0 disables)")
 	cli.BoolVar(&publicMode, "public", false, "public-deployment mode: OpenHash branding and Secure cookies")
 	cli.BoolVar(&uploadEnabled, "uploads", uploadEnabled, "enable browser uploads via POST /upload (also reads PRISM_UPLOADS env, set to 1/true to enable)")
 	cli.StringVar(&dbDSN, "db", "", "hopper postgres DSN (overrides HOPPER_DSN / FALLOUT_DB env)")
@@ -2447,6 +2458,17 @@ func main() {
 		// One key: the masthead counter's watermark, so a restart resumes
 		// counting from it instead of waiting on a full table count.
 		statsCache = openLocalFSCache[indexWatermark]("prism-stats", cacheDir, "index stats cache")
+		if downloadCacheGB > 0 {
+			dlDir := filepath.Join(cacheDir, "downloads")
+			dc, err := newFileDownloadCache(dlDir, int64(downloadCacheGB)*bytesPerGB, logger)
+			if err != nil {
+				logger.Warn("failed to initialize download cache; downloads will stream from hopper",
+					"dir", dlDir, "error", err)
+			} else {
+				downloadCache = dc
+				logger.Info("initialized download cache", "dir", dlDir, "max_gb", downloadCacheGB)
+			}
+		}
 	}
 	// verdictCache is always memory-only: a key is one lookup to rebuild, and
 	// one kept across a restart could only be staler.
@@ -2672,6 +2694,9 @@ func main() {
 			if err := statsCache.Close(); err != nil {
 				logger.Error("failed to close fido index stats cache", "error", err)
 			}
+		}
+		if downloadCache != nil {
+			downloadCache.Close()
 		}
 
 		// Flush OTel exporters last so the shutdown logs/spans go out.
@@ -7579,26 +7604,25 @@ func authorizeHopper(req *http.Request) {
 	hopper.Authorize(req)
 }
 
-// fetchHopperFile performs GET /v1/files/{sha} with a patient, Retry-After
+// doHopperFileFetch performs GET /v1/files/{sha} with a patient, Retry-After
 // aware retry loop. On success it returns the live response and a cancel func
 // the caller MUST defer — it keeps the streaming context alive, so cancelling
-// early would truncate the body. On failure it writes the appropriate status to
-// w and returns (nil, nil); the caller simply returns.
-func fetchHopperFile(w http.ResponseWriter, r *http.Request, sha string, dlStart time.Time, reqLogger *slog.Logger) (*http.Response, context.CancelFunc) {
+// early would truncate the body. On failure it returns a *downloadFetchError
+// describing the HTTP error to surface to the client.
+func doHopperFileFetch(ctx context.Context, sha string, dlStart time.Time, reqLogger *slog.Logger) (*http.Response, context.CancelFunc, *downloadFetchError) {
 	for attempt := 1; ; attempt++ {
 		// Bound the wait for hopper to *start* responding without capping the
 		// stream: the AfterFunc cancels this attempt only if no response has
 		// arrived in time. On a kept response we stop the timer and let the body
 		// flow under the client's longer timeout, so a multi-GB file isn't
 		// truncated at downloadAttemptTimeout.
-		attemptCtx, cancel := context.WithCancel(r.Context())
+		attemptCtx, cancel := context.WithCancel(ctx)
 		timer := time.AfterFunc(downloadAttemptTimeout, cancel)
 		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, hopperFileURL(sha), http.NoBody)
 		if err != nil {
 			timer.Stop()
 			cancel()
-			http.Error(w, "failed to prepare download", http.StatusInternalServerError)
-			return nil, nil
+			return nil, nil, &downloadFetchError{status: http.StatusInternalServerError, msg: "failed to prepare download"}
 		}
 		authorizeHopper(req)
 		resp, err := hopperClient.Do(req)
@@ -7608,19 +7632,18 @@ func fetchHopperFile(w http.ResponseWriter, r *http.Request, sha string, dlStart
 			// A fired attempt timer (or a parent cancel) surfaces here as a context
 			// error; either way the attempt failed, so trip the breaker and retry.
 			apiBreaker.failure()
-			recordDep(r.Context(), "hopper-api", "download", "error", dlStart)
-			if attempt <= len(downloadBackoff) && sleepCtx(r.Context(), downloadBackoff[attempt-1]) {
+			recordDep(ctx, "hopper-api", "download", "error", dlStart)
+			if attempt <= len(downloadBackoff) && sleepCtx(ctx, downloadBackoff[attempt-1]) {
 				reqLogger.Warn("hopper download attempt failed; retrying",
 					"attempt", attempt, "error", err, "backoff", downloadBackoff[attempt-1])
 				continue
 			}
 			status, msg := http.StatusBadGateway, "download unavailable"
-			if errors.Is(err, context.DeadlineExceeded) && r.Context().Err() == nil {
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				status, msg = http.StatusGatewayTimeout, "download timed out; try again"
 			}
 			reqLogger.Warn("hopper download request failed", "error", err, "hopper_api_addr", hopperAPIAddr)
-			http.Error(w, msg, status)
-			return nil, nil
+			return nil, nil, &downloadFetchError{status: status, msg: msg}
 		}
 		// 503 is hopper backpressure (warming up, extraction slots momentarily
 		// full, or a transient I/O blip), not a fault — it carries a Retry-After
@@ -7633,20 +7656,149 @@ func fetchHopperFile(w http.ResponseWriter, r *http.Request, sha string, dlStart
 			wait := min(parseRetryAfter(resp.Header.Get("Retry-After"), downloadBackoff[idx]), downloadMaxRetryWait)
 			drainClose(resp.Body, reqLogger)
 			cancel()
-			recordDep(r.Context(), "hopper-api", "download", "rejected", dlStart)
-			if attempt <= len(downloadBackoff) && sleepCtx(r.Context(), wait) {
+			recordDep(ctx, "hopper-api", "download", "rejected", dlStart)
+			if attempt <= len(downloadBackoff) && sleepCtx(ctx, wait) {
 				reqLogger.Warn("hopper download unavailable; retrying", "attempt", attempt, "retry_after", wait)
 				continue
 			}
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
-			http.Error(w, "download temporarily unavailable; try again shortly", http.StatusServiceUnavailable)
-			return nil, nil
+			return nil, nil, &downloadFetchError{
+				status:     http.StatusServiceUnavailable,
+				msg:        "download temporarily unavailable; try again shortly",
+				retryAfter: strconv.Itoa(retryAfterSeconds(wait)),
+			}
 		}
 		// A response we'll act on (200 or a terminal status). Stop the response
 		// timer; if the caller streams the body it's bounded by the client timeout.
 		timer.Stop()
-		return resp, cancel
+		return resp, cancel, nil
 	}
+}
+
+func writeDownloadFetchError(w http.ResponseWriter, ferr *downloadFetchError) {
+	if ferr.retryAfter != "" {
+		w.Header().Set("Retry-After", ferr.retryAfter)
+	}
+	http.Error(w, ferr.msg, ferr.status)
+}
+
+// fetchHopperFile performs GET /v1/files/{sha} with a patient, Retry-After
+// aware retry loop. On failure it writes the appropriate status to w and
+// returns (nil, nil); the caller simply returns.
+func fetchHopperFile(w http.ResponseWriter, r *http.Request, sha string, dlStart time.Time, reqLogger *slog.Logger) (*http.Response, context.CancelFunc) {
+	resp, cancel, ferr := doHopperFileFetch(r.Context(), sha, dlStart, reqLogger)
+	if ferr != nil {
+		writeDownloadFetchError(w, ferr)
+		return nil, nil
+	}
+	return resp, cancel
+}
+
+func hopperDownloadStatusError(status int, reqLogger *slog.Logger) *downloadFetchError {
+	switch status {
+	case http.StatusNotFound:
+		return &downloadFetchError{status: http.StatusNotFound, msg: "not found"}
+	case http.StatusGone:
+		// hopper has the DB row but the bytes were deleted from disk — permanent.
+		return &downloadFetchError{status: http.StatusGone, msg: "this file is no longer available"}
+	case http.StatusBadRequest:
+		return &downloadFetchError{status: http.StatusBadRequest, msg: "invalid sha256"}
+	case http.StatusRequestEntityTooLarge:
+		return &downloadFetchError{
+			status: http.StatusRequestEntityTooLarge,
+			msg:    "file is too large to download from the browser; use Atomdrift Scan at https://atomdrift.org/scan/",
+		}
+	case http.StatusUnsupportedMediaType:
+		return &downloadFetchError{status: http.StatusUnsupportedMediaType, msg: "this archive type can't be served for download"}
+	case http.StatusUnprocessableEntity:
+		// Encrypted, corrupt, or otherwise unextractable archive member — permanent.
+		return &downloadFetchError{status: http.StatusUnprocessableEntity, msg: "this file could not be extracted for download"}
+	default:
+		reqLogger.Warn("hopper download returned unexpected status", "status", status)
+		return &downloadFetchError{status: http.StatusBadGateway, msg: "download unavailable"}
+	}
+}
+
+// fetchHopperToWriter downloads sha from hopper into dst, enforcing the
+// circuit breaker, retry loop, status mapping, and maxDownloadSize cap.
+func fetchHopperToWriter(ctx context.Context, sha string, dst io.Writer, reqLogger *slog.Logger) error {
+	if err := apiBreaker.allow(); err != nil {
+		recordDep(ctx, "hopper-api", "download", "rejected", time.Time{})
+		reqLogger.Warn("hopper download skipped", "error", err)
+		return &downloadFetchError{
+			status:     http.StatusServiceUnavailable,
+			msg:        "download temporarily unavailable",
+			retryAfter: "10",
+		}
+	}
+	dlStart := time.Now()
+	resp, streamCancel, ferr := doHopperFileFetch(ctx, sha, dlStart, reqLogger)
+	if ferr != nil {
+		return ferr
+	}
+	defer streamCancel()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			reqLogger.Debug("hopper download body close failed", "error", err)
+		}
+	}()
+
+	if resp.StatusCode >= http.StatusInternalServerError {
+		apiBreaker.failure()
+		recordDep(ctx, "hopper-api", "download", "error", dlStart)
+	} else {
+		apiBreaker.success()
+		recordDep(ctx, "hopper-api", "download", "ok", dlStart)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return hopperDownloadStatusError(resp.StatusCode, reqLogger)
+	}
+
+	contentLength := resp.Header.Get("Content-Length")
+	size, err := strconv.ParseInt(contentLength, 10, 64)
+	if err != nil || size < 0 {
+		reqLogger.Warn("hopper download missing Content-Length", "value", contentLength)
+		return &downloadFetchError{status: http.StatusBadGateway, msg: "download unavailable"}
+	}
+	if size > maxDownloadSize {
+		reqLogger.Info("download rejected: file too large", "size_bytes", size, "max_bytes", maxDownloadSize)
+		return &downloadFetchError{
+			status: http.StatusRequestEntityTooLarge,
+			msg:    "file exceeds the 400 MB browser download limit; use Atomdrift Scan at https://atomdrift.org/scan/",
+		}
+	}
+
+	n, err := io.Copy(dst, io.LimitReader(resp.Body, maxDownloadSize+1))
+	if err != nil {
+		return err
+	}
+	if n > maxDownloadSize {
+		reqLogger.Warn("hopper download exceeded maxDownloadSize", "bytes", n, "max_bytes", maxDownloadSize)
+		return &downloadFetchError{
+			status: http.StatusRequestEntityTooLarge,
+			msg:    "file exceeds the 400 MB browser download limit; use Atomdrift Scan at https://atomdrift.org/scan/",
+		}
+	}
+	if n != size {
+		reqLogger.Warn("hopper download truncated", "got_bytes", n, "expected_bytes", size)
+		return &downloadFetchError{status: http.StatusBadGateway, msg: "download unavailable"}
+	}
+	return nil
+}
+
+func serveCachedDownload(w http.ResponseWriter, r *http.Request, f *os.File, info os.FileInfo, filename string, reqLogger *slog.Logger) {
+	if info.Size() > maxDownloadSize {
+		reqLogger.Info("download rejected: file too large", "size_bytes", info.Size(), "max_bytes", maxDownloadSize)
+		http.Error(w, "file exceeds the 400 MB browser download limit; use Atomdrift Scan at https://atomdrift.org/scan/", http.StatusRequestEntityTooLarge)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+		"filename": filename,
+	}))
+	// Passing zero modtime keeps mtime purely an internal LRU clock while
+	// preserving Content-Length, Range/resume, HEAD, and sendfile(2).
+	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
 func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
@@ -7668,7 +7820,7 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 		return
 	}
 
-	if !hopperAPIAvailable() {
+	if !hopperAPIAvailable() && !downloadCache.has(sha) {
 		reqLogger.Info("download rejected: hopper-api unavailable")
 		w.Header().Set("Retry-After", "15")
 		http.Error(w, "download temporarily unavailable", http.StatusServiceUnavailable)
@@ -7699,6 +7851,7 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 	}
 
 	if id := takedowns.notice(sha, res.PURLBase, res.Version); id != "" {
+		downloadCache.remove(sha)
 		reqLogger.Info("download refused: takedown", "notice", id)
 		http.Error(w, "withdrawn after a takedown notice: "+takedownURL(id), http.StatusUnavailableForLegalReasons)
 		return
@@ -7713,6 +7866,48 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 			return
 		}
 		http.Redirect(w, r, "/_/signin?sha="+sha, http.StatusSeeOther)
+		return
+	}
+
+	filename := res.Filename
+	if res.Package != "" {
+		filename = versionedFilename(filename, res.Version)
+	}
+	filename = sanitizeDownloadFilename(filename, sha)
+
+	if downloadCache != nil {
+		f, info, err := downloadCache.fetch(r.Context(), sha, func(fctx context.Context, dst io.Writer) error {
+			return fetchHopperToWriter(fctx, sha, dst, reqLogger)
+		})
+		if err == nil && f != nil {
+			defer func() {
+				if closeErr := f.Close(); closeErr != nil {
+					reqLogger.Debug("close cached download file failed", "error", closeErr)
+				}
+			}()
+			serveCachedDownload(w, r, f, info, filename, reqLogger)
+			return
+		}
+		if err != nil {
+			if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+				w.WriteHeader(statusClientClosedRequest)
+				return
+			}
+			if ferr, ok := errors.AsType[*downloadFetchError](err); ok {
+				writeDownloadFetchError(w, ferr)
+				return
+			}
+			// Disk error or hash mismatch on cache write: log and fall back to
+			// direct streaming if hopper is reachable, so local disk issues
+			// never break downloads.
+			reqLogger.Warn("download cache failed; falling back to direct stream", "error", err)
+		}
+	}
+
+	if !hopperAPIAvailable() {
+		reqLogger.Info("download rejected: hopper-api unavailable")
+		w.Header().Set("Retry-After", "15")
+		http.Error(w, "download temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -7744,25 +7939,7 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		switch resp.StatusCode {
-		case http.StatusNotFound:
-			http.Error(w, "not found", http.StatusNotFound)
-		case http.StatusGone:
-			// hopper has the DB row but the bytes were deleted from disk — permanent.
-			http.Error(w, "this file is no longer available", http.StatusGone)
-		case http.StatusBadRequest:
-			http.Error(w, "invalid sha256", http.StatusBadRequest)
-		case http.StatusRequestEntityTooLarge:
-			http.Error(w, "file is too large to download from the browser; use Atomdrift Scan at https://atomdrift.org/scan/", http.StatusRequestEntityTooLarge)
-		case http.StatusUnsupportedMediaType:
-			http.Error(w, "this archive type can't be served for download", http.StatusUnsupportedMediaType)
-		case http.StatusUnprocessableEntity:
-			// Encrypted, corrupt, or otherwise unextractable archive member — permanent.
-			http.Error(w, "this file could not be extracted for download", http.StatusUnprocessableEntity)
-		default:
-			reqLogger.Warn("hopper download returned unexpected status", "status", resp.StatusCode)
-			http.Error(w, "download unavailable", http.StatusBadGateway)
-		}
+		writeDownloadFetchError(w, hopperDownloadStatusError(resp.StatusCode, reqLogger))
 		return
 	}
 
@@ -7783,11 +7960,6 @@ func serveFileDownload(w http.ResponseWriter, r *http.Request, sha, ip string) {
 		return
 	}
 
-	filename := res.Filename
-	if res.Package != "" {
-		filename = versionedFilename(filename, res.Version)
-	}
-	filename = sanitizeDownloadFilename(filename, sha)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
 		"filename": filename,
