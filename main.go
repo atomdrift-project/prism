@@ -6368,7 +6368,7 @@ func handleLegacyFile(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusMovedPermanently)
 }
 
-func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // the detail handler coordinates cache, pending, and rendering paths
+func handleFile(w http.ResponseWriter, r *http.Request) {
 	requestStart := time.Now()
 	// Normalize once at the boundary so suffix matching, validation, and
 	// every downstream lookup work on the same lowercase form.
@@ -6422,55 +6422,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	lookupSpan.End()
 	lookupDur := time.Since(lookupStart)
 	if err != nil {
-		if pend, ok := errors.AsType[*pendingAnalysisError](err); ok {
-			reqLogger.Debug("rendering pending state", "filename", pend.Filename)
-			renderPending(w, r, sha, pend.Filename, pend.StartedAt)
-			return
-		}
-		// Ingestion ran and gave up. Say so plainly: a 404 here would tell the
-		// user to re-upload, which cannot help until the backends recover.
-		if failed, ok := errors.AsType[*uploadFailedError](err); ok {
-			reqLogger.Warn("rendering upload-failure state", "filename", failed.Filename)
-			renderError(w, r, http.StatusServiceUnavailable, errorData{
-				Title:   "Analysis unavailable",
-				Message: "Received but not analyzed. The fault is ours; uploading again won't help until it is fixed.",
-			})
-			return
-		}
-		// Client disconnected mid-lookup: nothing left to write, and not a
-		// server fault. Record 499 so logs and metrics show the abort without
-		// falsely inflating 5xx or writing an error page into a broken pipe.
-		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
-			reqLogger.Debug("client disconnected during result lookup")
-			w.WriteHeader(statusClientClosedRequest)
-			return
-		}
-		if errors.Is(err, errBreakerOpen) {
-			reqLogger.Warn("result lookup rejected by circuit breaker", "error", err)
-			w.Header().Set("Retry-After", "10")
-			renderError(w, r, http.StatusServiceUnavailable, errorData{
-				Title:   "Temporarily unavailable",
-				Message: "The analysis backend is busy. Try again shortly.",
-			})
-			return
-		}
-		reqLogger.Warn("failed to retrieve or regenerate result",
-			"error", err,
-			"hopper_api_addr", hopperAPIAddr,
-			"hopper_db_host", hopperDSNHost(hopperDBDSN),
-			"hopper_db_connected", hopperStore.Load() != nil,
-		)
-		if strings.Contains(err.Error(), "not found") {
-			renderError(w, r, http.StatusNotFound, errorData{
-				Title:   "Result not found",
-				Message: "No such result, or it expired. Upload the file again.",
-			})
-		} else {
-			renderError(w, r, http.StatusInternalServerError, errorData{
-				Title:   "Result unavailable",
-				Message: "Could not load this result. Try again.",
-			})
-		}
+		renderFileLookupError(w, r, sha, err, reqLogger)
 		return
 	}
 	if uploadFilename != "" {
@@ -6484,8 +6436,17 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	)
 	prepStart := time.Now()
 	data := prepareResultData(res.Filename, sha, &res)
-	if data.HasDrift && r.URL.Query().Get("tab") == "drift" {
-		data.Drift = loadDrift(ctx, &res)
+	if data.HasDrift {
+		if r.URL.Query().Get("tab") == "drift" {
+			view := loadDrift(ctx, &res)
+			if view.hasEvidence() {
+				data.Drift = view
+			} else {
+				data.HasDrift = false
+			}
+		} else if !hasAnalyzedBaseline(ctx, res.Drift.Baseline) {
+			data.HasDrift = false
+		}
 	}
 	if claims, err := claimsCache.FetchTTL(ctx, sha, verdictTTL, func(lctx context.Context) ([]hopper.Sighting, error) {
 		return claimsAbout(lctx, sha, res.PURLBase)
@@ -6511,40 +6472,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 	data.DownloadEnabled = hopperAPIAvailable()
 	data.TakedownURL = takedownURL(takedowns.notice(sha, res.PURLBase, res.Version))
 	prepareDeferredMembers(r, &res, &data)
-	var reportDur, parentsDur time.Duration
-	if hopperStore.Load() != nil {
-		reportStart := time.Now()
-		if cached, ok := latestReport(ctx, sha, reqLogger); ok {
-			data.ReportContent = cached.Content
-			data.ReportProvider = cached.Provider
-			if !cached.CreatedAt.IsZero() {
-				data.ReportCreated = cached.CreatedAt.Format("2 Jan 2006 15:04 UTC")
-			}
-		}
-		reportDur = time.Since(reportStart)
-		// Parent archives: only meaningful on a standalone child view, not
-		// when the user is already looking at the archive itself. Contained
-		// members and mere references render as separate panels.
-		if !data.IsArchive {
-			parentsStart := time.Now()
-			backlinks := lookupParentArchives(ctx, sha, reqLogger)
-			for i := range backlinks {
-				if backlinks[i].containsChild() {
-					data.Parents = append(data.Parents, backlinks[i])
-				} else {
-					data.Referrers = append(data.Referrers, backlinks[i])
-				}
-			}
-			parentsDur = time.Since(parentsStart)
-		}
-		if res.PURLBase != "" && res.Version != "" {
-			data.DriftTarget = lookupDriftTarget(ctx, sha, res.PURLBase, reqLogger)
-			siblings := lookupReleaseSiblings(ctx, res.PURLBase, res.Version, reqLogger)
-			data.ReleaseFiles, data.ReleaseFilesHidden, data.ReleaseFilesURL = selectReleaseFiles(
-				siblings, sha, res.Filename, data.RiskLevel, res.PURLBase, res.Version,
-			)
-		}
-	}
+	reportDur, parentsDur := enrichFileFromHopper(ctx, sha, &res, &data, reqLogger)
 	// For a file extracted from an OS image, name the source image in the headline
 	// — "/bin/ls from netbsd 10.1 (amd64)" — so a thousand "ls" binaries don't all
 	// read the same. Sourced from the already-fetched found-in parent, so no query.
@@ -6593,6 +6521,99 @@ func handleFile(w http.ResponseWriter, r *http.Request) { //nolint:maintidx // t
 		"template_ms", tmplDur.Milliseconds(),
 		"total_ms", totalDur.Milliseconds(),
 	)
+}
+
+func renderFileLookupError(w http.ResponseWriter, r *http.Request, sha string, err error, reqLogger *slog.Logger) {
+	if pend, ok := errors.AsType[*pendingAnalysisError](err); ok {
+		reqLogger.Debug("rendering pending state", "filename", pend.Filename)
+		renderPending(w, r, sha, pend.Filename, pend.StartedAt)
+		return
+	}
+	// Ingestion ran and gave up. Say so plainly: a 404 here would tell the
+	// user to re-upload, which cannot help until the backends recover.
+	if failed, ok := errors.AsType[*uploadFailedError](err); ok {
+		reqLogger.Warn("rendering upload-failure state", "filename", failed.Filename)
+		renderError(w, r, http.StatusServiceUnavailable, errorData{
+			Title:   "Analysis unavailable",
+			Message: "Received but not analyzed. The fault is ours; uploading again won't help until it is fixed.",
+		})
+		return
+	}
+	// Client disconnected mid-lookup: nothing left to write, and not a
+	// server fault. Record 499 so logs and metrics show the abort without
+	// falsely inflating 5xx or writing an error page into a broken pipe.
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		reqLogger.Debug("client disconnected during result lookup")
+		w.WriteHeader(statusClientClosedRequest)
+		return
+	}
+	if errors.Is(err, errBreakerOpen) {
+		reqLogger.Warn("result lookup rejected by circuit breaker", "error", err)
+		w.Header().Set("Retry-After", "10")
+		renderError(w, r, http.StatusServiceUnavailable, errorData{
+			Title:   "Temporarily unavailable",
+			Message: "The analysis backend is busy. Try again shortly.",
+		})
+		return
+	}
+	reqLogger.Warn("failed to retrieve or regenerate result",
+		"error", err,
+		"hopper_api_addr", hopperAPIAddr,
+		"hopper_db_host", hopperDSNHost(hopperDBDSN),
+		"hopper_db_connected", hopperStore.Load() != nil,
+	)
+	if strings.Contains(err.Error(), "not found") {
+		renderError(w, r, http.StatusNotFound, errorData{
+			Title:   "Result not found",
+			Message: "No such result, or it expired. Upload the file again.",
+		})
+	} else {
+		renderError(w, r, http.StatusInternalServerError, errorData{
+			Title:   "Result unavailable",
+			Message: "Could not load this result. Try again.",
+		})
+	}
+}
+
+func enrichFileFromHopper(
+	ctx context.Context, sha string, res *storedResult, data *resultData, reqLogger *slog.Logger,
+) (reportDur, parentsDur time.Duration) {
+	if hopperStore.Load() == nil {
+		return 0, 0
+	}
+	reportStart := time.Now()
+	if cached, ok := latestReport(ctx, sha, reqLogger); ok {
+		data.ReportContent = cached.Content
+		data.ReportProvider = cached.Provider
+		if !cached.CreatedAt.IsZero() {
+			data.ReportCreated = cached.CreatedAt.Format("2 Jan 2006 15:04 UTC")
+		}
+	}
+	reportDur = time.Since(reportStart)
+
+	// Parent archives: only meaningful on a standalone child view, not
+	// when the user is already looking at the archive itself. Contained
+	// members and mere references render as separate panels.
+	if !data.IsArchive {
+		parentsStart := time.Now()
+		backlinks := lookupParentArchives(ctx, sha, reqLogger)
+		for i := range backlinks {
+			if backlinks[i].containsChild() {
+				data.Parents = append(data.Parents, backlinks[i])
+			} else {
+				data.Referrers = append(data.Referrers, backlinks[i])
+			}
+		}
+		parentsDur = time.Since(parentsStart)
+	}
+	if res.PURLBase != "" && res.Version != "" {
+		data.DriftTarget = lookupDriftTarget(ctx, sha, res.PURLBase, reqLogger)
+		siblings := lookupReleaseSiblings(ctx, res.PURLBase, res.Version, reqLogger)
+		data.ReleaseFiles, data.ReleaseFilesHidden, data.ReleaseFilesURL = selectReleaseFiles(
+			siblings, sha, res.Filename, data.RiskLevel, res.PURLBase, res.Version,
+		)
+	}
+	return reportDur, parentsDur
 }
 
 func prepareDeferredMembers(r *http.Request, res *storedResult, data *resultData) {

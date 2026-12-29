@@ -1,0 +1,64 @@
+From: subham mahesh <indsubham6%2bgmail.com>
+Date: Tue, 29 Dec 2026 20:19:49 +0530
+Message-ID: <CAPePE0LvMxrMx4fG1AcZKFtAuVG98NHXTDCCKE-NMLbBh1vW4g@mail.gmail.com>
+Subject: =?UTF-8?Q?Re=3A_MPL_2=2E0_Notice_=E2=80=93_Zen_source_viewer_redistribut?=
+	=?UTF-8?Q?ed_on_sha256=2Eis?=
+To: hello%2bisotope13.io
+
+Dear Atomdrift team,
+
+I am Subham Mahesh, the developer of Zen Source Viewer, a Firefox add-on
+for viewing the source code of extensions. OpenHash lists it as benign and
+offers it for download. I have no objection to you analysing it, or to you
+hosting it in line with its licences. As the listing stands, I am asking
+you to either comply with the licence or take the download down.
+
+Affected listing:
+- File: zen_source_viewer-3.0.158.xpi
+- SHA-256: 463a72947d5f9c8333315031b69d59b103d5b253f158155b8cebbce8c27e3413
+- Page:
+https://sha256.is/463a72947d5f9c8333315031b69d59b103d5b253f158155b8cebbce8c27e3413
+
+This notice also covers any other version of Zen Source Viewer you offer
+for download.
+
+The add-on is based on Rob Wu's Extension source viewer. The original
+files, and my modifications to them, are licensed under the Mozilla Public
+License 2.0 (MPL 2.0). Files I wrote entirely myself are under The 21st
+Century Liberation License 1.0, and the bundled third-party libraries keep
+their own licences.
+
+I hold the copyright in my modifications to the MPL 2.0 files, and I am
+sending this notice to enforce my rights in those modifications under MPL
+2.0. I am enforcing only my own portion of the code. I am not acting on
+behalf of Rob Wu, any other contributor, or the authors of any third-party
+library.
+
+Section 3.2(a) of MPL 2.0 requires anyone distributing the packaged add-on
+to make its source code available and to tell recipients how to get it.
+When I viewed the listing on 29 December 2026, its licence field named only
+the Liberation License, and I found no mention of MPL 2.0 and nothing
+telling recipients how to get the source code.
+
+Within 30 days of receiving this notice, you must do one of the following
+for each affected listing:
+
+1. Comply. State on the listing that the file contains code licensed under
+MPL 2.0, link to the licence (https://www.mozilla.org/MPL/2.0/), and tell
+recipients how to get the source code. The source location is given in
+section 2 of the EULA.txt file inside the package. Please also leave the
+package unmodified, so its licence and notice files stay in place.
+2. Take down. Stop offering the affected files for download. The analysis
+page itself can stay up.
+
+If you do not comply within that time, please take the files down.
+
+Please reply in writing to tell me which option you have chosen. If you
+think the listing already meets the licence, let me know how and I will
+look at it.
+
+This notice concerns only Zen Source Viewer and is separate from any notice
+about Linkumori. All my other rights are reserved.
+
+Regards,
+Subham Mahesh

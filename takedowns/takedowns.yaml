@@ -13,3 +13,9 @@
   purls:
     - pkg:firefox/linkumori
     - pkg:firefox/linkumori-clean-urls
+
+- notice: 2026-12-Zen-Source-Viewer.txt
+  purls:
+    - pkg:firefox/zen-source-viewer
+  files:
+    - 463a72947d5f9c8333315031b69d59b103d5b253f158155b8cebbce8c27e3413

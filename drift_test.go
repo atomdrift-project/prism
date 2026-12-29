@@ -459,3 +459,24 @@ func TestDriftSummaryLimits(t *testing.T) {
 		t.Fatalf("metrics: %+v", v.Metrics)
 	}
 }
+
+func TestDriftViewHasEvidence(t *testing.T) {
+	if (*driftView)(nil).hasEvidence() {
+		t.Error("nil driftView should not report evidence")
+	}
+	for _, status := range []string{"", "Baseline unavailable.", "Baseline analysis pending.", "Comparison data unavailable.", "Archive members unavailable."} {
+		v := &driftView{Status: status}
+		if v.hasEvidence() {
+			t.Errorf("status %q without files/metrics should not report evidence", status)
+		}
+	}
+	if !(&driftView{Status: "No changed files."}).hasEvidence() {
+		t.Error("No changed files should count as comparison evidence")
+	}
+	if !(&driftView{Files: []driftFileLink{{Path: "index.js"}}}).hasEvidence() {
+		t.Error("changed file list should count as comparison evidence")
+	}
+	if !(&driftView{Metrics: []driftMetric{{After: 25}}}).hasEvidence() {
+		t.Error("metric deltas should count as comparison evidence")
+	}
+}

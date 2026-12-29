@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -142,6 +143,35 @@ type driftPair struct {
 	auxiliary    bool
 }
 
+// hasAnalyzedBaseline reports whether Hopper already holds an analyzed result
+// for the drift baseline so the UI can avoid showing an empty Drift tab before
+// comparison evidence exists.
+func hasAnalyzedBaseline(ctx context.Context, sha string) bool {
+	st := hopperStore.Load()
+	if st == nil {
+		return true
+	}
+	if err := dbBreaker.allowBestEffort(); err != nil {
+		return false
+	}
+	qctx, cancel := context.WithTimeout(ctx, parentLookupTimeout)
+	defer cancel()
+	at, err := analyzedAt(qctx, st, sha)
+	return err == nil && !at.IsZero()
+}
+
+// hasEvidence reports whether loadDrift produced comparison evidence rather
+// than failing before comparing the two releases.
+func (v *driftView) hasEvidence() bool {
+	if v == nil {
+		return false
+	}
+	if len(v.FileViews) > 0 || len(v.Files) > 0 || len(v.Samples) > 0 || len(v.Metrics) > 0 {
+		return true
+	}
+	return v.Status == "No changed files."
+}
+
 // loadDrift reads a baseline only on the Drift tab. The matching archive
 // members are fetched in one batch per release, under the evidence size cap.
 func loadDrift(ctx context.Context, current *storedResult) *driftView {
@@ -153,7 +183,11 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 	defer cancel()
 	base, err := loadParentSample(ctx, current.Drift.Baseline)
 	if err != nil {
-		view.Status = "Baseline unavailable."
+		if _, ok := errors.AsType[*pendingAnalysisError](err); ok {
+			view.Status = "Baseline analysis pending."
+		} else {
+			view.Status = "Baseline unavailable."
+		}
 		return view
 	}
 	if base.Version != "" {
