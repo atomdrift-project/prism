@@ -87,8 +87,10 @@ func TestResultTemplateParses(t *testing.T) {
 			`href="https://news.example/story" target="_blank" rel="noopener noreferrer">Incident analysis</a>`,
 			`<li>2 other sources</li>`,
 		}, dontWant: []string{"Also flagged by", "https://feeds.example/rss", ">https://"}},
-		// First-seen attribution is shown alongside the report metadata.
-		{name: "first_seen", data: firstSeenData(), want: []string{`class="first-badge"`, "First seen here — caught before external threat feeds."}},
+		// First-seen attribution is a badge in the metadata bar, with details on hover.
+		{name: "first_seen", data: firstSeenData(), want: []string{
+			`<span class="first-badge" title="First seen here — caught before external threat feeds">1st</span>`,
+		}, dontWant: []string{`class="cites"`, ">1st</span> First seen here"}},
 		{name: "not_first_seen", data: detectedByData(), dontWant: []string{`class="first-badge"`}},
 	}
 	for _, tc := range cases {
