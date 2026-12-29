@@ -244,7 +244,7 @@ func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
 	}
 }
 
-func TestHostileDriftMarks(t *testing.T) {
+func TestHostileJudgeMarks(t *testing.T) {
 	sha, base := hexDigest("new"), hexDigest("old")
 	opinion := func(class string) store.Opinion {
 		return store.Opinion{Class: class, Outcome: "ok", Ruleset: "r1", Summary: json.RawMessage(`{"base":"` + base + `"}`)}
@@ -256,38 +256,44 @@ func TestHostileDriftMarks(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		rules, llm store.Opinion
-		want       driftMarks
+		want       judgeMarks
 	}{
-		{"neither", opinion("suspicious"), opinion("benign"), driftMarks{}},
-		{"rules", opinion("hostile"), stale, driftMarks{Heuristic: true}},
-		{"llm", store.Opinion{}, opinion("hostile"), driftMarks{LLM: true}},
-		{"both", opinion("hostile"), opinion("hostile"), driftMarks{Heuristic: true, LLM: true}},
-		{"failed", failed, store.Opinion{}, driftMarks{}},
+		{"neither", opinion("suspicious"), opinion("benign"), judgeMarks{}},
+		{"rules", opinion("hostile"), stale, judgeMarks{Heuristic: true}},
+		{"llm", store.Opinion{}, opinion("hostile"), judgeMarks{LLM: true}},
+		{"both", opinion("hostile"), opinion("hostile"), judgeMarks{Heuristic: true, LLM: true}},
+		{"failed", failed, store.Opinion{}, judgeMarks{}},
 	} {
 		ops := map[string]store.Opinion{"drift_heuristic": tc.rules, "drift_llm": tc.llm}
-		if got := hostileDrift(sha, ops); got != tc.want {
+		if got := hostileJudges(sha, ops); got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
-		if got := hostileDrift(base, ops); got != (driftMarks{}) {
+		if got := hostileJudges(base, ops); got != (judgeMarks{}) {
 			t.Errorf("%s: self comparison marked %+v", tc.name, got)
 		}
 	}
 }
 
-func TestDriftMarksOnFiles(t *testing.T) {
+func TestJudgeMarksOnFiles(t *testing.T) {
 	tmpl := parseForTest(t, "fallout.html")
 	r := hostileRow(testSHAHero, "npm", "npm", "", "demo", 0)
 	r.Version, r.PURLBase, r.Corroborated = "1", "pkg:npm/demo", true
-	r.DriftMarks = driftMarks{Heuristic: true, LLM: true}
+	r.JudgeMarks = judgeMarks{Heuristic: true, LLM: true, ClamAV: true}
 	const arrow = `aria-label="Drift Heuristics rated this file hostile"`
 	const crystal = `aria-label="Drift LLM rated this file hostile"`
+	const clam = `aria-label="ClamAV rated this file hostile"`
+	home := parseForTest(t, "home.html")
 	render := func(name string, data any) string {
 		t.Helper()
 		var b bytes.Buffer
-		if err := tmpl.ExecuteTemplate(&b, name, data); err != nil {
+		page := tmpl
+		if name == "homerow" {
+			page = home
+		}
+		if err := page.ExecuteTemplate(&b, name, data); err != nil {
 			t.Fatal(err)
 		}
-		for _, mark := range []string{arrow, crystal} {
+		for _, mark := range []string{arrow, crystal, clam, "🦪", "🔮"} {
 			if strings.Count(b.String(), mark) != 1 {
 				t.Errorf("expected one %s in %s", mark, b.String())
 			}
@@ -295,11 +301,12 @@ func TestDriftMarksOnFiles(t *testing.T) {
 		return b.String()
 	}
 	if !strings.Contains(render("listrow", r), `aria-label="Sighted elsewhere"`) {
-		t.Error("lost sighting beside Drift marks")
+		t.Error("lost sighting beside judge marks")
 	}
+	render("homerow", falloutRow{feedRow: r})
 	s := r
 	s.SHA256, s.Filename = testSHABare, "other.tgz"
-	r.DriftMarks.LLM, s.DriftMarks.Heuristic = false, false
+	r.JudgeMarks.LLM, s.JudgeMarks.Heuristic, s.JudgeMarks.ClamAV = false, false, false
 	folded := foldReleaseGroup([]feedRow{r, s})
 	for _, page := range []string{
 		render("listrow", folded),

@@ -278,7 +278,7 @@ func assignedOpinionClass(atom store.Opinion, level *int) (int, bool) {
 		return 0, false
 	}
 	switch provenance.By {
-	case "floor", "llm", "drift_heuristic", "drift_llm", "package_context", "uplink":
+	case "floor", "llm", "drift_heuristic", "drift_llm", "clamav", "package_context", "uplink":
 		return classIndex(atom.Class), true
 	default:
 		return 0, false

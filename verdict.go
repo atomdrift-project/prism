@@ -17,6 +17,7 @@ type sampleJudgments struct {
 	Heuristics string
 	ML         string
 	LLM        string
+	ClamAV     string
 }
 
 func recordedJudgments(opinions map[string]store.Opinion) *sampleJudgments {
@@ -27,7 +28,7 @@ func recordedJudgments(opinions map[string]store.Opinion) *sampleJudgments {
 		}
 		return ""
 	}
-	return &sampleJudgments{Heuristics: read("floor"), ML: read("ml"), LLM: read("llm")}
+	return &sampleJudgments{Heuristics: read("floor"), ML: read("ml"), LLM: read("llm"), ClamAV: read("clamav")}
 }
 
 type judge struct {
@@ -66,14 +67,35 @@ func (j *sampleJudgments) board(drift *driftRecord, review *hopper.LookupReview)
 	if drift != nil {
 		rules, llm = drift.Heuristic.Class, drift.LLM.Class
 	}
-	return []judge{
+	board := []judge{
 		{Code: "H", Name: "Heuristics", Class: j.Heuristics},
 		{Code: "M", Name: "Machine learning", Class: j.ML},
 		{Code: "L", Name: "LLM", Class: j.LLM},
 		{Code: "D", Name: "Drift Heuristics", Class: rules},
 		{Code: "DL", Name: "Drift LLM", Class: llm},
-		triageJudge(review),
 	}
+	if j.ClamAV != "" {
+		board = append(board, judge{Code: "C", Name: "ClamAV", Class: j.ClamAV})
+	}
+	return append(board, triageJudge(review))
+}
+
+// Keep hostile calls on the individual file even when a list folds releases.
+// A scanner hit needs no baseline and can accompany either Drift mark.
+type judgeMarks struct {
+	Heuristic bool
+	LLM       bool
+	ClamAV    bool
+}
+
+func hostileJudges(sha string, opinions map[string]store.Opinion) judgeMarks {
+	clam := opinions["clamav"]
+	marks := judgeMarks{ClamAV: clam.Outcome == "ok" && clam.Class == "hostile"}
+	if d := recordedDrift(opinions); d != nil && d.Baseline != sha {
+		marks.Heuristic = d.Heuristic.Class == "hostile"
+		marks.LLM = d.LLM.Class == "hostile"
+	}
+	return marks
 }
 
 // verdictTTL bounds how stale the verdict on a cached page may be. The page

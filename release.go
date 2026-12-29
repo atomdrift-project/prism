@@ -51,7 +51,7 @@ type releaseArtifact struct {
 	Label      string // distinguishing chip label (common prefix trimmed, or short SHA)
 	Crit       string // verdict class for the dot ("hostile", "suspicious", "dual-use", "benign", "")
 	Active     bool   // true for the file currently open on the detail page
-	DriftMarks driftMarks
+	JudgeMarks judgeMarks
 }
 
 // cachedSiblings wraps the []releaseArtifact returned by
@@ -210,7 +210,7 @@ func releaseArtifactFromFeedRow(r *feedRow) releaseArtifact {
 		SHA256:     r.SHA256,
 		Filename:   r.Filename,
 		Crit:       verdictCrit(r.Classification, r.DualUse),
-		DriftMarks: r.DriftMarks,
+		JudgeMarks: r.JudgeMarks,
 	}
 }
 

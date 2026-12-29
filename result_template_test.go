@@ -179,6 +179,45 @@ func TestResultJudgeBoard(t *testing.T) {
 	}
 }
 
+func TestOptionalClamAVJudge(t *testing.T) {
+	tmpl := resultTemplateForTest(t)
+	for _, tc := range []struct{ outcome, class, want string }{
+		{"ok", "hostile", "hostile"},
+		{"ok", "suspicious", "suspicious"},
+		{"ok", "benign", "benign"},
+		{"error", "hostile", ""},
+		{"ok", "", ""},
+	} {
+		sha, _, files, reports := evilResult()
+		files[0]["scanners"] = map[string]any{"clamav": map[string]string{"outcome": tc.outcome, "class": tc.class}}
+		body := resultBody(t, files, reports)
+		res, err := storedResultFromFull(body, "demo.tgz", sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, prepareResultData(res.Filename, sha, &res)); err != nil {
+			t.Fatal(err)
+		}
+		page := buf.String()
+		if tc.want == "" {
+			if strings.Contains(page, ">C</span>") {
+				t.Errorf("%+v: unexpected ClamAV box", tc)
+			}
+		} else if !strings.Contains(page, `aria-label="ClamAV · `+tc.want+`">C</span>`) {
+			t.Errorf("%+v: missing ClamAV box", tc)
+		}
+		head, full, err := parseFullResult(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := hostileJudges(sha, fullOpinions(&full[0], time.Time{}, head.Scan))
+		if got != (judgeMarks{ClamAV: tc.want == "hostile"}) {
+			t.Errorf("%+v: unexpected listing marks %+v", tc, got)
+		}
+	}
+}
+
 func TestResultDownloadTracksHopperAvailability(t *testing.T) {
 	tmpl := resultTemplateForTest(t)
 

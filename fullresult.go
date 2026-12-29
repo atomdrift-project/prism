@@ -45,6 +45,9 @@ type fullHeader struct {
 
 // fullFile is one file line of a full result.
 type fullFile struct {
+	Scanners struct {
+		ClamAV json.RawMessage `json:"clamav"`
+	} `json:"scanners"`
 	Contents *struct {
 		Children []int    `json:"children"`
 		Paths    []string `json:"paths"`
@@ -131,6 +134,7 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 		"ml":              f.ML,
 		"floor":           f.Floor,
 		"llm":             f.LLM,
+		"clamav":          f.Scanners.ClamAV,
 		"drift_heuristic": f.DriftRules,
 		"drift_llm":       f.DriftLLM,
 	} {
@@ -157,7 +161,7 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 			}
 		}
 		ruleset := stamp.Ruleset
-		if name == "drift_heuristic" || name == "drift_llm" {
+		if name == "clamav" || name == "drift_heuristic" || name == "drift_llm" {
 			ruleset = cmp.Or(o.Ruleset, ruleset)
 		}
 		ops[name] = store.Opinion{

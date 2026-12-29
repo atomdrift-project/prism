@@ -1119,7 +1119,7 @@ type feedRow struct {
 	// the per-row periscope. Lists name the citing feeds by code (SightedBy);
 	// the detail page names only open databases and blogs (DetectedBy).
 	Corroborated bool
-	DriftMarks   driftMarks
+	JudgeMarks   judgeMarks
 	// Reported marks a release a malware report covers, published by OSV or
 	// proposed to OSSF, what ?unreported=1 leaves out. A CVE does not count:
 	// it is no report of malware.
@@ -1659,7 +1659,7 @@ type cachedFeedSample struct {
 	TopTraits    []feedTrait
 	Conf         int
 	Corroborated bool
-	DriftMarks   driftMarks
+	JudgeMarks   judgeMarks
 	Reported     bool // see feedRow
 	Vetted       bool // see feedRow
 	DualUse      bool // see feedRow
@@ -3272,7 +3272,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v24:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	return "feed-v25:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -3685,19 +3685,15 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	if !windowed && len(rows) > feedLimit {
 		rows = rows[:feedLimit]
 	}
-	// Only Fallout and Review need Drift. Read the week's opinions in one
-	// batch when building their shared snapshot, never as a per-file lookup.
-	var opinions map[int64]map[string]store.Opinion
-	if args.accusers {
-		ids := make([]int64, len(rows))
-		for i := range rows {
-			ids[i] = rows[i].ID
-		}
-		opinions, err = st.Opinions(ctx, ids)
-		if err != nil {
-			fail(err)
-			return feedFetch{}, err
-		}
+	// All listings show hostile judge marks. Read opinions once per snapshot.
+	ids := make([]int64, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+	}
+	opinions, err := st.Opinions(ctx, ids)
+	if err != nil {
+		fail(err)
+		return feedFetch{}, err
 	}
 	dbBreaker.success()
 	recordDep(ctx, "hopper-db", "feed", "ok", feedStart)
@@ -3729,7 +3725,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		// churn) the shared per-SHA result cache.
 		row := feedRowFromStore(&rows[i], now)
 		if ops := opinions[rows[i].ID]; ops != nil {
-			row.DriftMarks = hostileDrift(row.SHA256, ops)
+			row.JudgeMarks = hostileJudges(row.SHA256, ops)
 		}
 		if s, ok := sightings[string(rows[i].SHA256)]; ok {
 			row.Accusers, row.Vetted, row.Reported, row.SightedAt = s.accusers, s.vetted, s.reported, s.earliest
@@ -4001,7 +3997,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			Conf:           sample.Conf,
 			TopTraits:      sample.TopTraits,
 			LLMGrade:       sample.LLMGrade,
-			DriftMarks:     sample.DriftMarks,
+			JudgeMarks:     sample.JudgeMarks,
 			Corroborated:   sample.Corroborated,
 			Reported:       sample.Reported,
 			DualUse:        sample.DualUse,
@@ -4411,7 +4407,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			Conf:           row.Conf,
 			TopTraits:      row.TopTraits,
 			LLMGrade:       row.LLMGrade,
-			DriftMarks:     row.DriftMarks,
+			JudgeMarks:     row.JudgeMarks,
 			Corroborated:   row.Corroborated,
 			Reported:       row.Reported,
 			DualUse:        row.DualUse,

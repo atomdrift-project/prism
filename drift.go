@@ -35,20 +35,6 @@ type driftRecord struct {
 	LLM       driftOpinion
 }
 
-// driftMarks keeps only the hostile calls for a file in the weekly snapshot.
-type driftMarks struct {
-	Heuristic bool
-	LLM       bool
-}
-
-func hostileDrift(sha string, opinions map[string]store.Opinion) driftMarks {
-	d := recordedDrift(opinions)
-	if d == nil || d.Baseline == sha {
-		return driftMarks{}
-	}
-	return driftMarks{Heuristic: d.Heuristic.Class == "hostile", LLM: d.LLM.Class == "hostile"}
-}
-
 func recordedDrift(opinions map[string]store.Opinion) *driftRecord {
 	read := func(key string) driftOpinion {
 		stored := opinions[key]

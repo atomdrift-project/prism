@@ -676,6 +676,10 @@ func TestCatalogFPRPolicy(t *testing.T) {
 	if got := catalogClass(atom, verdictLevel(atom, nil)); got != 2 {
 		t.Fatalf("at the bundle default, got class %d, want hostile", got)
 	}
+	atom.Summary = json.RawMessage(`{"by":"clamav","default_fpr":3000}`)
+	if got := catalogClass(atom, verdictLevel(atom, nil)); got != 1 {
+		t.Fatalf("ClamAV assigned class = %d, want suspicious", got)
+	}
 	atom.Summary = json.RawMessage(`{"default_fpr":0}`)
 	if got := catalogClass(atom, verdictLevel(atom, nil)); got != 0 {
 		t.Fatalf("at an explicit FPR 0 default, got class %d, want benign", got)
@@ -1098,7 +1102,7 @@ func TestReason(t *testing.T) {
 	}
 }
 
-func TestWeeklySnapshotDriftMarks(t *testing.T) {
+func TestListingSnapshotJudgeMarks(t *testing.T) {
 	w := newTestStore(t)
 	ctx := t.Context()
 	saved := feedDropdownCache
@@ -1112,15 +1116,20 @@ func TestWeeklySnapshotDriftMarks(t *testing.T) {
 	pkg, _, files, reports := evilResult()
 	files[0]["drift_heuristic"] = map[string]any{"base": hexDigest("old"), "class": "hostile", "fires_at": 12}
 	files[0]["drift_llm"] = map[string]any{"base": hexDigest("old"), "class": "hostile", "conf": 0.9}
+	files[0]["scanners"] = map[string]any{"clamav": map[string]any{
+		"outcome": "ok", "class": "hostile", "engine": "1.4", "ruleset": "db1", "signature": "Test.Dropper",
+	}}
 	fileResult(t, w, files, reports)
 	now := time.Now()
-	args := falloutWeekOf(now, now).snapshotArgs()
-	fetch, err := loadFeedRowsFromHopper(ctx, &args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(fetch.rows)})
-	if len(rows) != 1 || rows[0].SHA256 != pkg || !rows[0].DriftMarks.Heuristic || !rows[0].DriftMarks.LLM {
-		t.Fatalf("expected both Drift marks on the package, got %+v", rows)
+	for _, args := range []feedQueryArgs{{}, {purlBase: "pkg:npm/demo"}, falloutWeekOf(now, now).snapshotArgs()} {
+		fetch, err := loadFeedRowsFromHopper(ctx, &args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(fetch.rows)})
+		want := judgeMarks{Heuristic: true, LLM: true, ClamAV: true}
+		if len(rows) != 1 || rows[0].SHA256 != pkg || rows[0].JudgeMarks != want {
+			t.Fatalf("%s: expected all three marks on the package, got %+v", feedCacheKey(&args), rows)
+		}
 	}
 }
