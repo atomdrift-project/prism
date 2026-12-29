@@ -203,10 +203,30 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         /* Seen here first, said small: the square of the "first discoveries" count. */
         .first-mark { display: block; width: 8px; height: 8px; border-radius: 2px; background: var(--toxic); box-shadow: inset 0 0 0 1px var(--toxic-muted); }
         .first-badge { flex: none; display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; white-space: nowrap; }
-        /* A long version gives way before the codes do; past five or so they are
-           cut short, and the title has them all. */
-        .sighted { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+        .first-badge.is-exclusive { justify-content: center; min-width: 17px; padding: 0 5px; background: #facc15; color: var(--ink); font-weight: 700; }
+        /* Sightings heat index: a 4-bar Geiger/thermal meter that stays whisper-
+           quiet at 1–2 sources, warms at 3, turns hot with a count at 4–5, and
+           becomes a crimson pill at 6+. Nothing renders at 0 sightings. */
+        .sighted { flex: none; display: inline-flex; align-items: center; gap: 3px; cursor: help; line-height: 1; }
+        .sighted svg { display: block; }
+        .sighted rect { fill: #e8e8eb; }
+        .sighted.heat-1 rect:nth-child(1) { fill: #a1a1aa; }
+        .sighted.heat-1:hover rect:nth-child(1) { fill: var(--ink-soft); }
+        .sighted.heat-2 rect:nth-child(-n+2) { fill: #71717a; }
+        .sighted.heat-2:hover rect:nth-child(-n+2) { fill: var(--ink); }
+        .sighted.heat-3 rect:nth-child(-n+3) { fill: #d97706; }
+        .sighted.heat-4 { color: #ea580c; }
+        .sighted.heat-4 rect { fill: currentColor; }
+        .sighted.heat-6 { height: 17px; padding: 0 5px; border-radius: 4px; background: var(--hostile); color: #ffffff; }
+        .sighted.heat-6 rect { fill: currentColor; }
+        .heat-count { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: -0.3px; }
         .judge-marks { display: inline-flex; align-items: center; flex: none; gap: 3px; font-size: 13px; line-height: 1; color: var(--hostile); }
+        .judge-marks { cursor: help; }
+        .judge-marks:focus-visible::after {
+            content: attr(aria-label); position: fixed; inset: auto auto 12px 12px; z-index: 50;
+            padding: 8px 12px; border-radius: 6px; max-width: calc(100vw - 24px);
+            background: var(--ink); color: white; font: 13px/1.4 Inter, sans-serif; white-space: normal;
+        }
         .row-hash:has(.judge-marks) { align-items: center; gap: 5px; }
         .row-hashes { grid-area: h; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
         .row-hash { min-width: 0; max-width: 100%; display: flex; align-items: baseline; gap: 10px; }
@@ -313,21 +333,19 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
                 <input type="search" name="q" id="search-input" value="{{.Query}}" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" aria-label="Search: sha256 or purl, filename or filter" />
             </form>
 {{end}}
-{{- /* The periscope and the codes of the feeds that sighted the file. Dot is a feedRow. */ -}}
-{{define "sighted"}}{{$by := .SightedBy}}<span class="sighted" title="Sighted by {{if $by}}external threat feeds: {{$by}}{{else}}an external threat feed{{end}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="#4a6b0f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.2 10.8 4l1.4 3-8.8 4.2z"></path><path d="M10.4 3 12.8 8"></path><path d="M7.4 9.6 5.2 14.2M7.4 9.6l2.4 4.6"></path></svg></span>{{end}}
+{{- /* Geiger/thermal heat index for sightings (including ClamAV). Renders nothing at 0. Dot is a feedRow. */ -}}
+{{define "sighted"}}{{$n := .SightingCount}}{{if gt $n 0}}<span class="sighted heat-{{.HeatLevel}}" title="{{.SightedTip}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 14 11" width="13" height="11"><rect x="0" y="7" width="2.4" height="4" rx="0.8"/><rect x="3.8" y="5" width="2.4" height="6" rx="0.8"/><rect x="7.6" y="2.5" width="2.4" height="8.5" rx="0.8"/><rect x="11.4" y="0" width="2.4" height="11" rx="0.8"/></svg>{{if ge $n 4}}<span class="heat-count">{{$n}}</span>{{end}}</span>{{end}}{{end}}
 {{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
-{{define "firstseen"}}<span class="first-badge" title="{{.FirstSeenTip}}">{{.DiscoveryBadge}}</span>{{end}}
+{{define "firstseen"}}<span class="first-badge{{if eq .DiscoveryBadge "!"}} is-exclusive{{end}}"{{if eq .DiscoveryBadge "!"}} aria-label="Exclusive discovery"{{end}} title="{{.FirstSeenTip}}">{{.DiscoveryBadge}}</span>{{end}}
 {{- /* A review's ruling beside a row's name: a green check for confirmed verdicts. Dot is a feedRow. */ -}}
 {{define "reviewed"}}{{if .ReviewedBad}}<svg role="img" aria-label="Confirmed: malicious" viewBox="0 0 16 16" width="14" height="14"><title>Confirmed malicious</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if .ReviewedGood}}<svg role="img" aria-label="Confirmed: benign" viewBox="0 0 16 16" width="14" height="14"><title>Confirmed benign</title><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}{{end}}
-{{- /* One status mark beside a row's name, in priority order: first seen here,
-       confirmed verdict (green check), else sighted by an external feed. Each
-       says what it is in its title. */ -}}
-{{define "rowmark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{else if .Corroborated}}{{template "sighted" .}}{{end}}{{end}}
-{{- /* Show each hostile call independently of the status mark. */ -}}
-{{define "judgemarks"}}{{if or .Heuristic .LLM .ClamAV}}<span class="judge-marks">
-    {{- if .Heuristic}}<svg role="img" aria-label="Drift Heuristics rated this file hostile" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><title>Drift Heuristics rated this file hostile</title><path d="M8 14V2m-5 5 5-5 5 5"/></svg>{{end -}}
-    {{- if .LLM}}<span role="img" aria-label="Drift LLM rated this file hostile" title="Drift LLM rated this file hostile">🔮</span>{{end -}}
-    {{- if .ClamAV}}<span role="img" aria-label="ClamAV rated this file hostile" title="ClamAV rated this file hostile">🦪</span>{{end -}}
+{{- /* Status mark beside a row's name: first seen here or confirmed verdict
+       (green check), followed independently by the sightings heat meter. */ -}}
+{{define "rowmark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{end}}{{template "sighted" .}}{{end}}
+{{- /* Keep the existing hostile markers, with the three votes on the file they judge. */ -}}
+{{define "judgemarks"}}{{if or .Arrow .Crystal}}<span class="judge-marks" role="img" tabindex="0" aria-label="{{.Label}}" title="{{.Label}}">
+    {{- if .Arrow}}<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V2m-5 5 5-5 5 5"/></svg>{{end -}}
+    {{- if .Crystal}}<span aria-hidden="true">🔮</span>{{end -}}
 </span>{{end}}{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}

@@ -1,10 +1,11 @@
 package main
 
-// The Fallout log is the damage feed at /fallout: every hostile catch of one
-// calendar week, grouped into day bands, campaigns folded into threads.
-// /fallout is the week in progress; /fallout?week=2026-08-24 is the week that
-// Monday began, back to falloutArchiveWeeks. A dated URL names the same
-// catches forever, which is what makes a week citable in a writeup.
+// The Fallout log is the damage feed at /fallout: every hostile catch of a
+// rolling seven-day window, grouped into day bands, campaigns folded into
+// threads. /fallout is the last seven calendar days ending today;
+// /fallout?week=2026-08-24 is the seven days beginning on that date, back to
+// falloutArchiveWeeks. A dated URL names the same catches forever, which is
+// what makes a window citable in a writeup.
 //
 // The log asks hopper for a period, not for a page of rows: its snapshot is
 // the created_at window the week covers, paged in whole (see
@@ -61,8 +62,8 @@ const (
 	// its cache key — depend only on the week's date, and the reader's own
 	// boundaries are applied to the rows in memory.
 	falloutZonePad = 14 * time.Hour
-	// falloutWeekLayout is how a week is spelled in a URL and a cache key: the
-	// date of the Monday it starts on.
+	// falloutWeekLayout is how a seven-day window is spelled in a URL and a
+	// cache key: its first calendar date.
 	falloutWeekLayout = "2006-01-02"
 	// threadMinSize is the smallest multi-package campaign worth folding:
 	// below three members, unrelated packages read better individually than
@@ -70,42 +71,47 @@ const (
 	threadMinSize = 3
 )
 
-// falloutWeek is one page of the log: the calendar week [Start, End) in the
-// reader's own zone, and the Monday date that names it in a URL and in the
+// falloutWeek is one page of the log: the seven calendar days [Start, End) in
+// the reader's own zone, and the start date that names it in a URL and in the
 // cache. Start/End are instants — a reader in Auckland and one in Los Angeles
 // asking for the same Date get different instants, which is correct: each sees
-// their own week.
+// their own seven days.
 type falloutWeek struct {
 	Start time.Time
 	End   time.Time
-	// Date is the Monday, "2006-01-02". It is the same string for every
-	// reader, so it addresses one snapshot rather than one per zone.
+	// Date is the first calendar day, "2006-01-02". It is the same string for
+	// every reader, so it addresses one snapshot rather than one per zone.
 	Date string
-	// Prev/Next are the Dates the older/newer links point at, empty when
-	// there is nowhere to go: Prev at the archive floor, Next on the current
-	// week. Next is empty rather than a future date so the log never offers a
-	// week that cannot have happened yet.
+	// Prev/Next are the Dates the older/newer links point at (stepping seven
+	// days at a time), empty when there is nowhere to go: Prev at the archive
+	// floor, Next on the current rolling window. Next clamps to the current
+	// window and is empty on it so the log never offers future days.
 	Prev string
 	Next string
-	// Current marks the week in progress — the one /fallout shows with no
-	// ?week=, still filling, and the only one whose snapshot goes stale.
+	// Current marks the rolling seven-day window ending today — the one
+	// /fallout shows with no ?week=, still filling, and the only one whose
+	// snapshot goes stale.
 	Current bool
 }
 
-// falloutWeekStart returns the midnight that begins t's calendar week, in t's
-// own location. Weeks start on Monday: Go's Weekday counts from Sunday, so the
-// shift by 6 rotates Sunday to the end of the week rather than the start of it.
-func falloutWeekStart(t time.Time) time.Time {
+// falloutDayStart returns midnight of t's calendar day in t's own location.
+func falloutDayStart(t time.Time) time.Time {
 	y, m, d := t.Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, t.Location())
-	return midnight.AddDate(0, 0, -((int(midnight.Weekday()) + 6) % 7))
+	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
-// falloutWeekOf builds the week containing t, in t's location. Boundaries move
-// by calendar days rather than by 168 hours so a week spanning a DST change is
+// falloutWeekStart returns the midnight that begins the rolling seven-day
+// window ending on t's calendar day, in t's own location.
+func falloutWeekStart(t time.Time) time.Time {
+	return falloutDayStart(t).AddDate(0, 0, -6)
+}
+
+// falloutWeekFrom builds the seven-day window starting on start's calendar
+// day, relative to now (both in the reader's location). Boundaries move by
+// calendar days rather than by 168 hours so a window spanning a DST change is
 // still seven midnights.
-func falloutWeekOf(t, now time.Time) falloutWeek {
-	start := falloutWeekStart(t)
+func falloutWeekFrom(start, now time.Time) falloutWeek {
+	start = falloutDayStart(start)
 	current := falloutWeekStart(now)
 	w := falloutWeek{
 		Start:   start,
@@ -114,7 +120,11 @@ func falloutWeekOf(t, now time.Time) falloutWeek {
 		Current: start.Equal(current),
 	}
 	if !w.Current {
-		w.Next = start.AddDate(0, 0, 7).Format(falloutWeekLayout)
+		next := start.AddDate(0, 0, 7)
+		if next.After(current) {
+			next = current
+		}
+		w.Next = next.Format(falloutWeekLayout)
 	}
 	if prev := start.AddDate(0, 0, -7); !prev.Before(current.AddDate(0, 0, -7*falloutArchiveWeeks)) {
 		w.Prev = prev.Format(falloutWeekLayout)
@@ -122,11 +132,17 @@ func falloutWeekOf(t, now time.Time) falloutWeek {
 	return w
 }
 
-// parseFalloutWeek resolves ?week= to the week it names, read in now's zone.
-// Empty selects the week in progress. Any date inside a week resolves to that
-// week, so a hand-shortened or mid-week date still lands somewhere real. A
-// future week, or one older than the archive reaches, is an error: those are
-// the values that would otherwise mint an unbounded set of cache keys.
+// falloutWeekOf builds the rolling seven-day window ending on t's calendar
+// day, in t's location.
+func falloutWeekOf(t, now time.Time) falloutWeek {
+	return falloutWeekFrom(falloutWeekStart(t), now)
+}
+
+// parseFalloutWeek resolves ?week= to the seven-day window starting on that
+// date, read in now's zone. Empty selects the rolling seven days ending today.
+// A window extending into the future, or older than the archive reaches, is an
+// error: those are the values that would otherwise mint an unbounded set of
+// cache keys.
 func parseFalloutWeek(raw string, now time.Time) (falloutWeek, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -136,7 +152,7 @@ func parseFalloutWeek(raw string, now time.Time) (falloutWeek, error) {
 	if err != nil {
 		return falloutWeek{}, errors.New("week must be a date, YYYY-MM-DD")
 	}
-	week := falloutWeekOf(day, now)
+	week := falloutWeekFrom(day, now)
 	current := falloutWeekStart(now)
 	switch {
 	case week.Start.After(current):
@@ -180,12 +196,12 @@ func (w falloutWeek) param() string {
 	return w.Date
 }
 
-// label names the period the masthead and the survey rule state. The week in
-// progress is "this week" — it is still happening, and a date range would read
-// as though it had already closed.
+// label names the period the masthead and the survey rule state. The rolling
+// seven-day window ending today is "in the last week" — it is still filling,
+// and a date range would read as though it had already closed.
 func (w falloutWeek) label() string {
 	if w.Current {
-		return "this week"
+		return "in the last week"
 	}
 	return w.Start.Format("Jan 2") + " – " + w.End.AddDate(0, 0, -1).Format("Jan 2")
 }
@@ -198,7 +214,7 @@ func falloutURL(week string, f listFilter, verified string, sens sensitivity) st
 	if week != "" {
 		q.Set("week", week)
 	}
-	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape} {
+	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape, "sort": f.sort} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -412,8 +428,9 @@ const falloutBarMax = 44
 
 // falloutChart draws the seven days from start as bars of the catches each
 // band holds, so a bar says what the band it links to says. now carries the
-// reader's zone.
-func falloutChart(days []falloutDay, start, now time.Time) []falloutBar {
+// reader's zone. When baseURL is non-empty (e.g. when sorted by popularity
+// without day bands on the page), bar links navigate to that URL's day anchor.
+func falloutChart(days []falloutDay, start, now time.Time, baseURL string) []falloutBar {
 	byDay := make(map[string]*falloutDay, len(days))
 	busiest := 1
 	for i := range days {
@@ -428,7 +445,7 @@ func falloutChart(days []falloutDay, start, now time.Time) []falloutBar {
 		bar := falloutBar{Label: date.Format("Mon"), Today: key == today, Ahead: key > today}
 		bar.Title = date.Format("Mon 2 Jan") + ": nothing"
 		if d := byDay[key]; d != nil {
-			bar.Count, bar.URL = d.Count, "#"+d.ID
+			bar.Count, bar.URL = d.Count, baseURL+"#"+d.ID
 			bar.Title = date.Format("Mon 2 Jan") + ": " + d.Summary
 			// A day with one catch still shows a bar.
 			bar.H = max(2, int(math.Round(falloutBarMax*float64(d.Count)/float64(busiest))))
@@ -451,6 +468,12 @@ type falloutSector struct {
 	// has to carry the week and the verification filter with it.
 	URL    string
 	Count  int
+	Active bool
+}
+
+type sortOption struct {
+	Label  string
+	URL    string
 	Active bool
 }
 
@@ -489,10 +512,11 @@ type falloutPageData struct {
 	Days     []falloutDay
 	Sectors  []falloutSector
 	// Chart is the seven days the page covers, as bars.
-	Chart     []falloutBar
-	SensMeter []sensStep
-	MeterSegs []bool
-	Chrome    chrome
+	Chart       []falloutBar
+	SensMeter   []sensStep
+	SortOptions []sortOption
+	MeterSegs   []bool
+	Chrome      chrome
 	// WeeklyCount is every catch the page admits, ShownCount those its
 	// ecosystem, marketplace and first-seen choices leave in view, and
 	// FirstCount those of WeeklyCount seen here first.
@@ -547,6 +571,8 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// week shows the week in progress rather than an error page.
 		week = falloutWeekOf(now, now)
 	}
+	canonical := f
+	canonical.sort = ""
 	data := falloutPageData{
 		Heading:        falloutHeading,
 		Lede:           falloutLede,
@@ -571,7 +597,7 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 		// narrows this in buildFalloutView.
 		WindowLabel:  week.label(),
 		CurrentURL:   falloutURL("", f, verifiedRaw, sens),
-		CanonicalURL: falloutURL("", f, "", sensDefault),
+		CanonicalURL: falloutURL("", canonical, "", sensDefault),
 		SensMeter: sensMeter(sens, func(s sensitivity) string {
 			return falloutURL(week.param(), f, verifiedRaw, s)
 		}),
@@ -612,7 +638,13 @@ func handleFallout(w http.ResponseWriter, r *http.Request) {
 			)
 			viewMS = time.Since(viewStart).Milliseconds()
 			data.show(&view, f, link)
-			data.Chart = falloutChart(view.Days, week.Start, now)
+			chartAnchor := ""
+			if f.sort == "popular" {
+				newest := f
+				newest.sort = ""
+				chartAnchor = link(newest)
+			}
+			data.Chart = falloutChart(view.ChartDays, week.Start, now, chartAnchor)
 			data.MeterSegs = view.MeterSegs
 			data.WindowLabel = view.WindowLabel
 		}
@@ -921,12 +953,13 @@ func falloutOffTopic(feed, ecosystem, fileType string) bool {
 
 // falloutView is the assembled log: what buildFalloutView hands the handler.
 type falloutView struct {
-	// WindowLabel names the period the log actually covers: "this week" when
-	// the snapshot reaches the full window, "since Aug 1" when catch volume
+	// WindowLabel names the period the log actually covers: "in the last week"
+	// when the snapshot reaches the full window, "since Aug 1" when catch volume
 	// outruns the snapshot's depth before the window's edge — the label must
 	// never claim more history than the page shows.
 	WindowLabel string
 	Days        []falloutDay
+	ChartDays   []falloutDay
 	Sectors     []falloutSector
 	MeterSegs   []bool
 	// WeeklyCount is every catch the page admits, ShownCount those the
@@ -951,6 +984,12 @@ func (d *falloutPageData) linkFilters(f listFilter, link func(listFilter) string
 	d.AllFeedsURL = without(func(f *listFilter) { f.feed = "" })
 	d.AllShapesURL = without(func(f *listFilter) { f.shape = "" })
 	d.ReportedURL = without(func(f *listFilter) { f.unreported = false })
+	newest, popular := f, f
+	newest.sort, popular.sort = "", "popular"
+	d.SortOptions = []sortOption{
+		{Label: "Newest", URL: link(newest), Active: f.sort != "popular"},
+		{Label: "Popularity", URL: link(popular), Active: f.sort == "popular"},
+	}
 	f.first = !f.first
 	d.FirstURL = link(f)
 }
@@ -1069,7 +1108,14 @@ func buildLogView(shown []feedRow, f listFilter, now time.Time) falloutView {
 		})
 	}
 	view.ShownCount = len(banded)
-	view.Days = falloutDays(threadRows(banded, ecoCount, formulaCount, len(shown)), now)
+	threaded := threadRows(banded, ecoCount, formulaCount, len(shown))
+	dayBands := falloutDays(threaded, now)
+	view.ChartDays = dayBands
+	if f.sort == "popular" {
+		view.Days = falloutPopularDays(threaded, now)
+	} else {
+		view.Days = dayBands
+	}
 	return view
 }
 
@@ -1264,6 +1310,49 @@ func falloutDays(rows []falloutRow, now time.Time) []falloutDay {
 	return days
 }
 
+// falloutPopularDays places the log's rows in one ranked band ordered by
+// sightings count (including ClamAV), then downloads, then newest first.
+func falloutPopularDays(rows []falloutRow, now time.Time) []falloutDay {
+	if len(rows) == 0 {
+		return nil
+	}
+	ranked := slices.Clone(rows)
+	slices.SortStableFunc(ranked, func(a, b falloutRow) int {
+		return cmp.Or(
+			cmp.Compare(b.SightingCount(), a.SightingCount()),
+			cmp.Compare(b.Downloads, a.Downloads),
+			b.AnalyzedAt.Compare(a.AnalyzedAt),
+			cmp.Compare(a.SHA256, b.SHA256),
+			cmp.Compare(a.Filename, b.Filename),
+		)
+	})
+	decorateFalloutRows(ranked, now)
+	var catches []feedRow
+	for i := range ranked {
+		if ranked[i].IsThread() {
+			catches = append(catches, ranked[i].Members...)
+		} else {
+			catches = append(catches, ranked[i].feedRow)
+		}
+	}
+	names := make(map[string]struct{}, len(catches))
+	first := 0
+	for i := range catches {
+		names[catchName(&catches[i])] = struct{}{}
+		if catches[i].FirstSeenHere() {
+			first++
+		}
+	}
+	return []falloutDay{{
+		Label:   "Most popular",
+		Summary: falloutDaySummary(len(names), len(catches)),
+		ID:      "popular",
+		Count:   len(catches),
+		First:   first,
+		Rows:    ranked,
+	}}
+}
+
 // falloutDaySummary is the count in a day card's header: its catches, led by
 // the packages they are when threads fold several catches of one.
 func falloutDaySummary(packages, catches int) string {
@@ -1408,6 +1497,31 @@ func newThread(members []feedRow, heat func(*feedRow) float64) falloutRow {
 	if ex.Shape != "" {
 		row.Hunt = listURL("/firehose", listFilter{shape: ex.Shape}, false, "", sensDefault)
 	}
+	// Roll up sightings across the campaign's members so the thread header
+	// reflects the distinct sources that caught the campaign.
+	ex.Accusers = slices.Clone(ex.Accusers)
+	ex.Feeds = slices.Clone(ex.Feeds)
+	for i := range members {
+		m := &members[i]
+		if m.Corroborated {
+			ex.Corroborated = true
+		}
+		if m.ClamAVHostile {
+			ex.ClamAVHostile = true
+		}
+		for _, a := range m.Accusers {
+			if !slices.Contains(ex.Accusers, a) {
+				ex.Accusers = append(ex.Accusers, a)
+			}
+		}
+		for _, f := range m.Feeds {
+			if !slices.Contains(ex.Feeds, f) {
+				ex.Feeds = append(ex.Feeds, f)
+			}
+		}
+	}
+	slices.Sort(ex.Accusers)
+	slices.Sort(ex.Feeds)
 	row.feedRow = ex
 	return row
 }

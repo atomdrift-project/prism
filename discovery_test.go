@@ -51,7 +51,7 @@ func TestDiscoveryRenderedFromLiveEvidence(t *testing.T) {
 		{SHA256: testSHABare, Classification: "hostile"},
 	}}
 	rows := feedRowsWithDiscovery(t.Context(), snap)
-	if requests != 1 || rows[0].DiscoveryBadge() != "Exclusive" || !rows[0].FirstSeenHere() || !rows[1].FirstSeenHere() {
+	if requests != 1 || rows[0].DiscoveryBadge() != "!" || !rows[0].FirstSeenHere() || !rows[1].FirstSeenHere() {
 		t.Fatalf("wrong badge decisions on %d requests: %+v", requests, rows)
 	}
 	fail = true

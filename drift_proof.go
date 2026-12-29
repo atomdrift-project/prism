@@ -35,7 +35,7 @@ func driftProofs(pairs []driftPair) []fileView {
 		add(p, p.old, p.lost, "removed")
 	}
 	slices.SortStableFunc(candidates, func(a, b driftMatch) int {
-		return compareDriftFindings(a.f, b.f)
+		return cmp.Or(strings.Compare(a.kind, b.kind), compareDriftFindings(a.f, b.f))
 	})
 
 	var views []fileView
@@ -49,7 +49,7 @@ func driftProofs(pairs []driftPair) []fileView {
 		if i, ok := shown[h]; ok {
 			// A replacement can remove one trait and add another.
 			w := &views[i].Windows[0]
-			if !slices.ContainsFunc(w.Changes, func(c driftHeading) bool { return c.Kind == m.kind }) {
+			if len(w.Changes) < driftDetailLimit {
 				w.Changes = append(w.Changes, m.heading())
 			}
 			seen[m.f.ID] = true

@@ -261,7 +261,11 @@ func atomCategories(row *feedRow) []atomCategory {
 		out = append(out, atomCategory{Term: "reviewed-good", Label: "Reviewed: good"})
 	}
 	if badge := row.DiscoveryBadge(); badge != "" {
-		out = append(out, atomCategory{Scheme: atomScheme + "discovery", Term: row.Discovery.Status, Label: badge})
+		label := badge
+		if row.Discovery.Status == "exclusive" {
+			label = "Exclusive"
+		}
+		out = append(out, atomCategory{Scheme: atomScheme + "discovery", Term: row.Discovery.Status, Label: label})
 	}
 	return out
 }
@@ -381,7 +385,7 @@ func reviewPURLFeedRows(rows []feedRow, week falloutWeek) []feedRow {
 }
 
 // handleWeeklyAtom serves as feed the newest rows pick takes from the last
-// weeks calendar weeks, one entry per file.
+// weeks rolling seven-day windows, one entry per file.
 func handleWeeklyAtom(feed atomFeed, weeks int, pick weekRows) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hopperStore.Load() == nil {
@@ -398,10 +402,10 @@ func handleWeeklyAtom(feed atomFeed, weeks int, pick weekRows) http.HandlerFunc 
 	}
 }
 
-// recentWeekRows returns the rows pick takes from this week, newest first,
-// then from the weeks before it, up to weeks in all, until there are enough to
-// fill a feed: with one week, Monday empties it. Any week failing is an error:
-// a short feed would read as catches withdrawn.
+// recentWeekRows returns the rows pick takes from the last seven days, newest
+// first, then from the seven-day windows before it, up to weeks in all, until
+// there are enough to fill a feed. Any window failing is an error: a short
+// feed would read as catches withdrawn.
 func recentWeekRows(ctx context.Context, now time.Time, weeks int, pick weekRows) ([]feedRow, error) {
 	var rows []feedRow
 	for i := range weeks {

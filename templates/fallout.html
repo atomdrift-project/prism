@@ -180,6 +180,13 @@
                     </select>
                 </label>
                 {{end}}
+                {{with .SortOptions}}
+                <label class="field">Sort
+                    <select data-nav title="Order catches by recency or sightings popularity">
+                        {{range .}}<option value="{{.URL}}"{{if .Active}} selected{{end}}>{{.Label}}</option>{{end}}
+                    </select>
+                </label>
+                {{end}}
                 {{if or .SelectedSource .SelectedFeed .SelectedShape .Unreported}}
                 <nav class="pills" aria-label="Filters">
                     {{if .SelectedSource}}<a class="pill" href="{{.AllSourcesURL}}" aria-current="true" title="Every source">source:{{.SelectedSource}} ×</a>{{end}}
@@ -206,7 +213,7 @@
             <section class="day-band" id="{{.ID}}" aria-labelledby="{{.ID}}-h">
                 <header class="day">
                     <h2 id="{{.ID}}-h"><a href="#{{.ID}}">{{if .Label}}{{.Label}}{{else}}{{.Date}}{{end}}</a></h2>
-                    {{if .Label}}<span class="day-date">{{.Date}}</span>{{end}}
+                    {{if and .Label .Date}}<span class="day-date">{{.Date}}</span>{{end}}
                     <span class="day-stats">{{.Summary}}</span>
                 </header>
                 <ol class="list">
@@ -217,9 +224,9 @@
             {{- /* Malware is the newest files, not a week: it has no other page. */}}
             {{if not .Malware}}
             <nav class="pager" aria-label="Weeks">
-                {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer week</a>{{else}}<span class="off" title="Week in progress">‹ Newer week</span>{{end}}
-                <span class="mid">{{.WindowLabel}}{{if not .CurrentWeek}} · <a href="{{.CurrentURL}}">This week</a>{{end}}</span>
-                {{if .OlderURL}}<a href="{{.OlderURL}}" rel="prev">Older week ›</a>{{else}}<span class="off" title="Oldest archived week">Older week ›</span>{{end}}
+                {{if .NewerURL}}<a href="{{.NewerURL}}" rel="next">‹ Newer 7 days</a>{{else}}<span class="off" title="Most recent 7 days">‹ Newer 7 days</span>{{end}}
+                <span class="mid">{{if eq .WindowLabel "in the last week"}}Last 7 days{{else}}{{.WindowLabel}}{{end}}{{if not .CurrentWeek}} · <a href="{{.CurrentURL}}">Last 7 days</a>{{end}}</span>
+                {{if .OlderURL}}<a href="{{.OlderURL}}" rel="prev">Older 7 days ›</a>{{else}}<span class="off" title="Oldest archived week">Older 7 days ›</span>{{end}}
             </nav>
             {{end}}
         </section>

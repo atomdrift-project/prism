@@ -22,6 +22,7 @@ const (
 
 type driftOpinion struct {
 	Base    string `json:"base"`
+	Patch   string `json:"patch"`
 	Class   string `json:"-"`
 	Reason  string `json:"reason"`
 	Risk    *int   `json:"risk"`
@@ -33,6 +34,7 @@ type driftRecord struct {
 	Ruleset   string
 	Heuristic driftOpinion
 	LLM       driftOpinion
+	ML        driftOpinion
 }
 
 func recordedDrift(opinions map[string]store.Opinion) *driftRecord {
@@ -51,18 +53,27 @@ func recordedDrift(opinions map[string]store.Opinion) *driftRecord {
 		}
 		return driftOpinion{}
 	}
-	rules, llm := read("drift_heuristic"), read("drift_llm")
+	rules, llm, ml := read("drift_heuristic"), read("drift_llm"), read("drift_ml")
 	comparison := rules
 	if comparison.Base == "" {
 		comparison = llm
 	}
 	if comparison.Base == "" {
+		comparison = ml
+	}
+	if comparison.Base == "" {
 		return nil
 	}
-	if llm.Base != comparison.Base || llm.Ruleset != comparison.Ruleset {
-		llm = driftOpinion{}
+	matching := func(vote driftOpinion) driftOpinion {
+		if vote.Base != comparison.Base || vote.Ruleset != comparison.Ruleset || vote.Patch != comparison.Patch {
+			return driftOpinion{}
+		}
+		return vote
 	}
-	return &driftRecord{Baseline: comparison.Base, Ruleset: comparison.Ruleset, Heuristic: rules, LLM: llm}
+	return &driftRecord{
+		Baseline: comparison.Base, Ruleset: comparison.Ruleset,
+		Heuristic: rules, LLM: matching(llm), ML: matching(ml),
+	}
 }
 
 type driftTarget struct {
@@ -105,11 +116,15 @@ func lookupDriftTarget(ctx context.Context, sha, purl string, log *slog.Logger) 
 type driftView struct {
 	*driftRecord
 
-	BaselineLabel   string
-	CurrentLabel    string
-	Status          string
-	FileViews       []fileView
-	DifferentTraits bool
+	BaselineLabel, CurrentLabel                     string
+	Release, Registry, Filename                     string
+	Status, Headline                                string
+	FileViews                                       []fileView
+	Files                                           []driftFileLink
+	Samples                                         []driftSample
+	Metrics                                         []driftMetric
+	Changed, Total                                  int
+	DifferentTraits, Partial, HasTraits, Incomplete bool
 }
 
 type driftRow struct {
@@ -124,12 +139,16 @@ type driftPair struct {
 	gained, lost []*finding
 	hunks        []driftHunk
 	risk, weight int
+	auxiliary    bool
 }
 
 // loadDrift reads a baseline only on the Drift tab. The matching archive
 // members are fetched in one batch per release, under the evidence size cap.
 func loadDrift(ctx context.Context, current *storedResult) *driftView {
-	view := &driftView{driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version}
+	view := &driftView{
+		driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version,
+		Registry: current.Ecosystem, Filename: current.Filename,
+	}
 	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
 	defer cancel()
 	base, err := loadParentSample(ctx, current.Drift.Baseline)
@@ -143,11 +162,18 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 		view.BaselineLabel = base.Filename
 	}
 	view.DifferentTraits = base.TraitsVersion != "" && current.TraitsVersion != "" && base.TraitsVersion != current.TraitsVersion
-	baselineFiles, currentFiles := driftFiles(&base), driftFiles(current)
-	pairs := changedDriftFiles(baselineFiles, currentFiles, base.Version, current.Version)
+	view.Release = driftRelease(base.Version, current.Version)
+	before, after := driftReportOf(&base), driftReportOf(current)
+	baselineFiles, currentFiles := before.Files, after.Files
+	view.Incomplete = before.Omitted > 0 || after.Omitted > 0
+	if len(baselineFiles) == 0 || len(currentFiles) == 0 {
+		view.Status = "Comparison data unavailable."
+		return view
+	}
+	pairs := view.changedDriftFiles(baselineFiles, currentFiles, base.Version, current.Version)
 	// The parent is already present. Use Evidence's member budget for
 	// deferred reports, then rank the actual changes before the display cap.
-	baseDeferred, currentDeferred := membersDeferred(base.RawLitmus), membersDeferred(current.RawLitmus)
+	baseDeferred, currentDeferred := before.Truncated, after.Truncated
 	if baseDeferred || currentDeferred {
 		if !view.DifferentTraits {
 			prioritizeDriftSources(pairs, baselineFiles, currentFiles)
@@ -156,6 +182,7 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 		if len(pairs) > 0 && pairs[0].name == "" {
 			limit++
 		}
+		view.Partial = len(pairs) > limit
 		pairs = pairs[:min(len(pairs), limit)]
 	}
 
@@ -168,7 +195,8 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 				continue
 			}
 			var wanted []string
-			for _, pair := range pairs {
+			for i := range pairs {
+				pair := &pairs[i]
 				file := pair.new
 				if side.old {
 					file = pair.old
@@ -189,20 +217,27 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 				break
 			}
 			loaded := storedResult{RawLitmus: envelope}
-			files := driftFiles(&loaded)
-			if side.old {
-				baselineFiles = files
-			} else {
-				currentFiles = files
+			files := driftReportOf(&loaded).Files
+			paths := driftPaths(files, side.result.Version)
+			for i := range pairs {
+				p := &pairs[i]
+				if side.old {
+					p.old = paths[p.name]
+				} else {
+					p.new = paths[p.name]
+				}
 			}
 		}
 	}
 
-	oldPaths, newPaths := driftPaths(baselineFiles, base.Version), driftPaths(currentFiles, current.Version)
 	for i := range pairs {
 		p := &pairs[i]
-		p.old, p.new = oldPaths[p.name], newPaths[p.name]
-		p.name = cmp.Or(p.name, current.Filename)
+		// Pair on normalized paths, but display the original member name.
+		if p.name == "" {
+			p.name = cmp.Or(current.Filename, "Artifact")
+		} else if file := cmp.Or(p.new, p.old); file != nil {
+			_, p.name, _ = strings.Cut(file.Path, "!!")
+		}
 	}
 	view.compare(pairs)
 	return view
@@ -220,10 +255,12 @@ func (v *driftView) compare(pairs []driftPair) {
 	// Bound the line comparisons after ranking all available findings.
 	if len(pairs) > maxMemberFetch+1 {
 		slices.SortStableFunc(pairs, compareDriftPairs)
+		v.Partial = true
 		pairs = pairs[:maxMemberFetch+1]
 	}
 	var files []cleaveFile
-	for _, p := range pairs {
+	for i := range pairs {
+		p := &pairs[i]
 		if p.new != nil {
 			files = append(files, *p.new)
 		}
@@ -237,20 +274,22 @@ func (v *driftView) compare(pairs []driftPair) {
 	}
 	slices.SortStableFunc(pairs, compareDriftPairs)
 	v.FileViews = driftProofs(pairs)
-	if len(v.FileViews) > 0 {
-		return
+	// Reserve the first slots for span-backed findings. Other files may
+	// still contain literal edits. Never attach an unrelated trait to them.
+	seen := make(map[string]bool)
+	for i := range v.FileViews {
+		seen[v.FileViews[i].Path] = true
 	}
-	// Even when no trait has a location, two overlapping captures can
-	// demonstrate a literal edit. Don't attach a finding to it by proximity.
-	left := maxEvidenceBlocks
+	left := maxEvidenceBlocks - len(v.FileViews)
 	for i := range pairs {
 		p := &pairs[i]
-		if len(p.hunks) > 0 && left > 0 {
+		if len(p.hunks) > 0 && left > 0 && !seen[p.name] {
 			count := min(left, driftRegionLimit, len(p.hunks))
 			v.FileViews = append(v.FileViews, p.fileView(count))
 			left -= count
 		}
 	}
+	v.describe(pairs)
 	if len(v.FileViews) == 0 && v.Status == "" {
 		v.Status = "No recorded context for these changes."
 	}
@@ -272,16 +311,23 @@ func (p *driftPair) fileView(count int) fileView {
 	return view
 }
 
-func driftFiles(result *storedResult) []cleaveFile {
+// Read the member flags with the files, avoiding a second decode of both
+// reports. Truncated requests lazy member loading. Omitted means the
+// archive index itself is incomplete, even after that loading succeeds.
+type driftReport struct {
+	Files     []cleaveFile `json:"files"`
+	Omitted   int          `json:"omitted_files"`
+	Truncated bool         `json:"truncated"`
+}
+
+func driftReportOf(result *storedResult) driftReport {
 	var envelope struct {
-		Raw struct {
-			Files []cleaveFile `json:"files"`
-		} `json:"raw"`
+		Raw driftReport `json:"raw"`
 	}
 	if json.Unmarshal([]byte(result.RawLitmus), &envelope) != nil {
-		return nil
+		return driftReport{}
 	}
-	return envelope.Raw.Files
+	return envelope.Raw
 }
 
 func driftPaths(files []cleaveFile, version string) map[string]*cleaveFile {
@@ -296,8 +342,12 @@ func driftPaths(files []cleaveFile, version string) map[string]*cleaveFile {
 				continue
 			}
 			root, parts, hasWrapper := strings.Cut(name, "/")
-			if hasWrapper && version != "" && (strings.HasSuffix(root, "-"+version) || strings.HasSuffix(root, "@"+version)) {
-				name = root[:len(root)-len(version)] + "/" + parts
+			if hasWrapper && version != "" {
+				// Wheel metadata moves with the package version.
+				stem := strings.TrimSuffix(root, ".dist-info")
+				if strings.HasSuffix(stem, "-"+version) || strings.HasSuffix(stem, "@"+version) {
+					name = stem[:len(stem)-len(version)] + root[len(stem):] + "/" + parts
+				}
 			}
 		}
 		paths[name] = file
@@ -305,21 +355,38 @@ func driftPaths(files []cleaveFile, version string) map[string]*cleaveFile {
 	return paths
 }
 
-func changedDriftFiles(baselineFiles, currentFiles []cleaveFile, oldVersion, newVersion string) []driftPair {
+func (v *driftView) changedDriftFiles(baselineFiles, currentFiles []cleaveFile, oldVersion, newVersion string) []driftPair {
 	before, after := driftPaths(baselineFiles, oldVersion), driftPaths(currentFiles, newVersion)
+	// Embedded regions move as offsets change. Keep their evidence, but
+	// count the enclosing file only once, before applying any display cap.
+	v.Total, v.Changed = 0, 0
 	var pairs []driftPair
 	for name, file := range after {
+		if name != "" && !carvedPath(name) {
+			v.Total++
+		}
 		if prev := before[name]; prev == nil || prev.SHA256 != file.SHA256 {
 			pairs = append(pairs, driftPair{name: name, old: prev, new: file})
 		}
 	}
 	for name, file := range before {
 		if after[name] == nil {
+			if name != "" && !carvedPath(name) {
+				v.Total++
+			}
 			pairs = append(pairs, driftPair{name: name, old: file})
 		}
 	}
+	archive := v.Total > 0
+	if !archive {
+		v.Total = 1
+	}
 	for i := range pairs {
 		p := &pairs[i]
+		p.auxiliary = carvedPath(p.name) || (archive && p.name == "")
+		if !p.auxiliary {
+			v.Changed++
+		}
 		p.weight = driftPathWeight(p.name)
 		if p.new != nil {
 			p.risk = p.new.Risk

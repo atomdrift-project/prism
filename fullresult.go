@@ -61,6 +61,7 @@ type fullFile struct {
 	LLM        json.RawMessage `json:"llm"`
 	DriftRules json.RawMessage `json:"drift_heuristic"`
 	DriftLLM   json.RawMessage `json:"drift_llm"`
+	DriftML    json.RawMessage `json:"drift_ml"`
 	Ident      json.RawMessage `json:"ident"`
 	report     []byte          // the report line; nil without one
 	Size       int64           `json:"size"`
@@ -137,6 +138,7 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 		"clamav":          f.Scanners.ClamAV,
 		"drift_heuristic": f.DriftRules,
 		"drift_llm":       f.DriftLLM,
+		"drift_ml":        f.DriftML,
 	} {
 		var o struct {
 			FiresAt *int   `json:"fires_at"`
@@ -161,7 +163,7 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 			}
 		}
 		ruleset := stamp.Ruleset
-		if name == "clamav" || name == "drift_heuristic" || name == "drift_llm" {
+		if name == "clamav" || name == "drift_heuristic" || name == "drift_llm" || name == "drift_ml" {
 			ruleset = cmp.Or(o.Ruleset, ruleset)
 		}
 		ops[name] = store.Opinion{

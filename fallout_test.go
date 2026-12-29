@@ -435,16 +435,16 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 		hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "new", time.Hour),
 		hostileRow(testSHABare, "npm", "javascript", "O2(CC)", "older", 30*time.Hour),
 	}
-	// The week in progress is named, not dated: it has not finished happening.
-	if got := falloutTestView(rows, falloutTestNow, "").WindowLabel; got != "this week" {
-		t.Errorf("current-week label = %q, want this week", got)
+	// The current rolling seven-day window is named, not dated: it is still filling.
+	if got := falloutTestView(rows, falloutTestNow, "").WindowLabel; got != "in the last week" {
+		t.Errorf("current-window label = %q, want in the last week", got)
 	}
-	// A closed week is dated, inclusive of both ends, so the label says
+	// A closed window is dated, inclusive of both ends, so the label says
 	// exactly which seven days the page covers.
 	last := falloutWeekOf(falloutTestNow.AddDate(0, 0, -7), falloutTestNow)
 	archived := []feedRow{hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "old", 8*24*time.Hour)}
 	view := buildFalloutView(archived, false, falloutTestNow, last, listFilter{}, falloutAny, sensDefault)
-	if want := "Jul 27 – Aug 2"; view.WindowLabel != want {
+	if want := "Jul 22 – Jul 28"; view.WindowLabel != want {
 		t.Errorf("archive label = %q, want %q", view.WindowLabel, want)
 	}
 	if view.WeeklyCount != 1 {
@@ -761,11 +761,11 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		ShownCount:    47,
 		FirstCount:    3,
 		FirstURL:      "/fallout?first=1",
-		Chart:         falloutChart([]falloutDay{{ID: "day-2026-08-04", Summary: "24 packages · 24 catches", Count: 24, day: "2026-08-04"}}, falloutWeekStart(falloutTestNow), falloutTestNow),
-		WindowLabel:   "this week",
+		Chart:         falloutChart([]falloutDay{{ID: "day-2026-08-04", Summary: "24 packages · 24 catches", Count: 24, day: "2026-08-04"}}, falloutWeekStart(falloutTestNow), falloutTestNow, ""),
+		WindowLabel:   "in the last week",
 		MeterSegs:     []bool{true, true, false, false, false, false},
 		AllSectorsURL: "/fallout",
-		OlderURL:      "/fallout?week=2026-07-27",
+		OlderURL:      "/fallout?week=2026-07-22",
 		CurrentURL:    "/fallout",
 		Sectors: []falloutSector{
 			{Ecosystem: "npm", Color: "red", Count: 24, URL: "/fallout?ecosystem=npm"},
@@ -809,9 +809,9 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		// The ecosystem menu: every sector, each choice its own address.
 		`<option value="/fallout" selected>All ecosystems (47)</option>`,
 		`<option value="/fallout?ecosystem=npm">npm (24)</option>`,
-		`<b>47 this week</b>`,
+		`<b>47 in the last week</b>`,
 		`<a class="firsts" href="/fallout?first=1" title="Verified first against monitored feeds">3 first discoveries</a>`,
-		// The week as bars, today's linked to its band.
+		// The last 7 days as bars, today's linked to its band.
 		`<a class="chart-day is-today" href="#day-2026-08-04" title="Tue 4 Aug: 24 packages · 24 catches">`,
 		// The day head links to itself, so a day can be cited.
 		`class="day-band" id="day-2026-08-04"`,
@@ -819,10 +819,10 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`class="day-date">Tue 4 Aug</span>`,
 		`class="day-stats">24 packages · 24 catches</span>`,
 		`class="row is-fresh"`,
-		// The week nav: a link back through the archive, and no forward link
-		// on the week in progress.
-		`href="/fallout?week=2026-07-27" rel="prev"`,
-		`<span class="off" title="Week in progress">`,
+		// The window nav: a link back 7 days through the archive, and no forward
+		// link on the most recent 7 days.
+		`href="/fallout?week=2026-07-22" rel="prev"`,
+		`<span class="off" title="Most recent 7 days">`,
 		// The time-zone probe: nonced so CSP admits it, and naming the cookie
 		// viewerLocation reads back.
 		`<script nonce="test-script-nonce">`,
@@ -869,21 +869,22 @@ func TestFalloutDaySummary(t *testing.T) {
 	}
 }
 
-// TestFalloutWeekOf pins the calendar the archive is cut on: weeks start
-// Monday, a week knows whether it is the one in progress, and the links it
-// offers never point into the future or past the archive floor.
+// TestFalloutWeekOf pins the rolling 7-day calendar the archive is cut on:
+// a window covers the seven calendar days ending on t, knows whether it is the
+// current rolling window, and steps back/forward seven days at a time without
+// ever pointing into the future or past the archive floor.
 func TestFalloutWeekOf(t *testing.T) {
-	// falloutTestNow is Tue Aug 4 2026; its week began Mon Aug 3.
+	// falloutTestNow is Tue Aug 4 2026; its rolling 7-day window is Jul 29 – Aug 4.
 	now := falloutTestNow
 	for _, tt := range []struct {
 		name  string
 		day   time.Time
 		start string
 	}{
-		{"tuesday", now, "2026-08-03"},
-		{"the monday itself", time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC), "2026-08-03"},
-		{"sunday closes the week", time.Date(2026, 8, 9, 23, 59, 59, 0, time.UTC), "2026-08-03"},
-		{"the next monday opens a new one", time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC), "2026-08-10"},
+		{"tuesday", now, "2026-07-29"},
+		{"monday is still seven days back", time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC), "2026-07-28"},
+		{"end of day stays on same window", time.Date(2026, 8, 4, 23, 59, 59, 0, time.UTC), "2026-07-29"},
+		{"seven days earlier", now.AddDate(0, 0, -7), "2026-07-22"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := falloutWeekOf(tt.day, now).Date; got != tt.start {
@@ -894,16 +895,23 @@ func TestFalloutWeekOf(t *testing.T) {
 
 	current := falloutWeekOf(now, now)
 	if !current.Current || current.Next != "" {
-		t.Errorf("current week: Current=%v Next=%q, want true and no forward link", current.Current, current.Next)
+		t.Errorf("current window: Current=%v Next=%q, want true and no forward link", current.Current, current.Next)
 	}
-	if current.Prev != "2026-07-27" {
-		t.Errorf("current week Prev = %q, want 2026-07-27", current.Prev)
+	if current.Prev != "2026-07-22" {
+		t.Errorf("current window Prev = %q, want 2026-07-22", current.Prev)
 	}
 	if !current.End.Equal(current.Start.AddDate(0, 0, 7)) {
-		t.Errorf("week [%v, %v) is not seven days", current.Start, current.End)
+		t.Errorf("window [%v, %v) is not seven days", current.Start, current.End)
 	}
 
-	// The oldest week the archive reaches still has a forward link and no
+	// An archived window not aligned to today's rolling boundary clamps Next to
+	// the current window rather than pointing into the future.
+	unaligned := falloutWeekFrom(time.Date(2026, 7, 27, 0, 0, 0, 0, time.UTC), now)
+	if unaligned.Next != "2026-07-29" || unaligned.Prev != "2026-07-20" {
+		t.Errorf("unaligned window: Prev=%q Next=%q, want 2026-07-20 and 2026-07-29", unaligned.Prev, unaligned.Next)
+	}
+
+	// The oldest window the archive reaches still has a forward link and no
 	// backward one — the floor is where the older link stops being offered.
 	floor := falloutWeekOf(now.AddDate(0, 0, -7*falloutArchiveWeeks), now)
 	if floor.Prev != "" {
@@ -911,6 +919,18 @@ func TestFalloutWeekOf(t *testing.T) {
 	}
 	if floor.Next == "" || floor.Current {
 		t.Errorf("archive floor: Next=%q Current=%v, want a forward link and not current", floor.Next, floor.Current)
+	}
+
+	// The chart on the current rolling window covers the last 7 days ending
+	// today, with Today last and no ahead days.
+	bars := falloutChart(nil, current.Start, now, "")
+	if len(bars) != 7 || bars[0].Label != "Wed" || bars[6].Label != "Tue" || !bars[6].Today {
+		t.Errorf("rolling chart bars = %+v, want Wed..Tue with Tue today", bars)
+	}
+	for i, b := range bars {
+		if b.Ahead {
+			t.Errorf("bar %d (%s) marked Ahead on rolling 7-day window", i, b.Label)
+		}
 	}
 }
 
@@ -923,12 +943,13 @@ func TestParseFalloutWeek(t *testing.T) {
 		name, raw, want string
 		wantErr         bool
 	}{
-		{name: "empty is the week in progress", raw: "", want: "2026-08-03"},
-		{name: "a monday", raw: "2026-07-27", want: "2026-07-27"},
-		{name: "a mid-week date resolves to its week", raw: "2026-07-30", want: "2026-07-27"},
-		{name: "whitespace", raw: "  2026-07-27  ", want: "2026-07-27"},
+		{name: "empty is the rolling last 7 days", raw: "", want: "2026-07-29"},
+		{name: "the previous 7 days", raw: "2026-07-22", want: "2026-07-22"},
+		{name: "any archived start date stays exact", raw: "2026-07-27", want: "2026-07-27"},
+		{name: "whitespace", raw: "  2026-07-22  ", want: "2026-07-22"},
 		{name: "not a date", raw: "last-week", wantErr: true},
 		{name: "not a date at all", raw: "../../etc/passwd", wantErr: true},
+		{name: "extends past today", raw: "2026-07-30", wantErr: true},
 		{name: "next week", raw: "2026-08-10", wantErr: true},
 		{name: "older than the archive", raw: "2020-01-06", wantErr: true},
 	} {
@@ -949,15 +970,15 @@ func TestParseFalloutWeek(t *testing.T) {
 		})
 	}
 
-	// The week in progress is reachable by its own date as well as by the
-	// bare URL, and both know they are current — otherwise the dated form
-	// would render a "newer" link to nowhere.
-	dated, err := parseFalloutWeek("2026-08-03", now)
+	// The current rolling window is reachable by its own start date as well as
+	// by the bare URL, and both know they are current — otherwise the dated
+	// form would render a "newer" link to nowhere.
+	dated, err := parseFalloutWeek("2026-07-29", now)
 	if err != nil || !dated.Current {
-		t.Errorf("dated current week: Current=%v err=%v, want current", dated.Current, err)
+		t.Errorf("dated current window: Current=%v err=%v, want current", dated.Current, err)
 	}
 	if dated.param() != "" {
-		t.Errorf("current week param = %q, want the bare /fallout", dated.param())
+		t.Errorf("current window param = %q, want the bare /fallout", dated.param())
 	}
 }
 
@@ -982,9 +1003,9 @@ func TestFalloutWeekSnapshotArgs(t *testing.T) {
 			t.Skipf("no zone database: %v", err)
 		}
 		reader := falloutWeekOf(now.In(loc), now.In(loc))
-		if reader.Date != "2026-08-03" {
-			// Kiritimati is far enough ahead that "now" can be a different
-			// week there; that is a different week's snapshot, not a gap.
+		if reader.Date != "2026-07-29" {
+			// Kiritimati is far enough ahead that "now" can already be the next
+			// calendar day there; that is a different window's snapshot, not a gap.
 			continue
 		}
 		if reader.Start.Before(args.since) || reader.End.After(args.until) {
@@ -1109,31 +1130,32 @@ func TestHandleFalloutWeekParam(t *testing.T) {
 		return w.Body.String()
 	}
 
-	week := falloutWeekOf(time.Now().UTC(), time.Now().UTC())
+	now := time.Now().UTC()
+	week := falloutWeekOf(now, now)
 	older := week.Prev
 	if older == "" {
-		t.Fatal("the current week should always offer an older week")
+		t.Fatal("the current window should always offer an older 7-day window")
 	}
 
 	live := get("/fallout")
-	if !strings.Contains(live, "this week") {
-		t.Error("the bare log should be titled this week")
+	if !strings.Contains(live, "in the last week") {
+		t.Error("the bare log should be titled in the last week")
 	}
 	if !strings.Contains(live, `href="/fallout?week=`+older+`"`) {
 		t.Errorf("the bare log has no link back to %s:\n%s", older, live)
 	}
 
-	// An archive week, with a verification filter that must survive every
+	// An archive window, with a verification filter that must survive every
 	// link the page draws.
 	archive := get("/fallout?week=" + older + "&verified=1")
-	if strings.Contains(archive, ">this week<") {
-		t.Error("an archive week must not be titled this week")
+	if strings.Contains(archive, "in the last week") {
+		t.Error("an archive window must not be titled in the last week")
 	}
-	before := falloutWeekOf(week.Start.AddDate(0, 0, -14), week.Start)
+	before := falloutWeekFrom(week.Start.AddDate(0, 0, -14), now)
 	for _, want := range []string{
-		// The older step keeps the filter and walks one more week back.
+		// The older step keeps the filter and walks seven more days back.
 		"verified=1&amp;week=" + before.Date,
-		`href="/fallout?verified=1"`, // the way back to the live week
+		`href="/fallout?verified=1"`, // the way back to the live window
 	} {
 		if !strings.Contains(archive, want) {
 			t.Errorf("archive page missing %q:\n%s", want, archive)
@@ -1141,10 +1163,10 @@ func TestHandleFalloutWeekParam(t *testing.T) {
 	}
 
 	// Unusable weeks: neither may reach the template as anything but the
-	// week in progress.
-	for _, bad := range []string{"?week=tomorrow", "?week=2000-01-03", "?week=" + time.Now().AddDate(0, 0, 30).Format(falloutWeekLayout)} {
-		if page := get("/fallout" + bad); !strings.Contains(page, "this week") {
-			t.Errorf("GET /fallout%s did not fall back to the week in progress", bad)
+	// rolling last 7 days.
+	for _, bad := range []string{"?week=tomorrow", "?week=2000-01-03", "?week=" + now.AddDate(0, 0, 30).Format(falloutWeekLayout)} {
+		if page := get("/fallout" + bad); !strings.Contains(page, "in the last week") {
+			t.Errorf("GET /fallout%s did not fall back to the rolling last 7 days", bad)
 		}
 	}
 }
@@ -1170,19 +1192,18 @@ func TestFormulaTiers(t *testing.T) {
 	}
 }
 
-// TestLiveFeedArgs pins which fallout weeks the live pre-cache tier keeps
-// current: the UTC week always, and a neighbour only while some reader's zone
-// is still (or already) in it.
+// TestLiveFeedArgs pins which rolling 7-day fallout windows the live pre-cache
+// tier keeps current: every calendar date currently active somewhere between
+// UTC-12 and UTC+14.
 func TestLiveFeedArgs(t *testing.T) {
 	tests := []struct {
 		name string
 		now  time.Time
-		want []string // week dates, after the Malware list
+		want []string // window start dates, after the Malware list
 	}{
-		{"midweek", time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC), []string{"2026-12-07"}},
-		{"monday morning, west still in last week", time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC), []string{"2026-11-30", "2026-12-07"}},
-		{"monday afternoon, every zone moved on", time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC), []string{"2026-12-07"}},
-		{"sunday noon, far east in next week", time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC), []string{"2026-12-07", "2026-12-14"}},
+		{"early utc, west still yesterday", time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC), []string{"2026-12-02", "2026-12-03"}},
+		{"midday overlap, three civil dates active", time.Date(2026, 12, 9, 11, 0, 0, 0, time.UTC), []string{"2026-12-02", "2026-12-03", "2026-12-04"}},
+		{"afternoon utc, east already tomorrow", time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC), []string{"2026-12-03", "2026-12-04"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1198,9 +1219,9 @@ func TestLiveFeedArgs(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := falloutWeekOf(day, tc.now).snapshotArgs()
+				want := falloutWeekFrom(day, tc.now).snapshotArgs()
 				if feedCacheKey(&got[i+1]) != feedCacheKey(&want) {
-					t.Errorf("view %d = %q, want week %s", i+1, feedCacheKey(&got[i+1]), date)
+					t.Errorf("view %d = %q, want window %s", i+1, feedCacheKey(&got[i+1]), date)
 				}
 			}
 		})
@@ -1477,5 +1498,46 @@ func TestThreadGroups(t *testing.T) {
 		if g.Name != w.name || g.Title != w.title || g.Date != w.date || g.Linked != w.linked || !slices.Equal(labels, w.labels) || !slices.Equal(shas, w.shas) {
 			t.Errorf("group %d = {%q %q %q linked=%v %v %v}, want %+v", i, g.Name, g.Title, g.Date, g.Linked, labels, shas, w)
 		}
+	}
+}
+
+func TestFalloutPopularitySort(t *testing.T) {
+	now := falloutTestNow
+	week := falloutWeekOf(now, now)
+	cold := hostileRow(shaN(0), "npm", "javascript", "O1(C)", "newest-cold", 10*time.Minute)
+	warm := hostileRow(shaN(1), "pypi", "python", "O2(Ca)", "warm-clam", 4*time.Hour)
+	warm.Corroborated, warm.Accusers, warm.ClamAVHostile = true, []string{"aikido"}, true // 2 sources: AK, CA
+	hot := hostileRow(shaN(2), "npm", "javascript", "O3(Eu)", "hot-yesterday", 26*time.Hour)
+	hot.Corroborated, hot.Accusers = true, []string{"aikido", "osm", "socket", "osv"} // 4 sources
+	tiedMoreDownloads := hostileRow(shaN(3), "npm", "javascript", "O4(Cm)", "warm-popular", 28*time.Hour)
+	tiedMoreDownloads.Corroborated, tiedMoreDownloads.Accusers, tiedMoreDownloads.Downloads = true, []string{"aikido", "osm"}, 5000 // 2 sources, higher downloads
+
+	view := buildFalloutView([]feedRow{cold, warm, hot, tiedMoreDownloads}, false, now, week, listFilter{sort: "popular"}, falloutAny, sensDefault)
+	if len(view.Days) != 1 || view.Days[0].ID != "popular" || view.Days[0].Label != "Most popular" {
+		t.Fatalf("popular Days = %+v, want one Most popular band", view.Days)
+	}
+	if len(view.ChartDays) != 2 {
+		t.Fatalf("ChartDays = %d, want 2 calendar days preserved for the chart", len(view.ChartDays))
+	}
+	var got []string
+	for _, r := range view.Days[0].Rows {
+		got = append(got, r.Package)
+	}
+	want := []string{"hot-yesterday", "warm-popular", "warm-clam", "newest-cold"}
+	if !slices.Equal(got, want) {
+		t.Errorf("popularity order = %v, want %v", got, want)
+	}
+
+	if u := falloutURL("", listFilter{eco: "python", sort: "popular"}, "", sensDefault); u != "/fallout?eco=python&sort=popular" {
+		t.Errorf("falloutURL = %q", u)
+	}
+	if u := listURL("/malware", listFilter{sort: "popular"}, true, "", sensDefault); u != "/malware?feeds=1&sort=popular" {
+		t.Errorf("listURL = %q", u)
+	}
+	var d falloutPageData
+	d.linkFilters(listFilter{sort: "popular"}, func(g listFilter) string { return falloutURL("", g, "", sensDefault) })
+	if len(d.SortOptions) != 2 || d.SortOptions[0].URL != "/fallout" || d.SortOptions[0].Active ||
+		d.SortOptions[1].URL != "/fallout?sort=popular" || !d.SortOptions[1].Active {
+		t.Errorf("SortOptions = %+v", d.SortOptions)
 	}
 }

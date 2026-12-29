@@ -124,6 +124,7 @@ func TestResultJudgeBoard(t *testing.T) {
 	files[0]["llm"] = map[string]any{"outcome": "error", "class": "hostile"}
 	files[0]["drift_heuristic"] = map[string]any{"base": hexDigest("old"), "class": "hostile"}
 	files[0]["drift_llm"] = map[string]any{"base": hexDigest("old"), "class": "suspicious"}
+	files[0]["drift_ml"] = map[string]any{"base": hexDigest("old"), "class": "benign"}
 	res, err := storedResultFromFull(resultBody(t, files, reports), "demo.tgz", sha)
 	if err != nil {
 		t.Fatal(err)
@@ -142,15 +143,16 @@ func TestResultJudgeBoard(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := buf.String()
-		if strings.Count(page, `class="judge`) != 7 { // the board and its six boxes
-			t.Fatalf("%s: expected a single board with six judges", tab)
+		if strings.Count(page, `class="judge`) != 8 { // the board and its seven boxes
+			t.Fatalf("%s: expected a single board with seven judges", tab)
 		}
 		for _, want := range []string{
 			`aria-label="Heuristics · suspicious">H</span>`,
 			`aria-label="Machine learning · benign">M</span>`,
 			`class="judge" role="img" tabindex="0" aria-label="LLM · no judgment">L</span>`,
-			`aria-label="Drift Heuristics · hostile">D</span>`,
+			`aria-label="Drift Heuristics · hostile">DH</span>`,
 			`aria-label="Drift LLM · suspicious">DL</span>`,
+			`aria-label="Drift ML · benign">DM</span>`,
 			`class="judge" role="img" tabindex="0" aria-label="Triage · no judgment">T</span>`,
 		} {
 			var found bool
@@ -160,10 +162,31 @@ func TestResultJudgeBoard(t *testing.T) {
 			}
 		}
 	}
-	res.Drift.Baseline = sha
+	// A missing vote is distinct from a missing comparison.
+	res.Drift.LLM, res.Drift.ML = driftOpinion{}, driftOpinion{}
 	data = prepareResultData(res.Filename, sha, &res)
-	if data.HasDrift || data.Judges[3].Class != "" || data.Judges[4].Class != "" {
-		t.Error("a self-comparison must leave both Drift judges gray")
+	var partial bytes.Buffer
+	if err := tmpl.Execute(&partial, data); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(partial.String(), `aria-label="Drift LLM · no judgment">DL</span>`) ||
+		!strings.Contains(partial.String(), `aria-label="Drift ML · no judgment">DM</span>`) ||
+		!strings.Contains(partial.String(), `aria-label="Drift Heuristics · hostile">DH</span>`) {
+		t.Error("a heuristic-only comparison should keep all three Drift slots")
+	}
+
+	res.Drift.Baseline = sha
+	for _, comparison := range []*driftRecord{res.Drift, nil} {
+		res.Drift = comparison
+		data = prepareResultData(res.Filename, sha, &res)
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			t.Fatal(err)
+		}
+		page := buf.String()
+		if data.HasDrift || strings.Contains(page, "?tab=drift") || strings.Contains(page, "Drift Heuristics ·") || strings.Contains(page, ">DM</span>") || strings.Contains(page, ">DL</span>") {
+			t.Errorf("unexpected Drift tab or judges without a distinct baseline: %+v", comparison)
+		}
 	}
 
 	for _, tc := range []struct{ label, class string }{
@@ -216,8 +239,7 @@ func TestOptionalClamAVJudge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := hostileJudges(sha, fullOpinions(&full[0], time.Time{}, head.Scan))
-		if got != (judgeMarks{ClamAV: tc.want == "hostile"}) {
+		if got := hostileJudges(sha, fullOpinions(&full[0], time.Time{}, head.Scan)); got != (judgeMarks{}) {
 			t.Errorf("%+v: unexpected listing marks %+v", tc, got)
 		}
 	}

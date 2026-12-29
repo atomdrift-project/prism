@@ -311,7 +311,7 @@ func TestRecentWeekRows(t *testing.T) {
 				n           int
 			}{
 				{monday, monday, tt.this},
-				{monday.AddDate(0, 0, -7), monday.Add(-2 * time.Hour), tt.last},
+				{monday.AddDate(0, 0, -7), monday.AddDate(0, 0, -7), tt.last},
 			} {
 				if w.n < 0 {
 					continue

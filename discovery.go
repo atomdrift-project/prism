@@ -117,7 +117,7 @@ func discoveryBadge(d *hopper.Discovery, now time.Time) string {
 	case "first":
 		return "1st"
 	case "exclusive":
-		return "Exclusive"
+		return "!"
 	}
 	return ""
 }

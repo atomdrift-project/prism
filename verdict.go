@@ -63,16 +63,17 @@ func (j *sampleJudgments) board(drift *driftRecord, review *hopper.LookupReview)
 	if j == nil {
 		return nil // older cached result without individual judgments
 	}
-	var rules, llm string
-	if drift != nil {
-		rules, llm = drift.Heuristic.Class, drift.LLM.Class
-	}
 	board := []judge{
 		{Code: "H", Name: "Heuristics", Class: j.Heuristics},
 		{Code: "M", Name: "Machine learning", Class: j.ML},
 		{Code: "L", Name: "LLM", Class: j.LLM},
-		{Code: "D", Name: "Drift Heuristics", Class: rules},
-		{Code: "DL", Name: "Drift LLM", Class: llm},
+	}
+	if drift != nil {
+		board = append(board,
+			judge{Code: "DH", Name: "Drift Heuristics", Class: drift.Heuristic.Class},
+			judge{Code: "DL", Name: "Drift LLM", Class: drift.LLM.Class},
+			judge{Code: "DM", Name: "Drift ML", Class: drift.ML.Class},
+		)
 	}
 	if j.ClamAV != "" {
 		board = append(board, judge{Code: "C", Name: "ClamAV", Class: j.ClamAV})
@@ -80,22 +81,72 @@ func (j *sampleJudgments) board(drift *driftRecord, review *hopper.LookupReview)
 	return append(board, triageJudge(review))
 }
 
-// Keep hostile calls on the individual file even when a list folds releases.
-// A scanner hit needs no baseline and can accompany either Drift mark.
+type driftVote uint8
+
+const (
+	driftUnjudged driftVote = iota
+	driftBenign
+	driftSuspicious
+	driftHostile
+)
+
+var driftVoteLabels = [...]string{"no judgment", "benign", "suspicious", "hostile"}
+
+func driftVoteOf(class string) driftVote {
+	switch class {
+	case "benign":
+		return driftBenign
+	case "suspicious":
+		return driftSuspicious
+	case "hostile":
+		return driftHostile
+	default:
+		return driftUnjudged
+	}
+}
+
+func (v driftVote) String() string {
+	return driftVoteLabels[v]
+}
+
+// Keep the comparison votes on the individual file when a list folds releases.
 type judgeMarks struct {
-	Heuristic bool
-	LLM       bool
-	ClamAV    bool
+	Heuristic driftVote
+	LLM       driftVote
+	ML        driftVote
+}
+
+func (m judgeMarks) Arrow() bool {
+	return m.Heuristic == driftHostile || m.ML == driftHostile
+}
+
+func (m judgeMarks) Crystal() bool {
+	return m.LLM == driftHostile
+}
+
+func (m judgeMarks) Label() string {
+	return "Drift Heuristics · " + m.Heuristic.String() +
+		" | Drift LLM · " + m.LLM.String() +
+		" | Drift ML · " + m.ML.String()
 }
 
 func hostileJudges(sha string, opinions map[string]store.Opinion) judgeMarks {
-	clam := opinions["clamav"]
-	marks := judgeMarks{ClamAV: clam.Outcome == "ok" && clam.Class == "hostile"}
 	if d := recordedDrift(opinions); d != nil && d.Baseline != sha {
-		marks.Heuristic = d.Heuristic.Class == "hostile"
-		marks.LLM = d.LLM.Class == "hostile"
+		marks := judgeMarks{
+			Heuristic: driftVoteOf(d.Heuristic.Class),
+			LLM:       driftVoteOf(d.LLM.Class),
+			ML:        driftVoteOf(d.ML.Class),
+		}
+		if marks.Arrow() || marks.Crystal() {
+			return marks
+		}
 	}
-	return marks
+	return judgeMarks{}
+}
+
+func clamAVHostile(opinions map[string]store.Opinion) bool {
+	clam := opinions["clamav"]
+	return clam.Outcome == "ok" && clam.Class == "hostile"
 }
 
 // verdictTTL bounds how stale the verdict on a cached page may be. The page

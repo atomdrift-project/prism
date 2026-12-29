@@ -1119,8 +1119,9 @@ type feedRow struct {
 	// advisory has cited (hopper's sightings ledger, via samples.corroborated) —
 	// the per-row periscope. Lists name the citing feeds by code (SightedBy);
 	// the detail page names only open databases and blogs (DetectedBy).
-	Corroborated bool
-	JudgeMarks   judgeMarks
+	Corroborated  bool
+	ClamAVHostile bool
+	JudgeMarks    judgeMarks
 	// Reported marks a release a malware report covers, published by OSV or
 	// proposed to OSSF, what ?unreported=1 leaves out. A CVE does not count:
 	// it is no report of malware.
@@ -1654,25 +1655,26 @@ type cachedFeedSample struct {
 	// samples.corroborated flag (sightings ledger). See feedRow.
 	Why string
 	// LLMGrade is the LLM pass's own raw verdict; see feedRow.
-	LLMGrade     string
-	FiresAt      *int    // see feedRow
-	Cutoff       *uint16 // see feedRow
-	TopTraits    []feedTrait
-	Conf         int
-	Corroborated bool
-	JudgeMarks   judgeMarks
-	Reported     bool // see feedRow
-	Vetted       bool // see feedRow
-	DualUse      bool // see feedRow
-	ReviewedBad  bool // see feedRow
-	ReviewedGood bool // see feedRow
-	LabelBad     bool // see feedRow
-	Downloads    int64
-	Probability  float64
-	SuspiciousT  float64
-	HostileT     float64
-	Threshold    float64 // v=5 only; zero for v=4 inputs
-	Class        int     // v=5 only; mirrored from envelope for rendering
+	LLMGrade      string
+	FiresAt       *int    // see feedRow
+	Cutoff        *uint16 // see feedRow
+	TopTraits     []feedTrait
+	Conf          int
+	Corroborated  bool
+	ClamAVHostile bool
+	JudgeMarks    judgeMarks
+	Reported      bool // see feedRow
+	Vetted        bool // see feedRow
+	DualUse       bool // see feedRow
+	ReviewedBad   bool // see feedRow
+	ReviewedGood  bool // see feedRow
+	LabelBad      bool // see feedRow
+	Downloads     int64
+	Probability   float64
+	SuspiciousT   float64
+	HostileT      float64
+	Threshold     float64 // v=5 only; zero for v=4 inputs
+	Class         int     // v=5 only; mirrored from envelope for rendering
 }
 
 // cleaveReport is constructed from JSONL output (multiple lines).
@@ -3751,6 +3753,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		row := feedRowFromStore(&rows[i], now)
 		if ops := opinions[rows[i].ID]; ops != nil {
 			row.JudgeMarks = hostileJudges(row.SHA256, ops)
+			row.ClamAVHostile = clamAVHostile(ops)
 		}
 		if s, ok := sightings[string(rows[i].SHA256)]; ok {
 			row.Accusers, row.Vetted, row.Reported, row.SightedAt = s.accusers, s.vetted, s.reported, s.earliest
@@ -4024,6 +4027,7 @@ func feedRowsFromSnapshot(snapshot cachedFeedSnapshot) []feedRow {
 			LLMGrade:       sample.LLMGrade,
 			JudgeMarks:     sample.JudgeMarks,
 			Corroborated:   sample.Corroborated,
+			ClamAVHostile:  sample.ClamAVHostile,
 			Reported:       sample.Reported,
 			DualUse:        sample.DualUse,
 			ReviewedBad:    sample.ReviewedBad,
@@ -4096,17 +4100,16 @@ func refreshFeedCacheLoop(ctx context.Context) {
 }
 
 // liveFeedArgs are the views the live tier keeps current at now: the Malware
-// list, and every fallout week some reader's zone is in. That is the UTC week,
-// plus its neighbour while the zone padding still reaches across a Monday —
-// a reader west of UTC is in last week until Monday afternoon UTC, one far
-// east is in next week from Sunday morning.
+// list, and every rolling seven-day fallout window some reader's zone is in.
+// Civil time zones span UTC-12 to UTC+14, so at any instant two (or between
+// 10:00 and 12:00 UTC, three) calendar dates are "today" somewhere on earth.
 func liveFeedArgs(now time.Time) []feedQueryArgs {
+	utc := now.UTC()
+	first := falloutDayStart(utc.Add(-12 * time.Hour))
+	last := falloutDayStart(utc.Add(14 * time.Hour))
 	live := []feedQueryArgs{malwareArgs(false)}
-	for _, days := range []int{-7, 0, 7} {
-		args := falloutWeekOf(now.AddDate(0, 0, days), now).snapshotArgs()
-		if !now.Before(args.since) && now.Before(args.until) {
-			live = append(live, args)
-		}
+	for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
+		live = append(live, falloutWeekOf(day, utc).snapshotArgs())
 	}
 	return live
 }
@@ -4242,13 +4245,13 @@ func feedStaticPrecacheLoop(ctx context.Context) {
 				logger.Warn("feed static pre-cache refresh failed", "key", feedCacheKey(v), "error", err)
 			}
 		}
-		// The weeks behind the current one, which the live tier keeps. The
-		// week query is the whole cost of a fallout render (14s cold on a
-		// busy archive week, against 6ms to build the view from its rows),
-		// and "‹ Older week" is the one link the page offers — so the reader
-		// who follows it should not be the one who pays for the query. A
-		// finished week does not change, so it is warmed once and then left
-		// alone.
+		// The seven-day windows behind the current one, which the live tier
+		// keeps. The window query is the whole cost of a fallout render (14s
+		// cold on a busy archive window, against 6ms to build the view from
+		// its rows), and "Older 7 days ›" is the one link the page offers — so
+		// the reader who follows it should not be the one who pays for the
+		// query. A finished window does not change, so it is warmed once and
+		// then left alone.
 		now := time.Now().UTC()
 		week := falloutWeekOf(now, now)
 		for range falloutPrecacheWeeks - 1 {
@@ -4434,6 +4437,7 @@ func cachedFeedSamplesFromRows(rows []feedRow) []cachedFeedSample {
 			LLMGrade:       row.LLMGrade,
 			JudgeMarks:     row.JudgeMarks,
 			Corroborated:   row.Corroborated,
+			ClamAVHostile:  row.ClamAVHostile,
 			Reported:       row.Reported,
 			DualUse:        row.DualUse,
 			ReviewedBad:    row.ReviewedBad,
@@ -5836,6 +5840,9 @@ type listFilter struct {
 	// shape is ?mol=: a malecule shape (mol.Shape), or a value no shape
 	// spells, kept so it matches nothing (shapeFromQuery).
 	shape string
+	// sort is ?sort=popular on the Fallout and Malware logs; empty for the
+	// default newest-first order.
+	sort string
 	// first is ?first=1: only what was seen here first (FirstSeenHere). The
 	// logs read it; the firehose, which pages through the database, does not.
 	first bool
@@ -5852,11 +5859,16 @@ type listFilter struct {
 // ok is false then, and the response is written.
 func listFilters(w http.ResponseWriter, r *http.Request, path string) (f listFilter, ok bool) {
 	q := r.URL.Query()
+	order := ""
+	if strings.EqualFold(strings.TrimSpace(q.Get("sort")), "popular") {
+		order = "popular"
+	}
 	f = listFilter{
 		eco:        canonicalEcosystem(cmp.Or(q.Get("eco"), q.Get("ecosystem"))),
 		source:     pkgparse.FeedSource(cmp.Or(q.Get("source"), q.Get("domain"))),
 		feed:       pkgparse.SightingFeed(q.Get("feed")),
 		shape:      shapeFromQuery(q),
+		sort:       order,
 		first:      q.Get("first") == "1",
 		unreported: q.Get("unreported") == "1",
 	}

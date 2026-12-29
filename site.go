@@ -88,7 +88,7 @@ type preview struct {
 	Lede    string
 	// Empty is what the list says when it has no rows.
 	Empty string
-	// Count is the link to the whole log, "650 this week": the catches of
+	// Count is the link to the whole log, "650 in the last week": the catches of
 	// Period, and First those of them seen here first. Period is empty when
 	// the log could not be read, and the link then says only where it goes.
 	Period string
@@ -157,7 +157,7 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 	if data.HasHopper {
 		now := time.Now().In(viewerLocation(r))
 		data.Previews = []preview{
-			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Empty: "Nothing this week."},
+			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Empty: "Nothing in the last week."},
 			{Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet."},
 		}
 		previewFallout(r.Context(), &data.Previews[0], now)
@@ -168,8 +168,8 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// previewFallout fills p with the head of this week's Fallout page, in the
-// order that page shows it, under the week's counts.
+// previewFallout fills p with the head of the last week's Fallout page, in the
+// order that page shows it, under the window's counts.
 func previewFallout(ctx context.Context, p *preview, now time.Time) {
 	week := falloutWeekOf(now, now)
 	args := week.snapshotArgs()
@@ -179,7 +179,7 @@ func previewFallout(ctx context.Context, p *preview, now time.Time) {
 		return
 	}
 	view := buildFalloutView(feedRowsWithDiscovery(ctx, snapshot), snapshot.Truncated, now, week, listFilter{}, falloutAny, sensDefault)
-	p.fill(&view, "this week", view.Days)
+	p.fill(&view, view.WindowLabel, view.Days)
 }
 
 // previewMalware fills p with the head of the Malware page, in the order that
@@ -230,6 +230,9 @@ func buildMalwareView(rows []feedRow, f listFilter, sens sensitivity, now time.T
 	for i := range view.Days {
 		view.Days[i].Summary = plural(view.Days[i].Count, "sample", "samples")
 	}
+	for i := range view.ChartDays {
+		view.ChartDays[i].Summary = plural(view.ChartDays[i].Count, "sample", "samples")
+	}
 	return view
 }
 
@@ -258,6 +261,8 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 	feedsOnly := parseBoolQuery(query.Get("feeds"))
 	link := func(g listFilter) string { return listURL("/"+malwareList, g, feedsOnly, "", sens) }
 	now := time.Now().In(viewerLocation(r))
+	canonical := f
+	canonical.sort = ""
 	data := falloutPageData{
 		Heading:        malwareHeading,
 		Lede:           malwareLede,
@@ -277,7 +282,7 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 		Chrome:         newChrome(r, malwareList),
 		// One page, always the newest: there is no other week to name.
 		CurrentWeek:  true,
-		CanonicalURL: listURL("/"+malwareList, f, false, "", sensDefault),
+		CanonicalURL: listURL("/"+malwareList, canonical, false, "", sensDefault),
 		SensMeter: sensMeter(sens, func(s sensitivity) string {
 			return listURL("/"+malwareList, f, feedsOnly, "", s)
 		}),
@@ -302,8 +307,13 @@ func handleMalware(w http.ResponseWriter, r *http.Request) {
 			view := buildMalwareView(rows, f, sens, now)
 			data.show(&view, f, link)
 			// Malware has no week of its own: the chart is the seven days to now.
-			y, m, d := now.Date()
-			data.Chart = falloutChart(view.Days, time.Date(y, m, d-6, 0, 0, 0, 0, now.Location()), now)
+			chartAnchor := ""
+			if f.sort == "popular" {
+				newest := f
+				newest.sort = ""
+				chartAnchor = link(newest)
+			}
+			data.Chart = falloutChart(view.ChartDays, falloutWeekStart(now), now, chartAnchor)
 		}
 	}
 	if err := falloutTemplate.Execute(w, data); err != nil {
@@ -433,7 +443,15 @@ func rankPills(counts map[string]int, selected string, link func(eco string) str
 // than the one in progress.
 func listURL(path string, f listFilter, feedsOnly bool, week string, sens sensitivity) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"eco": f.eco, "source": f.source, "feed": f.feed, "mol": f.shape, "week": week, "sensitivity": sens.param()} {
+	for k, v := range map[string]string{
+		"eco":         f.eco,
+		"source":      f.source,
+		"feed":        f.feed,
+		"mol":         f.shape,
+		"sort":        f.sort,
+		"week":        week,
+		"sensitivity": sens.param(),
+	} {
 		if v != "" {
 			q.Set(k, v)
 		}

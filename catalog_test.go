@@ -1127,9 +1127,9 @@ func TestListingSnapshotJudgeMarks(t *testing.T) {
 			t.Fatal(err)
 		}
 		rows := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(fetch.rows)})
-		want := judgeMarks{Heuristic: true, LLM: true, ClamAV: true}
-		if len(rows) != 1 || rows[0].SHA256 != pkg || rows[0].JudgeMarks != want {
-			t.Fatalf("%s: expected all three marks on the package, got %+v", feedCacheKey(&args), rows)
+		want := judgeMarks{Heuristic: driftHostile, LLM: driftHostile}
+		if len(rows) != 1 || rows[0].SHA256 != pkg || rows[0].JudgeMarks != want || !rows[0].ClamAVHostile {
+			t.Fatalf("%s: expected Drift marks and ClamAVHostile on the package, got %+v", feedCacheKey(&args), rows)
 		}
 	}
 }

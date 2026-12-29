@@ -139,6 +139,9 @@ func foldReleaseGroup(group []feedRow) feedRow {
 		if r.Corroborated {
 			rep.Corroborated = true
 		}
+		if r.ClamAVHostile {
+			rep.ClamAVHostile = true
+		}
 		if !r.SightedAt.IsZero() && (rep.SightedAt.IsZero() || r.SightedAt.Before(rep.SightedAt)) {
 			rep.SightedAt = r.SightedAt
 		}

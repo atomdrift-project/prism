@@ -364,7 +364,7 @@ func TestReviewPage(t *testing.T) {
 	}
 	body := rr.Body.String()
 	for _, want := range []string{
-		"<h1>Review</h1>", "Traceable catches short of Fallout, this week.", `id="search-input" value=""`,
+		"<h1>Review</h1>", "Traceable catches short of Fallout, in the last week.", `id="search-input" value=""`,
 		`title="OpenHash: Review" href="/v2/review.atom"`,
 		`title="OpenHash: Review (PURLs)" href="/v2/review-purl.atom"`,
 		`href="/v2/review.atom">Atom feed</a>`,
@@ -412,7 +412,7 @@ func TestHomePreviews(t *testing.T) {
 	err := parseForTest(t, "home.html").Execute(&sb, homePageData{
 		HasHopper: true,
 		Previews: []preview{
-			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Rows: []falloutRow{thread}, Period: "this week", Count: 456, First: 101},
+			{Slug: "fallout", Heading: falloutHeading, Lede: falloutLede, Rows: []falloutRow{thread}, Period: "in the last week", Count: 456, First: 101},
 			{Slug: malwareList, Heading: malwareHeading, Lede: malwareLede, Empty: "Nothing yet."},
 		},
 	})
@@ -423,7 +423,7 @@ func TestHomePreviews(t *testing.T) {
 	for _, want := range []string{
 		`<h2 id="fallout-h">Fallout</h2>`,
 		`<p>Supply-chain attacks.</p>`,
-		`<a class="link" href="/fallout">456 this week</a>`,
+		`<a class="link" href="/fallout">456 in the last week</a>`,
 		`<a class="firsts" href="/fallout?first=1" title="Verified first against monitored feeds">101 first discoveries</a>`,
 		`<h2 id="malware-h">Zero-Day Malware</h2>`,
 		`<p>Recently discovered malware across the Internet.</p>`,
@@ -598,77 +598,76 @@ func TestCSPAllowsTheAPI(t *testing.T) {
 	}
 }
 
-// TestReviewMarks checks that list and preview rows render at most one status
-// mark in priority order: 1st (caught before any external feed), confirmed
-// verdict (green check), else sighted elsewhere.
+// TestReviewMarks checks that list and preview rows render at most one
+// discovery/review mark in priority order (1st/!, else confirmed verdict),
+// while the Geiger sightings heat indicator renders independently on sighted
+// non-benign rows.
 func TestReviewMarks(t *testing.T) {
 	tmpl := parseForTest(t, "home.html")
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name string
-		row  feedRow
-		want string
-		nots []string
+		name  string
+		row   feedRow
+		wants []string
+		nots  []string
 	}{
 		{
-			name: "verified exclusive beats confirmed malicious",
-			row:  feedRow{Classification: "hostile", ReviewedBad: true, Discovery: testDiscovery("exclusive")},
-			want: `class="first-badge"`,
-			nots: []string{`Confirmed:`, `Sighted elsewhere`},
+			name:  "verified exclusive renders yellow exclamation and beats confirmed malicious",
+			row:   feedRow{Classification: "hostile", ReviewedBad: true, Discovery: testDiscovery("exclusive")},
+			wants: []string{`class="first-badge is-exclusive"`, `aria-label="Exclusive discovery"`, `>!</span>`},
+			nots:  []string{`Confirmed:`, `Sighted elsewhere`},
 		},
 		{
-			name: "first before external sighting beats confirmed and sighted",
-			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, Discovery: testDiscovery("first")},
-			want: `class="first-badge"`,
-			nots: []string{`Confirmed:`, `Sighted elsewhere`},
+			name:  "first before external sighting beats confirmed and coexists with heat meter",
+			row:   feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, Discovery: testDiscovery("first")},
+			wants: []string{`class="first-badge"`, `>1st</span>`, `aria-label="Sighted elsewhere"`},
+			nots:  []string{`Confirmed:`, `is-exclusive`},
 		},
 		{
-			name: "corpus import never claims first",
-			row:  feedRow{Classification: "hostile", Feed: "bazaar", ReviewedBad: true},
-			want: `aria-label="Confirmed: malicious"`,
-			nots: []string{`class="first-badge"`, `Sighted elsewhere`},
+			name:  "corpus import never claims first",
+			row:   feedRow{Classification: "hostile", Feed: "bazaar", ReviewedBad: true},
+			wants: []string{`aria-label="Confirmed: malicious"`},
+			nots:  []string{`class="first-badge`, `Sighted elsewhere`},
 		},
 		{
-			name: "own accusing feed never claims first",
-			row:  feedRow{Classification: "hostile", Feed: "aikido", Feeds: []string{"aikido"}, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
-			want: `aria-label="Sighted elsewhere"`,
-			nots: []string{`class="first-badge"`, `Confirmed:`},
+			name:  "own accusing feed never claims first",
+			row:   feedRow{Classification: "hostile", Feed: "aikido", Feeds: []string{"aikido"}, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(10 * time.Minute)},
+			wants: []string{`aria-label="Sighted elsewhere"`},
+			nots:  []string{`class="first-badge`, `Confirmed:`},
 		},
 		{
-			name: "confirmed beats sighted when sighted earlier",
-			row:  feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
-			want: `aria-label="Confirmed: malicious"`,
-			nots: []string{`class="first-badge"`, `Sighted elsewhere`, `Confirmed: benign`},
+			name:  "confirmed malicious coexists with heat meter when sighted",
+			row:   feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
+			wants: []string{`aria-label="Confirmed: malicious"`, `aria-label="Sighted elsewhere"`},
+			nots:  []string{`class="first-badge`, `Confirmed: benign`},
 		},
 		{
-			name: "confirmed malicious uncorroborated non-hostile",
-			row:  feedRow{ReviewedBad: true},
-			want: `aria-label="Confirmed: malicious"`,
-			nots: []string{`class="first-badge"`, `Confirmed: benign`, `Sighted elsewhere`},
+			name:  "confirmed malicious uncorroborated non-hostile",
+			row:   feedRow{ReviewedBad: true},
+			wants: []string{`aria-label="Confirmed: malicious"`},
+			nots:  []string{`class="first-badge`, `Confirmed: benign`, `Sighted elsewhere`},
 		},
 		{
-			name: "sighted alone when unreviewed and not first",
-			row:  feedRow{Classification: "hostile", Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
-			want: `aria-label="Sighted elsewhere"`,
-			nots: []string{`class="first-badge"`, `Confirmed:`},
+			name:  "sighted alone when unreviewed and not first",
+			row:   feedRow{Classification: "hostile", Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
+			wants: []string{`aria-label="Sighted elsewhere"`},
+			nots:  []string{`class="first-badge`, `Confirmed:`},
 		},
 		{
-			name: "confirmed benign never claims first",
-			row:  feedRow{Classification: "benign", ReviewedGood: true},
-			want: `aria-label="Confirmed: benign"`,
-			nots: []string{`class="first-badge"`, `Confirmed: malicious`, `Sighted elsewhere`},
+			name:  "confirmed benign never claims first or heat",
+			row:   feedRow{Classification: "benign", ReviewedGood: true, Corroborated: true},
+			wants: []string{`aria-label="Confirmed: benign"`},
+			nots:  []string{`class="first-badge`, `Confirmed: malicious`, `Sighted elsewhere`},
 		},
 		{
 			name: "benign uncited shows no mark",
 			row:  feedRow{Classification: "benign"},
-			want: "",
-			nots: []string{`class="first-badge"`, `Confirmed:`, `Sighted elsewhere`},
+			nots: []string{`class="first-badge`, `Confirmed:`, `Sighted elsewhere`},
 		},
 		{
 			name: "unreviewed",
 			row:  feedRow{},
-			want: "",
-			nots: []string{`class="first-badge"`, `Confirmed:`, `Sighted elsewhere`},
+			nots: []string{`class="first-badge`, `Confirmed:`, `Sighted elsewhere`},
 		},
 	} {
 		for _, def := range []string{"listrow", "homerow"} {
@@ -681,13 +680,15 @@ func TestReviewMarks(t *testing.T) {
 					t.Fatalf("execute: %v", err)
 				}
 				got := b.String()
-				if tc.want != "" && !strings.Contains(got, tc.want) {
-					t.Errorf("%s row: missing %q in\n%s", tc.name, tc.want, got)
+				for _, want := range tc.wants {
+					if !strings.Contains(got, want) {
+						t.Errorf("%s row: missing %q in\n%s", tc.name, want, got)
+					}
 				}
-				// A preview's column is narrow: its 1st leads the reason, leaving
-				// the name line to the name.
-				if def == "homerow" && tc.want == `class="first-badge"` && strings.Index(got, `class="first-badge"`) < strings.Index(got, `<span class="row-desc"`) {
-					t.Errorf("%s row: 1st must lead the reason in\n%s", tc.name, got)
+				// A preview's column is narrow: its discovery badge leads the reason,
+				// leaving the name line to the name.
+				if def == "homerow" && strings.Contains(got, `class="first-badge`) && strings.Index(got, `class="first-badge`) < strings.Index(got, `<span class="row-desc"`) {
+					t.Errorf("%s row: discovery badge must lead the reason in\n%s", tc.name, got)
 				}
 				for _, not := range tc.nots {
 					if strings.Contains(got, not) {

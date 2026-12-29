@@ -106,7 +106,7 @@ func TestDriftRanksBeforeLimiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := body.String()
-	for _, unsupported := range []string{"New behavior", "Old behavior", ">moved<", "<details", "Comparison ruleset"} {
+	for _, unsupported := range []string{"New behavior", "Old behavior", ">moved<", `<details class="drift-traits"`, "Comparison ruleset"} {
 		if strings.Contains(page, unsupported) {
 			t.Errorf("unexpected %q without matched context", unsupported)
 		}
@@ -166,8 +166,9 @@ func TestDriftBinary(t *testing.T) {
 }
 
 func TestDriftMemberSelection(t *testing.T) {
-	files := driftFiles(&storedResult{RawLitmus: `{"raw":{"files":[{"sha":"root"},{"path":"p!!a.md","risk":1},{"path":"p!!z.py","risk":20},{"path":"p!!setup.py","risk":1}]}}`})
-	pairs := changedDriftFiles(nil, files, "", "")
+	files := driftReportOf(&storedResult{RawLitmus: `{"raw":{"files":[{"sha":"root"},{"path":"p!!a.md","risk":1},{"path":"p!!z.py","risk":20},{"path":"p!!setup.py","risk":1}]}}`}).Files
+	var v driftView
+	pairs := v.changedDriftFiles(nil, files, "", "")
 	if len(pairs) != 4 || pairs[1].name != "z.py" || pairs[2].name != "setup.py" {
 		t.Fatalf("wrong fetch order: %+v", pairs)
 	}
@@ -207,7 +208,7 @@ func TestDriftLabelsBothSidesOfReplacement(t *testing.T) {
 			t.Errorf("missing %q in %s", want, page)
 		}
 	}
-	if strings.Contains(page, "<details") || strings.Contains(page, "badges") || strings.Count(page, "Recorded context diff") != 1 {
+	if !strings.Contains(page, `id="drift-file-0" open`) || !strings.Contains(page, "2 trait changes") || strings.Contains(page, "badges") || strings.Count(page, "Recorded context diff") != 1 {
 		t.Error("expected one visible diff with its own signed headings")
 	}
 }
@@ -254,17 +255,19 @@ func TestHostileJudgeMarks(t *testing.T) {
 	failed := opinion("hostile")
 	failed.Outcome = "error"
 	for _, tc := range []struct {
-		name       string
-		rules, llm store.Opinion
-		want       judgeMarks
+		name           string
+		rules, llm, ml store.Opinion
+		want           judgeMarks
 	}{
-		{"neither", opinion("suspicious"), opinion("benign"), judgeMarks{}},
-		{"rules", opinion("hostile"), stale, judgeMarks{Heuristic: true}},
-		{"llm", store.Opinion{}, opinion("hostile"), judgeMarks{LLM: true}},
-		{"both", opinion("hostile"), opinion("hostile"), judgeMarks{Heuristic: true, LLM: true}},
-		{"failed", failed, store.Opinion{}, judgeMarks{}},
+		{"none hostile", opinion("suspicious"), opinion("benign"), opinion("suspicious"), judgeMarks{}},
+		{"rules", opinion("hostile"), stale, stale, judgeMarks{Heuristic: driftHostile}},
+		{"llm", store.Opinion{}, opinion("hostile"), opinion("benign"), judgeMarks{LLM: driftHostile, ML: driftBenign}},
+		{"both", opinion("hostile"), opinion("hostile"), opinion("suspicious"), judgeMarks{Heuristic: driftHostile, LLM: driftHostile, ML: driftSuspicious}},
+		{"ml only", store.Opinion{}, store.Opinion{}, opinion("hostile"), judgeMarks{ML: driftHostile}},
+		{"ml", opinion("benign"), opinion("suspicious"), opinion("hostile"), judgeMarks{Heuristic: driftBenign, LLM: driftSuspicious, ML: driftHostile}},
+		{"failed", failed, store.Opinion{}, store.Opinion{}, judgeMarks{}},
 	} {
-		ops := map[string]store.Opinion{"drift_heuristic": tc.rules, "drift_llm": tc.llm}
+		ops := map[string]store.Opinion{"drift_heuristic": tc.rules, "drift_llm": tc.llm, "drift_ml": tc.ml}
 		if got := hostileJudges(sha, ops); got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
@@ -278,10 +281,9 @@ func TestJudgeMarksOnFiles(t *testing.T) {
 	tmpl := parseForTest(t, "fallout.html")
 	r := hostileRow(testSHAHero, "npm", "npm", "", "demo", 0)
 	r.Version, r.PURLBase, r.Corroborated = "1", "pkg:npm/demo", true
-	r.JudgeMarks = judgeMarks{Heuristic: true, LLM: true, ClamAV: true}
-	const arrow = `aria-label="Drift Heuristics rated this file hostile"`
-	const crystal = `aria-label="Drift LLM rated this file hostile"`
-	const clam = `aria-label="ClamAV rated this file hostile"`
+	r.JudgeMarks = judgeMarks{Heuristic: driftHostile, LLM: driftHostile, ML: driftSuspicious}
+	const arrow = `<path d="M8 14V2m-5 5 5-5 5 5"`
+	const crystal = "🔮"
 	home := parseForTest(t, "home.html")
 	render := func(name string, data any) string {
 		t.Helper()
@@ -293,20 +295,29 @@ func TestJudgeMarksOnFiles(t *testing.T) {
 		if err := page.ExecuteTemplate(&b, name, data); err != nil {
 			t.Fatal(err)
 		}
-		for _, mark := range []string{arrow, crystal, clam, "🦪", "🔮"} {
+		for _, mark := range []string{arrow, crystal} {
 			if strings.Count(b.String(), mark) != 1 {
 				t.Errorf("expected one %s in %s", mark, b.String())
 			}
 		}
+		if strings.Contains(b.String(), "🦪") {
+			t.Errorf("unexpected ClamAV emoji in %s", b.String())
+		}
 		return b.String()
 	}
-	if !strings.Contains(render("listrow", r), `aria-label="Sighted elsewhere"`) {
+	row := render("listrow", r)
+	if !strings.Contains(row, `aria-label="Drift Heuristics · hostile | Drift LLM · hostile | Drift ML · suspicious" title="Drift Heuristics · hostile | Drift LLM · hostile | Drift ML · suspicious"`) {
+		t.Error("listing tooltip does not describe all three votes")
+	}
+	if !strings.Contains(row, `aria-label="Sighted elsewhere"`) {
 		t.Error("lost sighting beside judge marks")
 	}
 	render("homerow", falloutRow{feedRow: r})
 	s := r
 	s.SHA256, s.Filename = testSHABare, "other.tgz"
-	r.JudgeMarks.LLM, s.JudgeMarks.Heuristic, s.JudgeMarks.ClamAV = false, false, false
+	// The arrow must be on the ML-voted file, and the crystal on the LLM-voted file.
+	r.JudgeMarks = judgeMarks{Heuristic: driftBenign, ML: driftHostile}
+	s.JudgeMarks = judgeMarks{LLM: driftHostile}
 	folded := foldReleaseGroup([]feedRow{r, s})
 	for _, page := range []string{
 		render("listrow", folded),
@@ -314,11 +325,137 @@ func TestJudgeMarksOnFiles(t *testing.T) {
 	} {
 		for hash, mark := range map[string]string{r.SHA256: arrow, s.SHA256: crystal} {
 			_, tail, ok := strings.Cut(page, hash+"</a>")
-			line, _, _ := strings.Cut(tail, "</span>")
+			line, _, _ := strings.Cut(tail, `class="row-hash"`)
 			if !ok || !strings.Contains(line, mark) {
 				t.Errorf("missing %s on hash %s in %s", mark, hash, page)
 			}
 		}
 	}
 	render("thread", falloutRow{feedRow: r, Members: []feedRow{r, s}})
+}
+
+func TestDriftReleaseAndFileCounts(t *testing.T) {
+	for _, tc := range []struct{ before, after, want string }{
+		{"v1.2.3", "1.2.4", "Patch"},
+		{"1.2", "1.5.0", "Minor +3"},
+		{"1.9.9", "2.0", "Major"},
+		{"1.0", "1.0.0+build", "Same version"},
+		{"2", "1", "Downgrade"},
+		{"1.2-1", "1.2-2", ""},
+		{"", "2.3.4", ""},
+	} {
+		if got := driftRelease(tc.before, tc.after); got != tc.want {
+			t.Errorf("%s to %s: got %q, want %q", tc.before, tc.after, got, tc.want)
+		}
+	}
+	before := []cleaveFile{
+		{SHA256: "old"},
+		{Path: "a!!x-1.0.dist-info/METADATA", SHA256: "a"},
+		{Path: "a!!same", SHA256: "b"},
+		{Path: "a!!bin", SHA256: "c"},
+		{Path: "a!!bin!!##javascript@0x22", SHA256: "d"},
+		{Path: "a!!gone", SHA256: "e"},
+	}
+	after := []cleaveFile{
+		{SHA256: "new"},
+		{Path: "b!!x-1.1.dist-info/METADATA", SHA256: "x"},
+		{Path: "b!!same", SHA256: "b"},
+		{Path: "b!!bin", SHA256: "y"},
+		{Path: "b!!bin!!##javascript@0x24", SHA256: "d"},
+		{Path: "b!!new", SHA256: "z"},
+	}
+	var v driftView
+	pairs := v.changedDriftFiles(before, after, "1.0", "1.1")
+	if v.Changed != 4 || v.Total != 5 || len(pairs) != 7 {
+		t.Fatalf("changed=%d total=%d pairs=%d", v.Changed, v.Total, len(pairs))
+	}
+	v.compare(pairs)
+	if len(v.Files) != 4 {
+		t.Errorf("unexpected navigation: %+v", v.Files)
+	}
+	v = driftView{}
+	v.changedDriftFiles(before[:1], after[:1], "", "")
+	if v.Changed != 1 || v.Total != 1 {
+		t.Fatal("standalone file excluded")
+	}
+}
+
+func TestDriftSummary(t *testing.T) {
+	base := hexDigest("base")
+	v := &driftView{driftRecord: recordedDrift(map[string]store.Opinion{
+		"drift_heuristic": {Outcome: "ok", Class: "suspicious", Summary: json.RawMessage(`{"base":"` + base + `","patch":"one","reason":"<unsafe>"}`)},
+		"drift_llm":       {Outcome: "ok", Class: "hostile", Summary: json.RawMessage(`{"base":"` + base + `","patch":"other","reason":"stale"}`)},
+	}), Total: 2, Changed: 2, BaselineLabel: "1.2.0", CurrentLabel: "1.2.1", Release: "Patch"}
+	side := func(line string) *cleaveFile {
+		return &cleaveFile{FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(10)), Data: []byte("top\n" + line + "\nend")}}}
+	}
+	old, now := side(`get("prior","same")`), side(`get("next","same")`)
+	old.Imports = []string{"old", "unchanged"}
+	now.Imports = []string{"new", "new", "unchanged"}
+	now.Exports = []symbolInfo{{Symbol: "<export>"}}
+	now.Findings = []finding{
+		{ID: "first", Desc: "New destination", Crit: 4, Spans: [][2]int64{{9, 3}}},
+		{ID: "second", Desc: "Another trait", Crit: 3, Spans: [][2]int64{{10, 2}}},
+	}
+	old.Metrics = json.RawMessage(`{"text":{"lines":1200,"same":7},"other":0,"absent":5}`)
+	now.Metrics = json.RawMessage(`{"text":{"lines":900,"same":7},"other":3}`)
+	v.compare([]driftPair{{name: "index.js", old: old, new: now}, {name: "lib.js", old: side("before"), new: side("after")}})
+	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].Changes) != 2 || v.Files[0].Added != 1 || v.Files[0].Removed != 1 {
+		t.Fatalf("wrong evidence or repeated edit: %+v", v.Files)
+	}
+	if len(v.Samples) != 3 || len(v.Samples[0].Rows) != 2 || len(v.Samples[2].Rows) != 2 || len(v.Metrics) != 2 {
+		t.Fatalf("unexpected samples or metrics: %+v %+v", v.Samples, v.Metrics)
+	}
+	data := fileViewData()
+	data.HasDrift = true
+	data.Drift = v
+	var buf bytes.Buffer
+	if err := resultTemplateForTest(t).Execute(&buf, data); err != nil {
+		t.Fatal(err)
+	}
+	page := buf.String()
+	for _, want := range []string{
+		"Changes by risk", "Patch", "Show all traits", "2 trait changes", "New destination", "Another trait",
+		"No judgment recorded.", "&lt;unsafe&gt;", "&lt;export&gt;", "Strings in recorded edits",
+		"1,200", "↓ 25%", "Source lines", `href="#drift-file-0"`, `id="drift-file-1"`, `href="#drift-metrics"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, unsupported := range []string{"<unsafe>", "<export>", "stale", "unchanged", "Text · same", "Absent"} {
+		if strings.Contains(page, unsupported) {
+			t.Errorf("unexpected %q", unsupported)
+		}
+	}
+}
+
+func TestDriftSummaryLimits(t *testing.T) {
+	var s driftSample
+	var imports []string
+	before, after := map[string]int{}, map[string]int{}
+	for i := range 25 {
+		k := fmt.Sprintf("field_%d", i)
+		imports = append(imports, k)
+		before[k], after[k] = 1, i+1
+	}
+	s.compare(driftFileLink{}, nil, imports)
+	if len(s.Rows) != 10 || s.Added != 25 {
+		t.Fatalf("imports: %+v", s)
+	}
+	a, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v driftView
+	for range 2 {
+		v.addMetrics(driftFileLink{}, &cleaveFile{Metrics: a}, &cleaveFile{Metrics: b})
+	}
+	if len(v.Metrics) != 10 || v.Metrics[0].After != 25 || v.Metrics[9].After != 16 || v.Metrics[0].Copies != 2 {
+		t.Fatalf("metrics: %+v", v.Metrics)
+	}
 }

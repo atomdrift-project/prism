@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -63,8 +64,8 @@ var feedCodeByName = map[string]string{
 // its name could be another feed's, and credit the wrong one.
 const otherFeed = "XX"
 
-// feedCodes lists the codes of feeds, sorted, each once: "AK, OM".
-func feedCodes(feeds []string) string {
+// feedCodeList returns the distinct sorted two-letter codes for feeds.
+func feedCodeList(feeds []string) []string {
 	codes := make([]string, 0, len(feeds))
 	for _, f := range feeds {
 		code, ok := feedCodeByName[pkgparse.SightingFeed(f)]
@@ -74,16 +75,94 @@ func feedCodes(feeds []string) string {
 		codes = append(codes, code)
 	}
 	slices.Sort(codes)
-	return strings.Join(slices.Compact(codes), ", ")
+	return slices.Compact(codes)
+}
+
+// feedCodes lists the codes of feeds, sorted, each once: "AK, OM".
+func feedCodes(feeds []string) string {
+	return strings.Join(feedCodeList(feeds), ", ")
+}
+
+// sightingCodes returns the distinct sorted vendor codes that sighted the
+// sample, folding in ClamAV ("CA") when ClamAV rated the file hostile.
+//
+//nolint:gocritic // value receiver matches feedRow template methods
+func (r feedRow) sightingCodes() []string {
+	var raw []string
+	if len(r.Accusers) > 0 {
+		raw = append(raw, r.Accusers...)
+	} else if len(r.Feeds) > 0 {
+		raw = append(raw, r.Feeds...)
+	}
+	if r.ClamAVHostile {
+		raw = append(raw, "clamav")
+	}
+	return feedCodeList(raw)
 }
 
 // SightedBy lists the codes of the feeds that sighted the file: those that
-// accuse it, or, when none is known to, every feed hopper files it under.
+// accuse it, or, when none is known to, every feed hopper files it under, plus
+// ClamAV ("CA") when ClamAV rated it hostile.
 //
 //nolint:gocritic // value receiver required by html/template, as on FirstSeenHere
 func (r feedRow) SightedBy() string {
-	if len(r.Accusers) > 0 {
-		return feedCodes(r.Accusers)
+	return strings.Join(r.sightingCodes(), ", ")
+}
+
+// SightingCount returns the number of distinct sources that sighted the file
+// (including ClamAV), or 0 when uncited or cleared benign by review.
+//
+//nolint:gocritic // value receiver required by html/template
+func (r feedRow) SightingCount() int {
+	if r.ReviewedGood || (!r.Corroborated && !r.ClamAVHostile) {
+		return 0
 	}
-	return feedCodes(r.Feeds)
+	if !r.Corroborated {
+		return 1 // ClamAV alone
+	}
+	if len(r.Accusers) == 0 && len(r.Feeds) == 0 {
+		if r.ClamAVHostile {
+			return 2 // unnamed external feed + ClamAV
+		}
+		return 1 // unnamed external feed
+	}
+	return len(r.sightingCodes())
+}
+
+// HeatLevel maps SightingCount onto the Geiger/thermal visual tier:
+// 0 (none), 1, 2, 3, 4 (for 4–5), or 6 (for 6+).
+//
+//nolint:gocritic // value receiver required by html/template
+func (r feedRow) HeatLevel() int {
+	switch n := r.SightingCount(); {
+	case n <= 0:
+		return 0
+	case n <= 3:
+		return n
+	case n <= 5:
+		return 4
+	default:
+		return 6
+	}
+}
+
+// SightedTip formats the hover tooltip for the sightings heat index.
+//
+//nolint:gocritic // value receiver required by html/template
+func (r feedRow) SightedTip() string {
+	n := r.SightingCount()
+	if n == 0 {
+		return ""
+	}
+	by := r.SightedBy()
+	switch {
+	case by == "":
+		return "Sighted by an external threat feed"
+	case len(r.Accusers) == 0 && len(r.Feeds) == 0 && r.Corroborated && r.ClamAVHostile:
+		return fmt.Sprintf("Sighted by %d sources (including %s)", n, by)
+	case n == 1:
+		return "Sighted by 1 source: " + by
+	default:
+		return fmt.Sprintf("Sighted by %d sources: %s", n, by)
+	}
 }
