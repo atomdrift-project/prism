@@ -16,7 +16,7 @@ type driftMatch struct {
 	kind string
 }
 
-func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int) {
+func driftCandidates(pairs []driftPair) []driftMatch {
 	var candidates []driftMatch
 	add := func(p *driftPair, file *cleaveFile, changes []*finding, kind string) {
 		if file == nil || len(file.Ctx) == 0 || len(changes) == 0 {
@@ -31,6 +31,13 @@ func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int)
 	}
 	for i := range pairs {
 		p := &pairs[i]
+		// File identity comes from the archive index. Even when the scans
+		// used different rules (or a trait moved), the new file's own
+		// recorded matches are evidence. They need not be package gains.
+		if p.addedFile() {
+			add(p, p.new, driftChanges(p.new, nil), "added")
+			continue
+		}
 		add(p, p.new, p.gained, "added")
 		add(p, p.old, p.lost, "removed")
 	}
@@ -38,10 +45,34 @@ func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int)
 		return cmp.Or(strings.Compare(a.kind, b.kind), compareDriftFindings(a.f, b.f))
 	})
 
+	return candidates
+}
+
+func (p *driftPair) addedFile() bool {
+	return p.old == nil && p.new != nil && !p.auxiliary
+}
+
+func (p *driftPair) addedRange(block contextBlock) string {
+	label := "Added"
+	if p.new.Size > 0 {
+		label += " · " + commaInt(p.new.Size) + " B"
+	}
+	return label + " · " + windowRange(block)
+}
+
+func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int) {
 	seen := make(map[string]bool)
+	covered := make(map[*driftPair]bool)
 	shown = make(map[*driftHunk]int)
-	for _, m := range candidates {
-		if seen[m.f.ID] {
+	// Keep room for an actual edit when there are many new files.
+	hasEdits := slices.ContainsFunc(pairs, func(p driftPair) bool { return len(p.hunks) > 0 })
+	for _, m := range driftCandidates(pairs) {
+		addition := m.pair.addedFile()
+		if addition {
+			if covered[m.pair] || (hasEdits && len(shown) == 0 && len(views) >= maxEvidenceBlocks-1) {
+				continue
+			}
+		} else if seen[m.f.ID] {
 			continue
 		}
 		h := m.hunk()
@@ -80,9 +111,17 @@ func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int)
 			}
 			w = fileWindow{Range: side + " · " + windowRange(block), Blocks: []contextBlock{block}}
 		}
-		w.Changes = []driftHeading{m.heading()}
+		if addition {
+			covered[m.pair] = true
+			w.Range = m.pair.addedRange(w.Blocks[0])
+		}
+		if addition && (seen[m.f.ID] || !slices.Contains(m.pair.gained, m.f)) {
+			w.Title, w.Crit = m.heading().Desc, critIntToString(m.f.Crit)
+		} else {
+			w.Changes = []driftHeading{m.heading()}
+			seen[m.f.ID] = true
+		}
 		views = append(views, fileView{Path: m.pair.name, Filename: name, Windows: []fileWindow{w}})
-		seen[m.f.ID] = true
 	}
 	return views, shown
 }
@@ -128,10 +167,12 @@ func (m driftMatch) context(name string) (contextBlock, bool) {
 				if !win.isSourceLine() {
 					windows = []contextWindow{driftExcerpt(*win, int(start), isBinaryType(m.file.FileType))}
 				}
-				// Isolate this occurrence so another span of the same trait
-				// can't displace it on a clipped line.
+				// Highlight all nearby legs of a new file's finding. For a
+				// changed file isolate the occurrence supporting this edit.
 				f := *m.f
-				f.Spans = [][2]int64{sp}
+				if !m.pair.addedFile() {
+					f.Spans = [][2]int64{sp}
+				}
 				block, ok := renderWindow(windows, f.ID, name, m.file.FileType, m.file.Size, map[string]*finding{f.ID: &f}, nil)
 				if ok && slices.ContainsFunc(block.Rows, func(row contextRow) bool { return row.Crit != "" && !row.Cont }) {
 					return foldContext(block), true
@@ -176,4 +217,43 @@ func driftExcerpt(w contextWindow, at int, binary bool) contextWindow {
 	w.Offset += int64(start)
 	w.Data = w.Data[start:end]
 	return w
+}
+
+// After ranked evidence and paired edits, use spare space for short
+// previews of new source files even if the scan found no notable spans.
+// Only show stored text. Binary, container and documentation entries
+// without a matched finding stay in the file inventory.
+func addedPreviews(pairs []driftPair, views []fileView, limit int) []fileView {
+	if limit <= 0 {
+		return nil
+	}
+	covered := make(map[string]bool)
+	for i := range views {
+		covered[views[i].Path] = true
+	}
+	var out []fileView
+	for i := range pairs {
+		p := &pairs[i]
+		if !p.addedFile() || covered[p.name] || driftPathWeight(p.name) < 2 || p.new.Container || isBinaryType(p.new.FileType) {
+			continue
+		}
+		f := p.new
+		for _, group := range groupCtxWindows(f.Ctx, f.FileType) {
+			if !group[0].isTextChunk() && !group[0].isSourceLine() {
+				continue
+			}
+			name := extractBasename(p.name)
+			block, ok := renderWindow(group, "", name, f.FileType, f.Size, nil, nil)
+			if !ok || len(block.Rows) == 0 {
+				continue
+			}
+			w := fileWindow{Range: p.addedRange(block), Blocks: []contextBlock{foldContext(block)}}
+			out = append(out, fileView{Path: p.name, Filename: name, Windows: []fileWindow{w}})
+			if len(out) == limit {
+				return out
+			}
+			break
+		}
+	}
+	return out
 }

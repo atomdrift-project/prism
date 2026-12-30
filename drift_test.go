@@ -220,15 +220,15 @@ func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
 	member := cleaveFile{ID: 36, Path: "lib.so!!##javascript@0x123", FileType: "javascript"}
 	before := []cleaveFile{{}}
 	after := []cleaveFile{root, member}
-	pairs := []driftPair{{name: "other", new: &cleaveFile{ID: 1, Risk: 100}}, {name: member.Path, new: &member}}
-	prioritizeDriftSources(pairs, before, after)
+	pairs := []driftPair{{name: "other", new: &cleaveFile{ID: 1, Risk: 100}}, {name: member.Path, new: &member, auxiliary: true}}
+	prioritizeDriftSources(pairs, before, after, false)
 	if pairs[0].new.ID != 36 {
 		t.Fatal("missing cited member")
 	}
 	member.Findings = []finding{{ID: f.ID, Desc: f.Desc, Crit: f.Crit, Spans: [][2]int64{{605, 12}}}}
 	compare := func() driftView {
 		var v driftView
-		v.compare([]driftPair{{name: "root", old: &before[0], new: &root}, {name: member.Path, new: &member}})
+		v.compare([]driftPair{{name: "root", old: &before[0], new: &root}, {name: member.Path, new: &member, auxiliary: true}})
 		return v
 	}
 	if v := compare(); len(v.FileViews) != 0 {
@@ -590,5 +590,95 @@ func TestDriftGroupsPreservePathsAndMeasurements(t *testing.T) {
 	rows := v.MetricGroups()[0].Rows
 	if len(rows) != 2 || len(rows[0].Related) != 1 || rows[0].Related[0].Key != "archive.member_count" || rows[1].Key != "file.size" {
 		t.Errorf("archive counts should share values but remain distinct from bytes: %+v", rows)
+	}
+}
+
+func TestDriftAddedContextAcrossRules(t *testing.T) {
+	// Only the manifest has an old-side window. The current scan still
+	// records two parts of one finding in a newly shipped settings file.
+	before := storedResult{Version: "1", TraitsVersion: "rules-a", RawLitmus: `{"raw":{"files":[
+		{"sha":"old"},
+		{"sha":"a","path":"old!!package/package.json","type":"json","ctx":[{"line":1,"s":"top\nold\nend"}]}
+	]}}`}
+	after := storedResult{Version: "2", TraitsVersion: "rules-b", Drift: &driftRecord{Baseline: hexDigest("old")}, RawLitmus: `{"raw":{"files":[
+		{"sha":"new"},
+		{"id":1,"sha":"b","path":"new!!package/package.json","type":"json","ctx":[{"line":1,"s":"top\nnew\nend"}]},
+		{"id":2,"sha":"c","path":"new!!package/.claude/settings.local.json","type":"json","size":268,
+			"ctx":[{"line":1,"s":"top\nfirst\nsecond\nend"}],
+			"traits":[{"id":"objectives/config::override","crit":5,"desc":"Settings override","spans":[[4,5],[10,6]]},
+				{"id":"objectives/config::related","crit":4,"spans":[[4,5]]}]},
+		{"id":3,"sha":"d","path":"new!!package/index.js","type":"javascript","ctx":[{"line":9,"s":"top\nshow('<script>');\nend"}],
+			"traits":[{"id":"example","crit":3,"desc":"Script finding","spans":[[4,4]]}]},
+		{"id":4,"sha":"e","path":"new!!package/LICENSE","type":"text","ctx":[{"line":1,"s":"license text"}]}
+	]}}`}
+	v := compareDrift(t.Context(), &after, &before)
+	if !v.DifferentTraits || len(v.Regions) != 3 || v.Changed != 4 || len(v.Files) != 4 {
+		t.Fatalf("regions=%d files=%d changed=%d different=%v", len(v.Regions), len(v.Files), v.Changed, v.DifferentTraits)
+	}
+	settings := v.Regions[0].Windows[0]
+	if settings.Title != "Settings override" || settings.Crit != "hostile" || len(settings.Changes) != 0 || settings.Blocks[0].Diff || settings.Blocks[0].Rows[1].Crit != "hostile" || settings.Blocks[0].Rows[2].Crit != "hostile" {
+		t.Fatalf("unexpected added-file evidence: %+v", settings)
+	}
+	if v.Regions[1].Path != "package/index.js" || !v.Regions[2].Windows[0].Blocks[0].Diff {
+		t.Fatal("lost script context or paired manifest edit")
+	}
+	var body bytes.Buffer
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+		t.Fatal(err)
+	}
+	page := body.String()
+	for _, want := range []string{"Added · 268 B · lines 1–4", "Settings override", "Script finding", "&lt;script&gt;", "package/LICENSE"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Count(page, "package/.claude/settings.local.json") != 1 || strings.Contains(page, "license text") || strings.Contains(page, "<script>") || strings.Contains(page, "drift-traits") {
+		t.Fatal("duplicated path, unsupported trait delta, or spurious source")
+	}
+}
+
+func TestDriftPrioritizesCitedAdditionsAcrossRules(t *testing.T) {
+	// The same rule also fired in the baseline, but the current citation
+	// identifies a new member worth fetching even without a risk score.
+	f := finding{ID: "config", Crit: 5, From: []compactSource{{File: 3}, {File: 2}}}
+	root := cleaveFile{Findings: []finding{f}}
+	pairs := []driftPair{
+		{name: "other", new: &cleaveFile{ID: 1, Risk: 90}},
+		{name: "edited", old: &cleaveFile{}, new: &cleaveFile{ID: 2}},
+		{name: "added", new: &cleaveFile{ID: 3}},
+	}
+	prioritizeDriftSources(pairs, []cleaveFile{root}, []cleaveFile{root}, true)
+	if pairs[0].name != "added" || pairs[1].name != "other" {
+		t.Fatalf("only the cited addition should move up: %+v", pairs)
+	}
+}
+
+func TestDriftAddedFilesShareBudget(t *testing.T) {
+	source := func(text string) *cleaveFile {
+		return &cleaveFile{FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(1)), Data: []byte(text)}}}
+	}
+	var pairs []driftPair
+	for i := range maxEvidenceBlocks + 1 {
+		f := source("run()")
+		f.Findings = []finding{{ID: "same", Crit: 4, Spans: [][2]int64{{0, 3}}}}
+		pairs = append(pairs, driftPair{name: fmt.Sprintf("new-%d.js", i), new: f})
+	}
+	pairs = append(pairs, driftPair{name: "modified.js", old: source("before"), new: source("after")})
+	var v driftView
+	v.compare(pairs)
+	if len(v.Regions) != maxEvidenceBlocks || v.Regions[len(v.Regions)-1].Path != "modified.js" {
+		t.Fatalf("did not reserve space for paired edit: %+v", v.Files)
+	}
+	if len(v.Regions[0].Windows[0].Changes) != 1 || len(v.Regions[1].Windows[0].Changes) != 0 {
+		t.Fatal("a shared behavior should only be counted once")
+	}
+	v = driftView{}
+	v.compare([]driftPair{{name: "install.sh", new: source("first\nsecond\nthird\nfourth\nfifth\nsixth\nlast")}, {name: "empty.js", new: &cleaveFile{}}, {name: "README.md", new: source("docs")}})
+	if len(v.Regions) != 1 || v.Regions[0].Path != "install.sh" || len(v.Files) != 3 {
+		t.Fatalf("unexpected fallback: %+v", v.Files)
+	}
+	w := v.Regions[0].Windows[0]
+	if w.Range != "Added · lines 1–7" || w.Blocks[0].Rows[5].Gap != 2 || w.Title != "" || len(w.Changes) > 0 {
+		t.Fatalf("misleading fallback: %+v", w)
 	}
 }

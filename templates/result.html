@@ -101,6 +101,7 @@
             <h3 class="region-title"><a href="#{{$file.Anchor}}">{{$file.Path}}</a></h3>
             <span class="region-loc" title="{{.Range}}">{{if $file.Excerpt}}<span class="sr-only">Edits shown </span>{{template "driftCounts" $file}}{{else}}{{.Range}}{{end}}</span>
         </header>
+        {{if .Title}}<div class="added-finding"><strong class="{{.Crit}}">{{.Crit}}</strong> {{.Title}}</div>{{end}}
         {{template "regionBlocks" .}}
         {{with $file.Excerpt}}<small class="drift-limits">{{.}}</small>{{end}}
         {{with .Changes}}
@@ -350,20 +351,28 @@
         .versions .pill[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ring,currentColor); font-weight: 600; }
         .versions a:hover, .versions a:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
         .wire {
-            --line: #abb2bd; flex: none; width: var(--short); height: 54px; position: relative;
+            --line: #abb2bd; --stroke: 1px; flex: none; width: var(--short); height: 54px; position: relative;
             display: flex; align-items: center; justify-content: center; color: var(--ink-light);
             font: 400 11.5px/1.3 Inter, sans-serif; font-variant-numeric: tabular-nums;
         }
         .wire.detailed { width: var(--span); }
         .wire[aria-current] { --line: #778294; }
-        .wire::before { content: ""; position: absolute; inset-inline: 0; height: 1px; background: var(--line); }
-        .wire::after { content: ""; position: absolute; right: 1px; width: 5px; height: 5px; border: solid var(--line); border-width: 1px 1px 0 0; transform: rotate(45deg); }
+        .wire.rise { --line: var(--hostile); }
+        .wire.fall { --line: var(--benign); }
+        .wire::before {
+            --neck: max(50%, calc(100% - 4px - var(--stroke)));
+            content: ""; position: absolute; inset-inline: 0; background: var(--line);
+            height: calc(6px + var(--stroke));
+            clip-path: polygon(0 3px, var(--neck) 3px, var(--neck) 0, 100% 50%,
+                var(--neck) 100%, var(--neck) calc(100% - 3px), 0 calc(100% - 3px));
+        }
         .wire .elapsed:not(:empty) { position: relative; padding: 0 6px; background: var(--paper); font-weight: 500; }
         .wire .risk, .wire .behavior { position: absolute; }
         .wire .risk { bottom: calc(50% + 10px); }
         .wire .behavior { top: calc(50% + 10px); }
-        .wire .rise b { color: var(--hostile); }
-        .wire .fall b { color: var(--benign); }
+        .wire .risk b { color: var(--line); }
+        .wire .behavior[data-direction="↑"] b { color: var(--hostile); }
+        .wire .behavior[data-direction="↓"] b { color: var(--benign); }
         .versions + .detail-tabs { margin-top: -8px; }
         #evidence .region + .region { margin-top: 0; }
         #evidence .region { scroll-margin-top: 16px; }
@@ -378,7 +387,6 @@
             .wire .elapsed:not(:empty) { padding: 0 2px; }
             .wire .risk { bottom: calc(50% + 14px); }
             .wire .behavior { top: calc(50% + 14px); }
-            .wire::after { width: 4px; height: 4px; }
         }
         @media (max-width: 490px) {
             .versions { --span: 61px; --short: 8px; --pad: 4px; font-size: 10px; }
@@ -457,6 +465,8 @@
         .drift-view .region-title a { font: 600 13px/1.5 var(--mono); color: var(--ink); }
         .drift-view .region-loc span { color: var(--change); }
         .drift-files .Added { color: var(--benign); }
+        .added-finding { font-size: 13px; }
+        .added-finding strong { margin-right: 6px; }
         .drift-files .Removed { color: var(--hostile); }
         .drift-summary > div { display: grid; grid-template-columns: 92px 1fr; margin-top: 6px; color: var(--ink-mid); }
         .drift-summary b { font-weight: 500; color: var(--ink-soft); }

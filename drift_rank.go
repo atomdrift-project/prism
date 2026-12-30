@@ -157,7 +157,7 @@ func compareDriftFindings(a, b *finding) int {
 
 // Archive-level traits can cite a decoded member with no risk score of
 // its own. Fetch that member before spending the budget on unrelated files.
-func prioritizeDriftSources(pairs []driftPair, before, after []cleaveFile) {
+func prioritizeDriftSources(pairs []driftPair, before, after []cleaveFile, differentTraits bool) {
 	if len(before) == 0 || len(after) == 0 {
 		return
 	}
@@ -170,13 +170,20 @@ func prioritizeDriftSources(pairs []driftPair, before, after []cleaveFile) {
 		}
 		return out
 	}
-	old, current := sources(&before[0], &after[0]), sources(&after[0], &before[0])
+	// With different rules only the new file's identity is comparable.
+	// A citation still helps pick which new members to hydrate.
+	var old, current map[int]int
+	if differentTraits {
+		current = sources(&after[0], nil)
+	} else {
+		old, current = sources(&before[0], &after[0]), sources(&after[0], &before[0])
+	}
 	priority := func(p driftPair) int {
 		if p.name == "" {
 			return 6
 		}
 		var score int
-		if p.new != nil {
+		if p.new != nil && (!differentTraits || p.addedFile()) {
 			score = current[p.new.ID]
 		}
 		if p.old != nil {

@@ -227,9 +227,7 @@ func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
 	// deferred reports, then rank the actual changes before the display cap.
 	baseDeferred, currentDeferred := before.Truncated, after.Truncated
 	if baseDeferred || currentDeferred {
-		if !view.DifferentTraits {
-			prioritizeDriftSources(pairs, baselineFiles, currentFiles)
-		}
+		prioritizeDriftSources(pairs, baselineFiles, currentFiles, view.DifferentTraits)
 		limit := maxMemberFetch
 		if len(pairs) > 0 && pairs[0].name == "" {
 			limit++
@@ -306,7 +304,11 @@ func (v *driftView) compare(pairs []driftPair) {
 	// Fully stored archives may have many more members than we can diff.
 	// Bound the line comparisons after ranking all available findings.
 	if len(pairs) > maxMemberFetch+1 {
-		slices.SortStableFunc(pairs, compareDriftPairs)
+		// Do not evict high-risk additions just because they have no old
+		// side from which to compute a trait delta or a paired hunk.
+		if !v.DifferentTraits {
+			slices.SortStableFunc(pairs, compareDriftPairs)
+		}
 		v.Partial = true
 		pairs = pairs[:maxMemberFetch+1]
 	}
@@ -349,6 +351,7 @@ func (v *driftView) compare(pairs []driftPair) {
 			left -= len(edits)
 		}
 	}
+	v.FileViews = append(v.FileViews, addedPreviews(pairs, v.FileViews, left)...)
 	v.describe(pairs)
 }
 
