@@ -70,25 +70,3 @@ if (versions.dataset.estimates) {
       // Comparison links still work without optional measurements.
     });
 }
-
-// Keep findings with no displayed context, and put the highest-ranked
-// findings that do have context first. Deferred archives replace both lists.
-function groupFindings() {
-  const evidence = document.getElementById("evidence");
-  const badges = document.querySelector(".badges-slot");
-  if (!badges || !evidence || document.getElementById("members-loading")) return;
-  const regions = Array.from(evidence.querySelectorAll(".region"));
-  const ranked = [];
-  for (const badge of badges.querySelectorAll(".badge")) {
-    const region = regions.find(
-      (item) => item.querySelector(".region-title")?.textContent.trim() === badge.textContent.trim()
-    );
-    if (!region) continue;
-    ranked.push(region);
-    badge.remove();
-  }
-  evidence.prepend(...ranked);
-  if (!badges.querySelector(".badge")) badges.remove();
-}
-groupFindings();
-document.addEventListener("evidence-loaded", groupFindings);

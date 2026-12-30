@@ -157,6 +157,20 @@
     {{end}}
 </section>
 {{end}}
+{{define "fileView"}}
+<div id="file-view" data-view="{{if .Drift}}drift{{else}}evidence{{end}}"{{with .Ribbon}}{{range .Pills}}{{if .SelectedPair}} data-comparison="{{.CompareURL}}"{{end}}{{end}} data-rank-findings{{end}}{{if .DeferredMembers}} data-members="/file/{{.SHA256}}/members"{{end}}>
+    {{if .Drift}}{{template "driftBody" .Drift}}{{else}}
+    {{template "depbadges" .}}
+    {{if .MembersTraits}}{{.MembersTraits}}{{else}}{{template "findingsbody" .}}{{end}}
+    {{if not .HasDrift}}<h2>Evidence</h2>{{end}}
+    <div class="evidence" id="evidence">
+        {{if .DeferredMembers}}<div class="evidence-pending" id="members-loading" role="status"><span class="sr-only">Loading archive evidence.</span><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div></div>{{end}}
+        {{if .MembersHTML}}{{.MembersHTML}}{{else}}{{template "contentBody" .}}{{end}}
+        {{if and (not .FileViews) (not .MembersHTML)}}<p class="note" id="evidence-empty"{{if .DeferredMembers}} hidden{{end}}>No evidence locations recorded. <a href="/{{.SHA256}}.json">Raw result</a></p>{{end}}
+    </div>
+    {{end}}
+</div>
+{{end}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -200,10 +214,13 @@
             flex-direction: column;
         }
         a { color: inherit; text-decoration: none; }
+        html:has(.detail-tabs) { scrollbar-gutter: stable; }
+        #file-view { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
         .detail-tabs { display: flex; width: fit-content; padding: 3px; gap: 2px; border: 1px solid var(--rule); border-radius: 10px; background: var(--mist); }
         .detail-tabs a { padding: 7px 18px; min-width: 84px; text-align: center; border-radius: 7px; font-weight: 600; color: var(--ink-mid); }
         .detail-tabs a:hover { color: var(--ink); background: var(--paper); }
         .detail-tabs a[aria-current] { background: var(--ink); color: var(--paper); }
+        .detail-tabs[aria-busy="true"] a { cursor: progress; }
         .detail-tabs a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
         {{template "chromestyle" .}}
         .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; padding: 28px 24px 48px; max-width: var(--width); margin: 0 auto; }
@@ -429,8 +446,7 @@
         .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px var(--dual-use); }
         .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit.hostile { background: var(--hostile); }
-        .first-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: help; }
-        .first-badge.is-exclusive { justify-content: center; min-width: 24px; padding: 0 7px; background: #facc15; color: var(--ink); font-weight: 700; }
+        .first-badge:not(.is-exclusive) { height: 24px; padding: 0 8px; font-size: 12px; }
         .note a { color: var(--blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
         h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); }
         .evidence { display: flex; flex-direction: column; gap: 20px; }
@@ -699,7 +715,7 @@
             <div class="head">
                 <div class="meta">
                     <span class="verdict {{.RiskLevel}}" title="{{.VerdictTip}}">{{.RiskLabel}}{{if gt .LevelConfidence 0}} <sup>{{.LevelConfidence}}%</sup>{{end}}{{with .VerdictTip}}<span class="sr-only">. {{.}}</span>{{end}}</span>
-                    {{with .DiscoveryBadge}}<span class="first-badge{{if eq . "!"}} is-exclusive{{end}}"{{if eq . "!"}} aria-label="Exclusive discovery"{{end}}{{with $.FirstSeenTip}} title="{{.}}"{{end}}>{{.}}</span>{{end}}
+                    {{template "firstseen" .}}
                     {{with .Judges}}
                     <span class="judges" role="group" aria-label="Individual judgments">
                         {{range .}}<span class="judge{{with .Class}} {{.}}{{end}}" role="img" tabindex="0" aria-label="{{.Name}} · {{or .Class "no judgment"}}{{with .Source}} · {{.}}{{end}}">{{.Code}}</span>{{end}}
@@ -768,20 +784,11 @@
             {{end}}
             {{if .HasDrift}}
             <nav class="detail-tabs" aria-label="Analysis views">
-                <a href="/{{.SHA256}}{{with .Ribbon}}{{with .Forward}}?to={{.}}{{end}}{{end}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
-                <a href="/{{.SHA256}}?tab=drift{{with .Ribbon}}{{with .Forward}}&amp;to={{.}}{{end}}{{end}}"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
+                <a data-view="evidence" href="/{{.SHA256}}{{with .Ribbon}}{{with .Forward}}?to={{.}}{{end}}{{end}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
+                <a data-view="drift" href="/{{.SHA256}}?tab=drift{{with .Ribbon}}{{with .Forward}}&amp;to={{.}}{{end}}{{end}}"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
             </nav>
             {{end}}
-            {{if .Drift}}{{template "driftBody" .Drift}}{{else}}
-            {{template "depbadges" .}}
-            {{if .MembersTraits}}{{.MembersTraits}}{{else}}{{template "findingsbody" .}}{{end}}
-            {{if not .HasDrift}}<h2>Evidence</h2>{{end}}
-            <div class="evidence" id="evidence">
-                {{if .DeferredMembers}}<div class="evidence-pending" id="members-loading" role="status"><span class="sr-only">Loading archive evidence.</span><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div></div>{{end}}
-                {{if .MembersHTML}}{{.MembersHTML}}{{else}}{{template "contentBody" .}}{{end}}
-                {{if and (not .FileViews) (not .MembersHTML)}}<p class="note" id="evidence-empty"{{if .DeferredMembers}} hidden{{end}}>No evidence locations recorded. <a href="/{{.SHA256}}.json">Raw result</a></p>{{end}}
-            </div>
-            {{end}}
+            {{template "fileView" .}}
         </main>
         <p class="scan-credit">Powered by <a href="https://atomdrift.org/scan/">Atomdrift Scan</a></p>
         <aside class="rail">
@@ -836,34 +843,7 @@
     {"prerender": [{"where": {"href_matches": "/:sha([0-9a-f]{64})"}, "eagerness": "moderate"}]}
     </script>
     {{end}}
-    {{if .DeferredMembers}}
-    <script nonce="{{.Nonce}}">
-    // The members response ranks the parent and member regions together.
-    (function () {
-        var url = "/file/{{.SHA256}}/members";
-        var note = document.getElementById("members-loading");
-        fetch(url, { headers: { Accept: "application/json" } }).then(function (r) {
-            if (!r.ok) throw new Error("Member request failed");
-            return r.json();
-        }).then(function (m) {
-            if (m.has_content) {
-                document.getElementById("evidence").innerHTML = m.content_html;
-            } else {
-                if (note) note.remove();
-                var empty = document.getElementById("evidence-empty");
-                if (empty) empty.hidden = false;
-            }
-            var live = document.getElementById("a11y-live");
-            if (live) live.textContent = m.has_content ? "Evidence loaded." : "No additional evidence locations found.";
-            var badges = document.querySelector(".badges-slot");
-            if (badges && m.traits_html) badges.outerHTML = m.traits_html;
-            {{if .Ribbon}}document.dispatchEvent(new Event("evidence-loaded"));{{end}}
-        }).catch(function () {
-            if (note) { note.className = "note"; note.textContent = "Additional evidence failed to load."; }
-        });
-    })();
-    </script>
-    {{end}}
+    {{if or .HasDrift .DeferredMembers .Ribbon}}<script nonce="{{.Nonce}}" src="/static/js/file-view.js?v={{.BuildCommit}}" defer></script>{{end}}
     {{end}}
 </body>
 </html>

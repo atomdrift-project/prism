@@ -599,7 +599,7 @@ func TestCSPAllowsTheAPI(t *testing.T) {
 }
 
 // TestReviewMarks checks that list and preview rows render at most one
-// discovery/review mark in priority order (1st/!, else confirmed verdict),
+// discovery/review mark in priority order (discovery, then confirmed verdict),
 // while the Geiger sightings heat indicator renders independently on sighted
 // non-benign rows.
 func TestReviewMarks(t *testing.T) {
@@ -612,9 +612,9 @@ func TestReviewMarks(t *testing.T) {
 		nots  []string
 	}{
 		{
-			name:  "verified exclusive renders yellow exclamation and beats confirmed malicious",
+			name:  "verified exclusive renders an asterisk and beats confirmed malicious",
 			row:   feedRow{Classification: "hostile", ReviewedBad: true, Discovery: testDiscovery("exclusive")},
-			wants: []string{`class="first-badge is-exclusive"`, `aria-label="Exclusive discovery"`, `>!</span>`},
+			wants: []string{`class="first-badge is-exclusive"`, `role="img" aria-label="Exclusive discovery"`, `>*</span>`},
 			nots:  []string{`Confirmed:`, `Sighted elsewhere`},
 		},
 		{

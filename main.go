@@ -2866,6 +2866,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /file/{sha256}/rum", handleFileRUM)
 	mux.HandleFunc("GET /file/{sha256}/rates", handleReleaseRates)
 	mux.HandleFunc("GET /file/{sha256}/members", handleFileMembers)
+	mux.HandleFunc("GET /file/{sha256}/view", handleFileView)
 	if publicMode {
 		mux.HandleFunc("GET /file/{sha256}/ossf", handleOSSFReport)
 	}
@@ -4681,6 +4682,21 @@ func isBrowserNavigation(r *http.Request) bool {
 	return !looksLikeBot(r.UserAgent())
 }
 
+// Tab panels are fetched by the existing document. Treat their same-origin
+// fetch metadata like navigation metadata and keep the anonymous rate limits.
+func isFileViewFetch(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.Header.Get("Sec-Fetch-Site") != "same-origin" ||
+		r.Header.Get("Sec-Fetch-Mode") != "same-origin" || r.Header.Get("Sec-Fetch-Dest") != "empty" {
+		return false
+	}
+	p, ok := strings.CutPrefix(r.URL.Path, "/file/")
+	if !ok {
+		return false
+	}
+	sha, ok := strings.CutSuffix(p, "/view")
+	return ok && validSHA256(sha)
+}
+
 // botUAMarkers are lower-case User-Agent substrings that identify crawlers,
 // monitors, headless browsers, and HTTP libraries.
 var botUAMarkers = []string{
@@ -4725,16 +4741,17 @@ func hasBrowserAccept(r *http.Request) bool {
 // botReason classifies a GET/HEAD document request as automated traffic and
 // returns a bounded reason label ("ua", "accept", "fetch_meta", "lang"), or ""
 // when the request carries the consistent header set of a real browser
-// navigation (non-bot UA, browser Accept, Sec-Fetch-Mode: navigate, and
-// Accept-Language).
+// navigation or a same-origin tab fetch.
 func botReason(r *http.Request) string {
 	if looksLikeBot(r.UserAgent()) {
 		return "ua"
 	}
-	if !hasBrowserAccept(r) {
+	viewFetch := isFileViewFetch(r)
+	browserAccept := hasBrowserAccept(r) || (viewFetch && acceptsHTML(r))
+	if !browserAccept {
 		return "accept"
 	}
-	if r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" && !viewFetch {
 		return "fetch_meta"
 	}
 	if strings.TrimSpace(r.Header.Get("Accept-Language")) == "" {
@@ -6404,6 +6421,16 @@ func handleLegacyFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleFile(w http.ResponseWriter, r *http.Request) {
+	serveFile(w, r, false)
+}
+
+// handleFileView reuses the normal file lookup and comparison rules, but
+// sends only the part that changes during a same-file tab switch.
+func handleFileView(w http.ResponseWriter, r *http.Request) {
+	serveFile(w, r, true)
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, viewOnly bool) {
 	requestStart := time.Now()
 	// Normalize once at the boundary so suffix matching, validation, and
 	// every downstream lookup work on the same lowercase form.
@@ -6412,11 +6439,11 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 
 	// GET /file/{sha256} also matches /file/<hash>.json because the wildcard
 	// captures the full path segment including any extension.
-	if bare, ok := strings.CutSuffix(sha, ".json"); ok {
+	if bare, ok := strings.CutSuffix(sha, ".json"); ok && !viewOnly {
 		serveFileJSON(w, r, bare, ip)
 		return
 	}
-	if bare, ok := strings.CutSuffix(sha, ".dl"); ok {
+	if bare, ok := strings.CutSuffix(sha, ".dl"); ok && !viewOnly {
 		serveFileDownload(w, r, bare, ip)
 		return
 	}
@@ -6439,7 +6466,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 
 	// A hard refresh (Cmd-Shift-R) drops every per-sha cache up front so the
 	// lookups below rebuild the page from the current hopper state.
-	if isHardRefresh(r) {
+	if !viewOnly && isHardRefresh(r) {
 		reqLogger.Debug("hard refresh: bypassing sample caches")
 		invalidateSampleCaches(r.Context(), sha, "hard-refresh")
 	}
@@ -6470,7 +6497,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 		"duration_ms", time.Since(requestStart).Milliseconds(),
 	)
 	prepStart := time.Now()
-	data := prepareFileResult(r, sha, &res)
+	data := prepareFileResult(r, sha, &res, viewOnly)
 	if data.Ribbon == nil && data.HasDrift {
 		if r.URL.Query().Get("tab") == "drift" {
 			view := loadDrift(ctx, &res)
@@ -6482,6 +6509,18 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 		} else if !hasAnalyzedBaseline(ctx, res.Drift.Baseline) {
 			data.HasDrift = false
 		}
+	}
+	if viewOnly {
+		if !data.HasDrift || (data.Drift != nil) != (r.URL.Query().Get("tab") == "drift") {
+			http.Error(w, "View unavailable", http.StatusNotFound)
+			return
+		}
+		prepareDeferredMembers(r, &res, &data)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := resultTemplate.ExecuteTemplate(w, "fileView", &data); err != nil {
+			reqLogger.Error("file view render failed", "error", err)
+		}
+		return
 	}
 	if claims, err := claimsCache.FetchTTL(ctx, sha, verdictTTL, func(lctx context.Context) ([]hopper.Sighting, error) {
 		return claimsAbout(lctx, sha, res.PURLBase)

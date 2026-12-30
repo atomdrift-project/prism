@@ -215,6 +215,32 @@ func TestBotReasonDetection(t *testing.T) {
 	}
 }
 
+func TestTabFetchUsesBrowserRateLimits(t *testing.T) {
+	const page = "/file/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		path, site, agent, want string
+	}{
+		{page + "/view", "same-origin", "Mozilla/5.0 Chrome/140.0.0.0", ""},
+		{page + "/view", "cross-site", "Mozilla/5.0 Chrome/140.0.0.0", "accept"},
+		{page + "/view", "same-origin", "testbot", "ua"},
+		{page + "/download", "same-origin", "Mozilla/5.0 Chrome/140.0.0.0", "accept"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, http.NoBody)
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Accept-Language", "en-US")
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		r.Header.Set("Sec-Fetch-Mode", "same-origin")
+		r.Header.Set("Sec-Fetch-Dest", "empty")
+		r.Header.Set("User-Agent", tc.agent)
+		if got := botReason(r); got != tc.want {
+			t.Errorf("%s (%s, %s): got %q, want %q", tc.path, tc.site, tc.agent, got, tc.want)
+		}
+		if botControlExempt(r) || rateLimitExempt(tc.path) {
+			t.Errorf("%s must still count toward the request limits", tc.path)
+		}
+	}
+}
+
 func TestBotTarpitSlowsWithoutKilling(t *testing.T) {
 	rl := newRateLimiter(20, time.Minute)
 	const delay = 40 * time.Millisecond

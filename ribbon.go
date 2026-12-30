@@ -478,7 +478,7 @@ func (bar *releaseRibbon) compare(ctx context.Context, res *storedResult, at int
 
 // Overlap the indexed reads with decoding and rendering the current file.
 // Only copy package coordinates across the goroutine boundary.
-func prepareFileResult(r *http.Request, sha string, res *storedResult) resultData {
+func prepareFileResult(r *http.Request, sha string, res *storedResult, viewOnly bool) resultData {
 	base, version := res.PURLBase, res.Version
 	var ready chan []packageRelease
 	if base != "" && version != "" && releasesCache != nil {
@@ -486,7 +486,17 @@ func prepareFileResult(r *http.Request, sha string, res *storedResult) resultDat
 		ready = make(chan []packageRelease, 1)
 		go func() { ready <- packageReleases(ctx, base, version) }()
 	}
-	data := prepareResultData(res.Filename, sha, res)
+	var data resultData
+	if viewOnly && r.URL.Query().Get("tab") == "drift" {
+		// A Drift fragment needs the comparison, without highlighting the
+		// Evidence view or drawing the shared header and rail.
+		data = resultData{
+			SHA256: sha, RiskLevel: res.Classification,
+			HasDrift: res.Drift != nil && res.Drift.Baseline != sha,
+		}
+	} else {
+		data = prepareResultData(res.Filename, sha, res)
+	}
 	var releases []packageRelease
 	if ready != nil {
 		releases = <-ready
