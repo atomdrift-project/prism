@@ -247,13 +247,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-name { grid-area: n; min-width: 0; display: flex; align-items: center; gap: 8px; }
         .row-name svg { flex: none; }
         .review-mark { flex: none; color: var(--benign); fill: none; stroke: currentColor; cursor: help; }
-        .review-mark.bad { color: var(--hostile); fill: currentColor; }
-        .review-mark.bad path { stroke: white; }
-        @media (forced-colors: active) {
-            .review-mark { forced-color-adjust: none; color: CanvasText; }
-            .review-mark.bad { color: CanvasText; }
-            .review-mark.bad path { stroke: Canvas; }
-        }
+        .review-mark.bad { color: var(--hostile); }
         .file-link { min-width: 0; min-height: 24px; display: flex; align-items: center; color: var(--blue); font-weight: 600; white-space: nowrap; }
         .file-link:hover, .row:hover > .row-name .file-link { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         /* A long name gives up its middle, keeping version and extension. */
@@ -408,11 +402,9 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "sighted"}}{{$n := .SightingCount}}{{if gt $n 0}}<span class="sighted heat-{{.HeatLevel}}" title="{{.SightedTip}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 14 11" width="13" height="11"><rect x="0" y="7" width="2.4" height="4" rx="0.8"/><rect x="3.8" y="5" width="2.4" height="6" rx="0.8"/><rect x="7.6" y="2.5" width="2.4" height="8.5" rx="0.8"/><rect x="11.4" y="0" width="2.4" height="11" rx="0.8"/></svg>{{if ge $n 4}}<span class="heat-count">{{$n}}</span>{{end}}</span>{{end}}{{end}}
 {{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}{{with .DiscoveryBadge}}<span class="first-badge{{if eq . "*"}} is-exclusive{{end}}"{{if eq . "*"}} role="img" aria-label="Exclusive discovery"{{end}}{{with $.FirstSeenTip}} title="{{.}}"{{end}}>{{.}}</span>{{end}}{{end}}
-{{- /* A filled check marks a hostile review, an outlined one a benign review. */ -}}
 {{define "reviewed"}}<svg class="review-mark {{if .ReviewedBad}}bad{{else}}good{{end}}" role="img" aria-label="Confirmed: {{if .ReviewedBad}}malicious{{else}}benign{{end}}" width="14" height="14" viewBox="0 0 16 16">
     <title>{{if .ReviewedBad}}Hostile{{else}}Benign{{end}} · Confirmed by review</title>
-    <rect x="1" y="1" width="14" height="14" rx="3" stroke-width="1.5"/>
-    <path d="m4.5 8 2.3 2.4 4.8-5" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M2.5 8.5 6 12l7.5-8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>{{end}}
 {{define "rowmark"}}{{template "filemark" .}}{{template "sighted" .}}{{end}}
 {{define "filemark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{end}}{{end}}
