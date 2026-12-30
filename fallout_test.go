@@ -724,6 +724,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 	}
 	thread := hostileRow(testSHAHero, "npm", "javascript", "O3(CCa2)", "solana-web3-utils", 2*time.Hour)
 	thread.TimeAgo = "2h ago"
+	thread.ReviewedBad = true
 	thread.Fresh = true
 	member := hostileRow(testSHARow, "npm", "javascript", "O1(CCa)", "solana-web3-utilz", 3*time.Hour)
 	single := hostileRow(testSHABare, "aur", "shell", "H2(ExPe)", "librewolf-fix-bin", 4*time.Hour)
@@ -800,6 +801,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		// copies the lot.
 		`<li class="member">`,
 		`<span class="member-name"></span>`,
+		`<span class="member-mark"><svg class="review-mark bad"`,
 		`<a class="file-sha" href="/` + testSHAHero + `" title="solana-web3-utils, seen 2026-08-04 10:00 UTC">` + testSHAHero + `</a>`,
 		`<span class="member-name"><a class="file-link" href="/` + testSHARow + `" title="solana-web3-utilz"><span class="nm">solana-web3-utilz</span></a></span>`,
 		`<span class="member-ver"></span>`,
@@ -842,6 +844,10 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("rendered fallout page missing %q", want)
 		}
+	}
+	// A review belongs to the specific catch, even when it leads a thread.
+	if got := strings.Count(html, `class="review-mark bad"`); got != 1 {
+		t.Errorf("hostile review marks = %d, want 1", got)
 	}
 	// Fallout has no sightings toggle, and nothing of the waves it once drew.
 	for _, unwanted := range []string{`id="feeds-filter"`, "<summary", "wave"} {

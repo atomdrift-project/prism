@@ -468,7 +468,9 @@ func TestStaticPages(t *testing.T) {
 
 	home := get("/")
 	for _, want := range []string{
-		`Look up a hash or a <a href="/purl">PURL</a>`,
+		`<a href="/purl">PURL guide</a>`,
+		`<a href="/help/query">Search syntax</a>`,
+		`placeholder="SHA-256, PURL or filter"`,
 		`<a href="/about">About</a>`,
 		`<form method="GET" action="/firehose" class="search-form" id="search-form"`,
 	} {
@@ -639,8 +641,8 @@ func TestReviewMarks(t *testing.T) {
 		{
 			name:  "confirmed malicious coexists with heat meter when sighted",
 			row:   feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
-			wants: []string{`aria-label="Confirmed: malicious"`, `aria-label="Sighted elsewhere"`},
-			nots:  []string{`class="first-badge`, `Confirmed: benign`},
+			wants: []string{`<svg class="review-mark bad"`, `aria-label="Confirmed: malicious"`, `<title>Hostile · Confirmed by review</title>`, `aria-label="Sighted elsewhere"`},
+			nots:  []string{`class="first-badge`, `Confirmed: benign`, `>Hostile</span>`},
 		},
 		{
 			name:  "confirmed malicious uncorroborated non-hostile",
@@ -657,8 +659,8 @@ func TestReviewMarks(t *testing.T) {
 		{
 			name:  "confirmed benign never claims first or heat",
 			row:   feedRow{Classification: "benign", ReviewedGood: true, Corroborated: true},
-			wants: []string{`aria-label="Confirmed: benign"`},
-			nots:  []string{`class="first-badge`, `Confirmed: malicious`, `Sighted elsewhere`},
+			wants: []string{`<svg class="review-mark good"`, `aria-label="Confirmed: benign"`, `<title>Benign · Confirmed by review</title>`},
+			nots:  []string{`class="first-badge`, `Confirmed: malicious`, `Sighted elsewhere`, `>Benign</span>`},
 		},
 		{
 			name: "benign uncited shows no mark",

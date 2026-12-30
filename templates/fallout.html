@@ -4,7 +4,7 @@
        a line each with its whole hash, so nothing a reader needs sits behind
        another click. Its catches sit on the row's own edges: under the name, a
        lookalike's name, once, on the line of its first catch; under the
-       reason, the catch: its version, a square if it was seen here first, and
+       reason, the catch: its version, its discovery or review mark, and
        its hash. Each catch has one link: its version, else its name, else its
        hash. The thread's own package comes first and is not named twice. The
        chip counts what the thread folds and shuts it. Dot is a falloutRow. */ -}}
@@ -13,7 +13,7 @@
                     <div class="thread">
                         <div class="row{{if .Fresh}} is-fresh{{end}}">
                             <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}</span>
-                            <span class="row-name">{{template "rowname" .}}<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-{{.SHA256}}" title="{{.ChipTitle}}">{{.Chip}}</button></span>
+                            <span class="row-name">{{template "rowlink" .}}{{template "firstseen" .}}{{template "sighted" .}}<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-{{.SHA256}}" title="{{.ChipTitle}}">{{.Chip}}</button></span>
                             <span class="row-side"><span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span><span class="row-eco">{{template "rowbadge" .}}</span></span>
                         </div>
                         <div class="thread-body" id="members-{{.SHA256}}">
@@ -23,7 +23,7 @@
                                     <span class="row-when" title="{{$seen}}"><span class="sr-only">Seen {{$m.AnalyzedDate}}</span>{{if and $g.Name (eq $i 0)}}<span aria-hidden="true">{{$g.Date}}</span>{{end}}</span>
                                     <span class="member-name">{{if and $g.Name (eq $i 0)}}{{if $g.Linked}}<a class="file-link" href="/{{$m.SHA256}}" title="{{$g.Title}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$g.Name}}</span></a>{{else}}<span class="member-pkg" title="{{$g.Title}}">{{$g.Name}}</span>{{end}}{{end}}</span>
                                     <span class="member-ver">{{if $m.Label}}<a class="file-link is-ver" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{$m.Label}}</a>{{end}}</span>
-                                    <span class="member-mark">{{if $m.DiscoveryBadge}}{{template "firstseen" $m}}{{end}}{{if not $m.Artifacts}}{{template "judgemarks" $m.JudgeMarks}}{{end}}</span>
+                                    <span class="member-mark">{{template "filemark" $m}}{{if not $m.Artifacts}}{{template "judgemarks" $m.JudgeMarks}}{{end}}</span>
                                     <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{template "copyhash" .SHA256}}</span>{{template "judgemarks" .JudgeMarks}}</span>{{end}}{{else if or $m.Label $g.Linked}}{{template "plainhash" $m.SHA256}}{{else}}<span class="hash-value"><a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a>{{template "copyhash" $m.SHA256}}</span>{{end}}</span>
                                 </li>
                                 {{- end}}{{end}}
@@ -94,7 +94,7 @@
         .member-name { display: flex; padding-right: 16px; }
         .member-ver:not(:empty), .member-mark:not(:empty) { padding-right: 8px; }
         .member .file-link { font-size: 13px; font-weight: 400; }
-        .member .file-link.is-ver { display: block; line-height: 24px; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
+        .member .file-link.is-ver { display: block; line-height: 24px; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
         .member-pkg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 500; white-space: nowrap; }
         .member-mark { display: flex; align-items: center; gap: 4px; }
         .member-hashes { display: flex; flex-direction: column; align-items: flex-start; }

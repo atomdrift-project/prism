@@ -40,6 +40,9 @@ function signal(element, label, value) {
   element.replaceChildren(`${label} `, number);
 }
 
+// Compare the raw fractions before rounding the displayed percentages.
+const minimumChange = 0.02;
+
 function showRates(rates) {
   for (const wire of versions.querySelectorAll(".wire")) {
     const match = rates.find(
@@ -59,26 +62,23 @@ function showRates(rates) {
       if (detailed) wire.querySelector(".elapsed").textContent = match.elapsed;
     }
     if (match.unavailable) info.push("Behavior data unavailable");
-    if (!match.unavailable && Number.isFinite(match.rate)) {
-      // Keep small changes visible without changing the spacing of releases.
+    if (!match.unavailable && Number.isFinite(match.rate) && match.rate >= minimumChange) {
       // The weight is the magnitude of the change, independent of ML risk.
-      const weight = Math.sqrt(Math.min(1, Math.max(0, match.rate)));
+      const weight = Math.sqrt(Math.min(1, match.rate));
       wire.style.setProperty("--stroke", `${1 + 4 * weight}px`);
-      const percent = match.rate * 100;
-      const label = percent > 0 && percent < 0.1 ? "<0.1%" : `${Number(percent.toFixed(1))}%`;
-      const behavior = (match.direction || "") + label;
+      const behavior = `${match.direction || ""}${Number((match.rate * 100).toFixed(1))}%`;
       info.push(
         `Weighted behavior change ${behavior}`,
         "Direction follows net trait family weight"
       );
-      if (match.differentRules) info.push("Different rule versions");
+      if (match.differentRules) info.push("Different trait versions");
       if (detailed) {
         const delta = wire.querySelector(".behavior");
         delta.dataset.direction = match.direction || "";
         signal(delta, "Behaviors", behavior);
       }
     }
-    if (Number.isFinite(match.risk) && match.risk !== 0) {
+    if (Number.isFinite(match.risk) && Math.abs(match.risk) >= minimumChange) {
       const percent = Math.abs(match.risk) * 100;
       const direction = match.risk > 0 ? "↑" : "↓";
       const label = `${direction + (percent > 9999 ? ">9999" : Number(percent.toFixed(1)))}%`;

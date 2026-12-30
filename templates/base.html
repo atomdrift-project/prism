@@ -95,14 +95,19 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .first-badge.is-exclusive { padding: 0; background: none; color: #b88600; font: 800 21px/1 system-ui, sans-serif; }
         .skip { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-weight: 600; text-decoration: none; transform: translateY(-150%); }
         .skip:focus { transform: none; }
+        /* Lists, release files and evidence share the same verdict symbols. */
+        :is(.crit, .crit-dot) { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
+        :is(.crit, .crit-dot).hostile { background: var(--hostile); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
+        :is(.crit, .crit-dot).suspicious { background: #facc15; border-radius: 1px; box-shadow: inset 0 0 0 1px #ca8a04; }
+        :is(.crit, .crit-dot).dual-use { background: none; border-radius: 0; transform: rotate(45deg); box-shadow: inset 0 0 0 1.5px var(--dual-use); }
+        :is(.crit, .crit-dot).benign { background: none; box-shadow: inset 0 0 0 1.5px var(--benign); }
+        :is(.crit, .crit-dot).notable { background: var(--blue); }
         @media (forced-colors: active) {
             .site-nav a[aria-current], .pills .pill[aria-current] { text-decoration: underline; }
             .crit, .crit-dot { border: 1px solid CanvasText; }
-            :root :is(.crit, .crit-dot):is(.suspicious, .hostile) { forced-color-adjust: none; background: CanvasText; box-shadow: none; }
+            :is(.crit, .crit-dot):is(.suspicious, .hostile, .notable) { forced-color-adjust: none; background: CanvasText; box-shadow: none; }
             .firsts::before { border: 1px solid CanvasText; }
         }
-        .crit.suspicious, .crit-dot.suspicious { border-radius: 1px; }
-        .crit.dual-use, .crit-dot.dual-use { border-radius: 0; transform: rotate(45deg); }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
         }
@@ -241,15 +246,20 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row.is-fresh > .row-when { color: var(--ink); font-weight: 600; }
         .row-name { grid-area: n; min-width: 0; display: flex; align-items: center; gap: 8px; }
         .row-name svg { flex: none; }
-        .review-mark { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 500; }
-        .review-mark::before { content: "✓"; color: var(--ink-soft); }
-        .review-mark.bad { color: var(--hostile); }
-        .review-mark.good { color: var(--benign); }
+        .review-mark { flex: none; color: var(--benign); fill: none; stroke: currentColor; cursor: help; }
+        .review-mark.bad { color: var(--hostile); fill: currentColor; }
+        .review-mark.bad path { stroke: white; }
+        @media (forced-colors: active) {
+            .review-mark { forced-color-adjust: none; color: CanvasText; }
+            .review-mark.bad { color: CanvasText; }
+            .review-mark.bad path { stroke: Canvas; }
+        }
         .file-link { min-width: 0; min-height: 24px; display: flex; align-items: center; color: var(--blue); font-weight: 600; white-space: nowrap; }
         .file-link:hover, .row:hover > .row-name .file-link { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         /* A long name gives up its middle, keeping version and extension. */
         .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .nm-tail { flex: none; white-space: pre; }
+        .row-ver, .member .file-link.is-ver { font-family: var(--mono); font-size: 12px; }
         .row-ver { flex: 0 999 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); white-space: nowrap; }
         .siblings { flex: none; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
         /* Seen here first, said small: the square of the "first discoveries" count. */
@@ -324,13 +334,6 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .eco-blue { --eco: #1e40af; --eco-bg: #ebf2fe; }
         .eco-indigo { --eco: #3730a3; --eco-bg: #efeffe; }
         .eco-purple { --eco: #6b21a8; --eco-bg: #f6eefe; }
-        /* A verdict, on a list that mixes them: benign and dual-use are rings,
-           the active threats fill. */
-        .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
-        .crit.benign { background: none; box-shadow: inset 0 0 0 1.5px var(--benign); }
-        .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px var(--dual-use); }
-        .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
-        .crit.hostile { background: var(--hostile); }
         /* A thread is one row for a run of catches. Its chip counts them: the
            versions of one package, or the names that behave like it. */
         .thread-chip { font-family: inherit; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 8px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-soft); font-size: 12px; font-weight: 400; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
@@ -394,19 +397,25 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
             {{end}}
         </nav>
 {{end}}
+{{define "searchinput"}}<input type="search" name="q" id="search-input" value="{{.}}" placeholder="SHA-256, PURL or filter" autocomplete="off" spellcheck="false" aria-label="Search by SHA-256, PURL, filename or filter" />{{end}}
 {{define "searchform"}}
             <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
-                <input type="search" name="q" id="search-input" value="{{.Query}}" placeholder="SHA-256, PURL or filter" autocomplete="off" spellcheck="false" aria-label="Search by SHA-256, PURL, filename or filter" />
+                {{template "searchinput" .Query}}
             </form>
 {{end}}
 {{- /* Geiger/thermal heat index for sightings (including ClamAV). Renders nothing at 0. Dot is a feedRow. */ -}}
 {{define "sighted"}}{{$n := .SightingCount}}{{if gt $n 0}}<span class="sighted heat-{{.HeatLevel}}" title="{{.SightedTip}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 14 11" width="13" height="11"><rect x="0" y="7" width="2.4" height="4" rx="0.8"/><rect x="3.8" y="5" width="2.4" height="6" rx="0.8"/><rect x="7.6" y="2.5" width="2.4" height="8.5" rx="0.8"/><rect x="11.4" y="0" width="2.4" height="11" rx="0.8"/></svg>{{if ge $n 4}}<span class="heat-count">{{$n}}</span>{{end}}</span>{{end}}{{end}}
 {{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}{{with .DiscoveryBadge}}<span class="first-badge{{if eq . "*"}} is-exclusive{{end}}"{{if eq . "*"}} role="img" aria-label="Exclusive discovery"{{end}}{{with $.FirstSeenTip}} title="{{.}}"{{end}}>{{.}}</span>{{end}}{{end}}
-{{- /* A neutral check marks human review. The text gives the verdict. Dot is a feedRow. */ -}}
-{{define "reviewed"}}{{if or .ReviewedBad .ReviewedGood}}<span class="review-mark {{if .ReviewedBad}}bad{{else}}good{{end}}" role="img" aria-label="Confirmed: {{if .ReviewedBad}}malicious{{else}}benign{{end}}" title="Confirmed by review">{{if .ReviewedBad}}Hostile{{else}}Benign{{end}}</span>{{end}}{{end}}
-{{define "rowmark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{end}}{{template "sighted" .}}{{end}}
+{{- /* A filled check marks a hostile review, an outlined one a benign review. */ -}}
+{{define "reviewed"}}<svg class="review-mark {{if .ReviewedBad}}bad{{else}}good{{end}}" role="img" aria-label="Confirmed: {{if .ReviewedBad}}malicious{{else}}benign{{end}}" width="14" height="14" viewBox="0 0 16 16">
+    <title>{{if .ReviewedBad}}Hostile{{else}}Benign{{end}} · Confirmed by review</title>
+    <rect x="1" y="1" width="14" height="14" rx="3" stroke-width="1.5"/>
+    <path d="m4.5 8 2.3 2.4 4.8-5" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>{{end}}
+{{define "rowmark"}}{{template "filemark" .}}{{template "sighted" .}}{{end}}
+{{define "filemark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{end}}{{end}}
 {{- /* Keep the existing hostile markers, with the three votes on the file they judge. */ -}}
 {{define "judgemarks"}}{{if or .Arrow .Crystal}}<span class="judge-marks" role="img" tabindex="0" aria-label="{{.Label}}" title="{{.Label}}">
     {{- if .Arrow}}<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V2m-5 5 5-5 5 5"/></svg>{{end -}}

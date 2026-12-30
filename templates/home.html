@@ -94,10 +94,10 @@
             <div class="lookup">
                 <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
-                    <input type="search" name="q" id="search-input" placeholder="SHA-256 or PURL" autocomplete="off" spellcheck="false" aria-label="Look up a SHA-256 or PURL" />
+                    {{template "searchinput" ""}}
                     <button type="submit" aria-label="Search"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
                 </form>
-                <p class="hint">Look up a hash or a <a href="/purl">PURL</a>{{if .Chrome.UploadEnabled}}, or <label for="file-input">upload a file</label>. Results are public.{{else}}.{{end}}</p>
+                <p class="hint"><a href="/purl">PURL guide</a> · <a href="/help/query">Search syntax</a>{{if .Chrome.UploadEnabled}} · <label for="file-input">Upload a file</label>. Results are public.{{end}}</p>
             </div>
         </div>
         {{if .Chrome.UploadEnabled}}<div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true"><div class="drop-box">Drop a file to analyze<small>Up to 100 MiB. Results are public.</small></div></div>{{end}}
