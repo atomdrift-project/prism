@@ -10,13 +10,13 @@
        chip counts what the thread folds and shuts it. Dot is a falloutRow. */ -}}
 {{define "thread"}}
                 <li id="t-{{.SHA256}}">
-                    <details class="thread" open>
-                        <summary class="row{{if .Fresh}} is-fresh{{end}}">
+                    <div class="thread">
+                        <div class="row{{if .Fresh}} is-fresh{{end}}">
                             <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}</span>
-                            <span class="row-name">{{template "rowname" .}}<span class="thread-chip" title="{{.ChipTitle}}">{{.Chip}}</span></span>
+                            <span class="row-name">{{template "rowname" .}}<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-{{.SHA256}}" title="{{.ChipTitle}}">{{.Chip}}</button></span>
                             <span class="row-side"><span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span><span class="row-eco">{{template "rowbadge" .}}</span></span>
-                        </summary>
-                        <div class="thread-body">
+                        </div>
+                        <div class="thread-body" id="members-{{.SHA256}}">
                             <ol class="list">
                                 {{- range .Groups}}{{$g := .}}{{range $i, $m := .Members}}{{$seen := $m.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}
                                 <li class="member">
@@ -24,7 +24,7 @@
                                     <span class="member-name">{{if and $g.Name (eq $i 0)}}{{if $g.Linked}}<a class="file-link" href="/{{$m.SHA256}}" title="{{$g.Title}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$g.Name}}</span></a>{{else}}<span class="member-pkg" title="{{$g.Title}}">{{$g.Name}}</span>{{end}}{{end}}</span>
                                     <span class="member-ver">{{if $m.Label}}<a class="file-link is-ver" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{$m.Label}}</a>{{end}}</span>
                                     <span class="member-mark">{{if $m.DiscoveryBadge}}{{template "firstseen" $m}}{{end}}{{if not $m.Artifacts}}{{template "judgemarks" $m.JudgeMarks}}{{end}}</span>
-                                    <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{template "copyhash"}}</span>{{template "judgemarks" .JudgeMarks}}</span>{{end}}{{else if or $m.Label $g.Linked}}{{template "plainhash" $m.SHA256}}{{else}}<span class="hash-value"><a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a>{{template "copyhash"}}</span>{{end}}</span>
+                                    <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{template "copyhash" .SHA256}}</span>{{template "judgemarks" .JudgeMarks}}</span>{{end}}{{else if or $m.Label $g.Linked}}{{template "plainhash" $m.SHA256}}{{else}}<span class="hash-value"><a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a>{{template "copyhash" $m.SHA256}}</span>{{end}}</span>
                                 </li>
                                 {{- end}}{{end}}
                             </ol>
@@ -33,7 +33,7 @@
                                 <button type="button" class="copy-hashes" hidden>Copy {{.Hashes}} hashes</button>
                             </div>
                         </div>
-                    </details>
+                    </div>
                 </li>
 {{end}}
 <!DOCTYPE html>
@@ -74,15 +74,13 @@
         .day-stats { margin-left: auto; }
         /* An open thread: its row loses its rule to the catches under it. The
            chip points up while it is open and shuts it. */
-        .thread > summary { list-style: none; }
-        .thread > summary::-webkit-details-marker { display: none; }
         .thread .thread-chip { cursor: pointer; }
         .thread .thread-chip::after { content: ""; width: 5px; height: 5px; margin-top: -3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform 0.2s, margin 0.2s; }
-        .thread[open] .thread-chip::after { margin-top: 2px; transform: rotate(-135deg); }
-        .thread > summary:hover .thread-chip { border-color: var(--blue); background: #f5f8ff; color: var(--blue); }
-        .thread[open] > summary { padding-bottom: 3px; border-bottom: 0; }
+        .thread-chip[aria-expanded="true"]::after { margin-top: 2px; transform: rotate(-135deg); }
+        .thread-chip:hover { border-color: var(--blue); background: #f5f8ff; color: var(--blue); }
+        .thread > .row:has([aria-expanded="true"]) { padding-bottom: 3px; border-bottom: 0; }
         .thread-body { padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
-        li:target > .thread > summary { box-shadow: inset 3px 0 0 var(--toxic-muted); }
+        li:target > .thread > .row { box-shadow: inset 3px 0 0 var(--toxic-muted); }
         li[id^="t-"] { scroll-margin-top: 8px; }
         /* Keep the descriptions and versions aligned, with room for the
            full hash and its copy control on desktop. */
@@ -96,15 +94,15 @@
         .member-name { display: flex; padding-right: 16px; }
         .member-ver:not(:empty), .member-mark:not(:empty) { padding-right: 8px; }
         .member .file-link { font-size: 13px; font-weight: 400; }
-        .member .file-link.is-ver { display: block; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
+        .member .file-link.is-ver { display: block; line-height: 24px; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
         .member-pkg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 500; white-space: nowrap; }
         .member-mark { display: flex; align-items: center; gap: 4px; }
         .member-hashes { display: flex; flex-direction: column; align-items: flex-start; }
         .thread-foot { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; min-height: 24px; margin-left: 60px; font-size: 12.5px; }
         /* The search for everything shaped like this thread: a plain link. */
-        .hunt { color: var(--blue); }
+        .hunt { display: inline-flex; align-items: center; min-height: 24px; color: var(--blue); }
         .hunt:hover { text-decoration: underline; text-underline-offset: 3px; }
-        .copy-hashes { margin-left: auto; padding: 0; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; cursor: pointer; }
+        .copy-hashes { min-height: 24px; margin-left: auto; padding: 0; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; cursor: pointer; }
         .copy-hashes:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         .copy-hashes.copied { color: var(--toxic-dark); }
         /* Too narrow for a hash beside a name: a lookalike's name takes a
@@ -143,10 +141,10 @@
             {{end}}
         </div>
         <section aria-label="{{.Heading}}{{with .WindowLabel}}, {{.}}{{end}}">
-            <div class="bar">
+            <form class="bar" id="filter-form">
                 {{- $listed := not .SelectedEco}}{{range .Sectors}}{{if .Active}}{{$listed = true}}{{end}}{{end}}
                 <label class="field">Ecosystem
-                    <select data-nav>
+                    <select data-nav="eco">
                         <option value="{{.AllSectorsURL}}"{{if not .SelectedEco}} selected{{end}}>All ecosystems ({{.WeeklyCount}})</option>
                         {{range .Sectors}}<option value="{{.URL}}"{{if .Active}} selected{{end}}>{{.Ecosystem}} ({{.Count}})</option>{{end}}
                         {{if not $listed}}<option value="{{.CurrentURL}}" selected>{{.SelectedEco}} (0)</option>{{end}}
@@ -154,18 +152,22 @@
                 </label>
                 {{with .SensMeter}}
                 <label class="field">Sensitivity
-                    <select data-nav title="How much evidence a catch needs: 0 shows the fewest, 9 the most">
+                    <select data-nav="sensitivity" title="How much evidence a catch needs: 0 shows the fewest, 9 the most">
                         {{range .}}<option value="{{.URL}}"{{if .Active}} selected{{end}}>{{.Level}}{{if eq .Level 0}} · Fewest alerts{{else if eq .Level 9}} · Most alerts{{end}}</option>{{end}}
                     </select>
                 </label>
                 {{end}}
                 {{with .SortOptions}}
                 <label class="field">Sort
-                    <select data-nav title="Order catches by recency or sightings popularity">
+                    <select data-nav="sort" title="Order catches by recency or sightings popularity">
                         {{range .}}<option value="{{.URL}}"{{if .Active}} selected{{end}}>{{.Label}}</option>{{end}}
                     </select>
                 </label>
                 {{end}}
+                <div class="filter-actions">
+                    {{if .Malware}}<label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>{{end}}
+                    <button type="submit" class="apply-filters">Apply</button>
+                </div>
                 {{if or .SelectedSource .SelectedFeed .SelectedShape .Unreported}}
                 <nav class="pills" aria-label="Filters">
                     {{if .SelectedSource}}<a class="pill" href="{{.AllSourcesURL}}" aria-current="true" title="Every source">source:{{.SelectedSource}} ×</a>{{end}}
@@ -177,10 +179,9 @@
                 <div class="bar-side">
                     {{if .Days}}<b>{{if ne .ShownCount .WeeklyCount}}{{.ShownCount}} of {{end}}{{.WeeklyCount}}{{with .WindowLabel}} {{.}}{{else}} files{{end}}</b>{{end}}
                     {{if .FirstCount}}<a class="firsts" href="{{.FirstURL}}"{{if .FirstOnly}} aria-current="true" title="Show every catch"{{else}} title="Verified first against monitored feeds"{{end}}>{{.FirstCount}} first {{if eq .FirstCount 1}}discovery{{else}}discoveries{{end}}</a>{{end}}
-                    {{if .Malware}}<label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>{{end}}
                     <a class="link" href="{{.Feed}}">Atom feed</a>
                 </div>
-            </div>
+            </form>
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Days}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Days}}
             {{else if not .HasHopper}}
@@ -188,9 +189,10 @@
             {{else if not .FeedDegraded}}
             <div class="empty">Nothing{{if .Unreported}} unreported{{end}}{{if .FirstOnly}} seen here first{{end}}{{with .WindowLabel}} {{.}}{{end}}{{with .SelectedEco}} in {{.}}{{end}}{{with .SelectedSource}} from {{.}}{{end}}{{with .SelectedFeed}} reported by {{.}}{{end}}{{with .SelectedShape}} shaped {{.}}{{end}}.</div>
             {{end}}
-            {{range .Days}}
+            {{range $i, $day := .Days}}
             <section class="day-band" id="{{.ID}}" aria-labelledby="{{.ID}}-h">
                 <header class="day">
+                    {{$next := slice $.Days $i}}{{if gt (len $next) 1}}{{with index $next 1}}<a class="skip" href="#{{.ID}}">Skip to {{or .Label .Date}}</a>{{end}}{{end}}
                     <h2 id="{{.ID}}-h"><a href="#{{.ID}}">{{if .Label}}{{.Label}}{{else}}{{.Date}}{{end}}</a></h2>
                     {{if and .Label .Date}}<span class="day-date">{{.Date}}</span>{{end}}
                     <span class="day-stats">{{.Summary}}</span>

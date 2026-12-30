@@ -44,7 +44,7 @@
         .lookup button { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: #f4f4f5; color: var(--ink); cursor: pointer; transition: background 0.15s; }
         .lookup button:hover { background: var(--toxic); }
         .hint { margin: 0; font-size: 13px; color: var(--ink-soft); }
-        .hint a, .hint label { color: var(--blue); }
+        .hint a, .hint label { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         .hint label { cursor: pointer; }
         .hint a:hover, .hint label:hover { text-decoration: underline; text-underline-offset: 3px; }
         .drop-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: rgba(250, 250, 249, 0.88); backdrop-filter: blur(4px); pointer-events: none; }
@@ -55,10 +55,10 @@
            over the newest few rows. */
         .previews { display: flex; flex-wrap: wrap; gap: 44px 56px; }
         .previews section { flex: 1 1 440px; min-width: 0; }
-        .feed-head { padding-bottom: 9px; border-bottom: 1px solid var(--ink); }
+        .feed-head { padding-bottom: 5px; border-bottom: 1px solid var(--ink); }
         .feed-head div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
         .feed-head h2 { margin: 0; font: var(--section); letter-spacing: -0.2px; white-space: nowrap; }
-        .feed-head .link { font-size: 13px; white-space: nowrap; }
+        .feed-head .link { display: inline-flex; align-items: center; min-height: 24px; font-size: 13px; white-space: nowrap; }
         .feed-head p { min-width: 0; margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
         /* A column is too narrow for a line a row: the reason and the hash
            sit under the name, as the lists themselves do on a phone. The rows
@@ -68,7 +68,7 @@
         .previews .list { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 12px; }
         .previews .row { grid-column: 1 / -1; grid-template-columns: subgrid; grid-template-areas: "t n e" ". d d" ". h h"; column-gap: 12px; }
         .previews .row-ver { max-width: 10ch; }
-        .previews .file-chip-more { font: 500 12px/16px var(--sans); }
+        .previews .file-chip-more { display: inline-flex; min-height: 24px; align-items: center; font: 500 12px/16px var(--sans); }
         @media (max-width: 760px) {
             .page { gap: 44px; padding-top: 28px; }
         }
@@ -94,7 +94,7 @@
             <div class="lookup">
                 <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
-                    <input type="search" name="q" id="search-input" placeholder="SHA-256 or PURL" autocomplete="off" spellcheck="false" aria-label="Look up a SHA-256 or PURL" autofocus />
+                    <input type="search" name="q" id="search-input" placeholder="SHA-256 or PURL" autocomplete="off" spellcheck="false" aria-label="Look up a SHA-256 or PURL" />
                     <button type="submit" aria-label="Search"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
                 </form>
                 <p class="hint">Look up a hash or a <a href="/purl">PURL</a>{{if .Chrome.UploadEnabled}}, or <label for="file-input">upload a file</label>. Results are public.{{else}}.{{end}}</p>

@@ -173,22 +173,6 @@ function parseQuery(text) {
   return out;
 }
 
-function composeQueryString(parsed) {
-  const parts = [];
-  if (parsed.sha) return `sha256:${parsed.sha}`;
-  if (parsed.name) return `name:${parsed.name}`;
-  if (parsed.signer) return `signer:${parsed.signer}`;
-  if (parsed.crit) parts.push(`crit:${parsed.crit}`);
-  // A PURL needs no key: its pkg: scheme already says what it is.
-  if (parsed.purl) parts.push(/^pkg:/i.test(parsed.purl) ? parsed.purl : `purl:${parsed.purl}`);
-  if (parsed.eco) parts.push(`eco:${parsed.eco}`);
-  if (parsed.source) parts.push(`source:${parsed.source}`);
-  if (parsed.feed) parts.push(`feed:${parsed.feed}`);
-  if (parsed.mol) parts.push(`mol:${parsed.mol}`);
-  if (parsed.q) parts.push(parsed.q);
-  return parts.join(" ");
-}
-
 function buildURL(parsed) {
   // A search is the firehose's, never "/": that is the fallout log, which
   // ignores the filters below and would silently swallow the search.
@@ -214,16 +198,6 @@ function navigateFromBox() {
   window.location = buildURL(parsed);
 }
 
-function updateFilter(key, value) {
-  if (!searchInput) return;
-  const parsed = parseQuery(searchInput.value);
-  parsed[key] = value || "";
-  // Picking from a structured dropdown invalidates any pending SHA paste.
-  parsed.sha = "";
-  searchInput.value = composeQueryString(parsed);
-  window.location = buildURL(parsed);
-}
-
 if (searchForm) {
   searchForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -231,62 +205,54 @@ if (searchForm) {
   });
 }
 
-// A dropdown navigates once the choice is made. Arrowing through a closed
-// <select> fires change on every step in some browsers, which would leave
-// the page on the first keypress; a keyboard choice commits on Enter or on
-// leaving the control instead.
-function onChoose(select, go) {
-  if (!select) return;
-  const initial = select.value;
-  let keyed = false;
-  const commit = () => {
-    keyed = false;
-    if (select.value !== initial) go(select.value);
-  };
-  select.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      commit();
-    } else if (/^(Arrow|Home$|End$|PageUp$|PageDown$)|^\S$/.test(ev.key)) {
-      keyed = true;
+// Commit all filters together. Moving focus between controls never navigates.
+filterForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  let url = new URL(location.href);
+  if (criticalityFilter) {
+    const parsed = parseQuery(searchInput.value);
+    for (const [key, select] of Object.entries({
+      crit: criticalityFilter,
+      eco: ecosystemFilter,
+      source: sourceFilter,
+      feed: feedFilter,
+    })) {
+      if (select && !select.selectedOptions[0]?.defaultSelected) {
+        parsed[key] = key === "crit" && select.value === "any" ? "" : select.value;
+      }
     }
-  });
-  select.addEventListener("change", () => {
-    if (!keyed) commit();
-  });
-  select.addEventListener("blur", () => {
-    if (keyed) commit();
-  });
-}
+    url = new URL(buildURL(parsed));
+  }
+  // Log menus contain canonical URLs. Merge only the selected dimension
+  // from each so simultaneous changes preserve the week and other filters.
+  for (const select of filterForm.querySelectorAll("select[data-nav]")) {
+    const key = select.dataset.nav;
+    const value = new URL(select.value, location.href).searchParams.get(key);
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  if (document.getElementById("feeds-filter")?.checked) url.searchParams.set("feeds", "1");
+  else url.searchParams.delete("feeds");
+  url.searchParams.delete("page");
+  url.hash = "";
+  location.assign(url);
+});
 
-onChoose(criticalityFilter, (v) => updateFilter("crit", v));
-onChoose(ecosystemFilter, (v) => updateFilter("eco", v));
-onChoose(sourceFilter, (v) => updateFilter("source", v));
-onChoose(feedFilter, (v) => updateFilter("feed", v));
+// Keep the focused judgment icon in place when its explanation is dismissed.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !event.target.matches(".judge-marks")) return;
+  const mark = event.target;
+  mark.classList.add("dismissed");
+  mark.addEventListener("blur", () => mark.classList.remove("dismissed"), { once: true });
+});
 
-// A log's menus hold the address of each choice, written by the server: a
-// path on this site, and nothing else is followed.
-for (const select of document.querySelectorAll("select[data-nav]")) {
-  onChoose(select, (path) => {
-    if (/^\/(?!\/)/.test(path)) window.location.assign(path);
-  });
-}
-
-// The feeds checkbox rides the URL directly rather than the search-box
-// language: it is a boolean view toggle (?feeds=1), not a query term.
-const feedsFilter = document.getElementById("feeds-filter");
-if (feedsFilter) {
-  feedsFilter.addEventListener("change", () => {
-    const url = new URL(window.location);
-    if (feedsFilter.checked) {
-      url.searchParams.set("feeds", "1");
-    } else {
-      url.searchParams.delete("feeds");
-    }
-    url.searchParams.delete("page");
-    window.location = url;
-  });
-}
+document.addEventListener("click", (event) => {
+  const button = event.target.closest(".thread-chip");
+  if (!button) return;
+  const body = document.getElementById(button.getAttribute("aria-controls"));
+  body.hidden = !body.hidden;
+  button.setAttribute("aria-expanded", String(!body.hidden));
+});
 
 // An opened thread copies every hash it lists, one a line: the form a
 // blocklist or a ticket takes. The button is hidden until this runs, and
@@ -343,16 +309,6 @@ document.addEventListener("click", (ev) => {
       /* clipboard unavailable — the text stays selectable */
     });
 });
-
-// Suppress the legacy filter form's native submission — all navigation
-// now flows through the search box parser so the dropdown change handler
-// is the only path that touches the URL.
-if (filterForm) {
-  filterForm.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    navigateFromBox();
-  });
-}
 
 if (input && form) {
   const submitFile = (file) => {

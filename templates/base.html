@@ -25,7 +25,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "atom"}}<svg class="atom-logo" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><circle cx="50" cy="50" r="6" fill="#3b82f6"/><ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="#0a0a0a" stroke-width="1.5" transform="rotate(-30 50 50)"/><ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="#0a0a0a" stroke-width="1.5" transform="rotate(30 50 50)"/><ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="#0a0a0a" stroke-width="1.5" transform="rotate(90 50 50)"/><circle cx="18" cy="28" r="3.5" fill="#d0ff00"/><circle cx="82" cy="28" r="3.5" fill="#d0ff00"/><circle cx="50" cy="88" r="3.5" fill="#d0ff00"/></svg>{{end}}
 
 {{define "wordmarkstyle"}}
-        .logo-accent { color: #9abe25; }
+        .logo-accent { color: #7c9a19; }
 {{end}}
 {{- /* Design tokens, taken from atomdrift.org so both sites share one palette. */ -}}
 {{define "viewerzone"}}
@@ -95,6 +95,14 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .first-badge.is-exclusive { padding: 0; background: none; color: #b88600; font: 800 21px/1 system-ui, sans-serif; }
         .skip { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-weight: 600; text-decoration: none; transform: translateY(-150%); }
         .skip:focus { transform: none; }
+        @media (forced-colors: active) {
+            .site-nav a[aria-current], .pills .pill[aria-current] { text-decoration: underline; }
+            .crit, .crit-dot { border: 1px solid CanvasText; }
+            :root :is(.crit, .crit-dot):is(.suspicious, .hostile) { forced-color-adjust: none; background: CanvasText; box-shadow: none; }
+            .firsts::before { border: 1px solid CanvasText; }
+        }
+        .crit.suspicious, .crit-dot.suspicious { border-radius: 1px; }
+        .crit.dual-use, .crit-dot.dual-use { border-radius: 0; transform: rotate(45deg); }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
         }
@@ -199,31 +207,35 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .kv li > :last-child { color: var(--ink-mid); }
         .kv li a { text-decoration: underline; text-underline-offset: 2px; }
         /* A list's controls: one unboxed line of menus, with its facts at the right. */
-        .bar { display: flex; align-items: center; gap: 10px 20px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 13px; }
+        .bar { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 13px; }
         .bar-side { margin-left: auto; display: inline-flex; align-items: center; gap: 6px 20px; flex-wrap: wrap; color: var(--ink-soft); }
-        .bar-side label { display: inline-flex; align-items: center; gap: 7px; }
-        .bar-side input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
+        .filter-actions label { min-height: 24px; display: inline-flex; align-items: center; gap: 7px; }
+        .filter-actions input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
         .bar-side b { color: var(--ink); font-weight: 500; }
-        .filter-form { display: contents; }
+        .filter-actions { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        @media (min-width: 961px) {
+            .filter-form .bar { column-gap: 10px; }
+            .filter-form .field select { max-width: 10.5em; }
+            .filter-form select[name="criticality"] { max-width: 12em; }
+        }
+        .apply-filters { min-height: 30px; padding: 0 12px; font: 600 13px/1.5 var(--sans); color: var(--ink); background: var(--mist); border: 1px solid var(--field); border-radius: 6px; cursor: pointer; }
+        .apply-filters:hover { border-color: var(--ink); }
         .field { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); }
-        .field select { height: 30px; max-width: 220px; padding: 0 6px; border: 1px solid var(--field); border-radius: 6px; background: #ffffff; color: var(--ink); font: inherit; font-size: 13px; }
+        .field select { min-height: 30px; max-width: 220px; padding: 0 6px; border: 1px solid var(--field); border-radius: 6px; background: #ffffff; color: var(--ink); font: inherit; font-size: 13px; }
         .pills { min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .pills .label { margin-right: 2px; }
         .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-soft); font-size: 12px; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
         .pill:hover { border-color: var(--blue); color: var(--blue); }
         .pill[aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 500; }
         /* What was seen here first: a quieter link than the count beside it. */
-        .firsts { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 12.5px; white-space: nowrap; }
+        .firsts { display: inline-flex; min-height: 24px; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 12.5px; white-space: nowrap; }
         .firsts::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--toxic); box-shadow: inset 0 0 0 1px var(--toxic-muted); }
         .firsts:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         .firsts[aria-current] { color: var(--ink); font-weight: 500; }
-        /* The list. A row is a line on three edges: when, then two equal
-           halves, what and why, with where it came from at the end of the
-           second and the file's whole hash under its name. Nothing wraps;
-           what does not fit gives way to an ellipsis, and the hash never
-           leaves its half. An open thread sets its catches on the same edges. */
+        /* Align the name and reason on the first line. The digest can use
+           the full width below them, including in narrow Fallout columns. */
         .list { margin: 0; padding: 0; list-style: none; }
-        .row { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "t n d" ". h ."; align-items: center; column-gap: 16px; row-gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+        .row { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "t n d" ". h h"; align-items: center; column-gap: 16px; row-gap: 1px; padding: 5px 0; border-bottom: 1px solid var(--rule); }
         .row-side { grid-area: d; min-width: 0; display: flex; align-items: center; gap: 12px; }
         .row-when { grid-area: t; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
         .row.is-fresh > .row-when { color: var(--ink); font-weight: 600; }
@@ -233,7 +245,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .review-mark::before { content: "✓"; color: var(--ink-soft); }
         .review-mark.bad { color: var(--hostile); }
         .review-mark.good { color: var(--benign); }
-        .file-link { min-width: 0; display: flex; color: var(--blue); font-weight: 600; white-space: nowrap; }
+        .file-link { min-width: 0; min-height: 24px; display: flex; align-items: center; color: var(--blue); font-weight: 600; white-space: nowrap; }
         .file-link:hover, .row:hover > .row-name .file-link { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         /* A long name gives up its middle, keeping version and extension. */
         .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -260,9 +272,9 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .heat-count { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: -0.3px; }
         .judge-marks { display: inline-flex; align-items: center; flex: none; gap: 3px; font-size: 13px; line-height: 1; color: var(--hostile); }
         .judge-marks { cursor: help; }
-        .judge-marks:focus-visible::after {
+        .judge-marks:focus-visible:not(.dismissed)::after {
             content: attr(aria-label); position: fixed; inset: auto auto 12px 12px; z-index: 50;
-            padding: 8px 12px; border-radius: 6px; max-width: calc(100vw - 24px);
+            box-sizing: border-box; padding: 8px 12px; border-radius: 6px; max-width: calc(100vw - 24px);
             background: var(--ink); color: white; font: 13px/1.4 Inter, sans-serif; white-space: normal;
         }
         .row-hash:has(.judge-marks) { align-items: center; gap: 5px; }
@@ -270,14 +282,18 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-hash { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; }
         .file-sha { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-light); font-family: var(--mono); font-size: 11px; font-weight: 400; line-height: 16px; user-select: all; text-align: left; overflow-wrap: anywhere; }
         .hash-value { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; }
-        a.file-sha { color: var(--blue); }
+        a.file-sha { color: var(--blue); display: grid; align-items: center; min-height: 24px; }
         a.file-sha:hover { text-decoration: underline; text-underline-offset: 2px; }
-        .hash-copy { color: var(--ink-light); background: none; border: 0; padding: 4px 5px; line-height: 0; cursor: pointer; }
+        .hash-copy { flex: none; min-height: 24px; color: var(--ink-light); background: none; border: 0; padding: 4px 5px; line-height: 0; cursor: pointer; }
         .hash-copy:hover { color: var(--blue); }
         .hash-copy.copied { color: var(--benign); }
         .hash-copy.copied svg { display: none; }
         .hash-copy.copied::after { display: block; width: 15px; content: "✓"; font: 600 14px/15px var(--sans); }
-        @media (pointer: coarse) { .hash-copy { padding: 9px; } }
+        @media (pointer: coarse) {
+            .hash-copy { padding: 10px; }
+            .thread .thread-chip, .field select, .apply-filters, .filter-actions label { min-height: 36px; }
+            .file-link, a.file-sha, .firsts, .feed-head .link { min-height: 30px; }
+        }
         .file-chip-more, .installs { flex: none; font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--ink-soft); white-space: nowrap; }
         a.file-chip-more { color: var(--blue); }
         a.file-chip-more:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -296,6 +312,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
            linked tag narrows the list to what it names. */
         .row-eco { grid-area: e; flex: none; min-width: 0; text-align: right; white-space: nowrap; }
         .eco-badge { display: inline-block; max-width: 100%; height: 17px; padding: 0 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; font-size: 11.5px; font-weight: 500; line-height: 17px; white-space: nowrap; color: var(--eco, #52525b); background: var(--eco-bg, #f5f5f5); }
+        a.eco-badge { height: auto; min-height: 24px; line-height: 24px; }
         a.eco-badge:hover { color: var(--eco, #52525b); box-shadow: inset 0 0 0 1px currentColor; }
         .eco-red { --eco: #991b1b; --eco-bg: #fdecec; }
         .eco-rose { --eco: #9f1239; --eco-bg: #feecf0; }
@@ -316,7 +333,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .crit.hostile { background: var(--hostile); }
         /* A thread is one row for a run of catches. Its chip counts them: the
            versions of one package, or the names that behave like it. */
-        .thread-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-soft); font-size: 12px; font-weight: 400; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
+        .thread-chip { font-family: inherit; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 8px; border: 1px solid #d4d4d8; border-radius: 999px; background: #ffffff; color: var(--ink-soft); font-size: 12px; font-weight: 400; white-space: nowrap; transition: border-color 0.15s, color 0.15s; }
         .pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 8px; font-size: 13px; }
         .pager a { display: inline-flex; align-items: center; min-height: 36px; color: var(--blue); font-weight: 500; }
         .pager a:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -332,6 +349,9 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         @media (max-width: 760px) {
             .row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "t n e" ". d d" ". h h"; }
             .row-side { display: contents; }
+            .row-name .row-ver { flex-shrink: 0; max-width: 45%; }
+            .row-name .file-link:has(.nm) { display: block; align-content: center; }
+            .row-name .nm, .row-desc .why, .row-ver { white-space: normal; overflow-wrap: anywhere; }
             /* Name, codes and thread chip do not fit one line. */
             .row-name:has(.thread-chip) { flex-wrap: wrap; row-gap: 2px; }
             .bar-side { margin-left: 0; }
@@ -339,7 +359,6 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         @media (max-width: 540px) {
             .bar .field { display: grid; grid-template-columns: 84px minmax(0, 1fr); width: 100%; }
             .field select { width: 100%; max-width: none; height: 36px; }
-            .bar { row-gap: 8px; }
         }
 {{end}}
 {{- /* The header: brand, search, nav. Dot is a chrome. */ -}}
@@ -412,11 +431,11 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "rowlink"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .Lead}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{with .Ver}}<span class="row-ver">{{.}}</span>{{end}}{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{end}}
 {{- /* Each hash has a copy button. Blue hashes also link to individual reports. */ -}}
 {{define "copyicon"}}<svg viewBox="0 0 20 20" width="15" height="15" stroke="currentColor" fill="none" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V4q0-1 1-1h9v1"/></svg>{{end}}
-{{define "copyhash"}}<button type="button" hidden class="hash-copy" aria-label="Copy SHA-256" title="Copy SHA-256">{{template "copyicon"}}</button>{{end}}
-{{define "plainhash"}}<span class="hash-value"><span class="file-sha">{{.}}</span>{{template "copyhash"}}</span>{{end}}
+{{define "copyhash"}}<button type="button" hidden class="hash-copy" aria-label="Copy SHA-256 {{printf "%.12s" .}}" title="Copy SHA-256">{{template "copyicon"}}</button>{{end}}
+{{define "plainhash"}}<span class="hash-value"><span class="file-sha">{{.}}</span>{{template "copyhash" .}}</span>{{end}}
 {{define "rowhashes"}}
                         <span class="row-hashes">
-                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{template "copyhash"}}</span>{{template "judgemarks" $a.JudgeMarks}}{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
+                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{template "copyhash" $a.SHA256}}</span>{{template "judgemarks" $a.JudgeMarks}}{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
                             {{- else}}<span class="row-hash">{{template "plainhash" .SHA256}}{{with .Users}}<span class="installs">{{.}} installs</span>{{end}}</span>
                             {{- end -}}
                         </span>

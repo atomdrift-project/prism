@@ -86,8 +86,10 @@ function showRates(rates) {
       wire.classList.add(match.risk > 0 ? "rise" : "fall");
       if (detailed) signal(wire.querySelector(".risk"), "ML risk", label);
     }
+    const visible = wire.textContent.trim().replace(/\s+/g, " ");
+    wire.setAttribute("aria-label", [visible, `Compare ${info[0]}`].filter(Boolean).join(" · "));
+    if (info.length > 1) wire.setAttribute("aria-description", info.slice(1).join(" · "));
     wire.title = info.join(" · ");
-    wire.setAttribute("aria-label", `Compare ${wire.title}`);
   }
   versions.classList.add("measured");
   centerRelease();

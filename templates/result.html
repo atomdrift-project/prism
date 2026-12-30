@@ -221,6 +221,13 @@
         .detail-tabs a { padding: 7px 18px; min-width: 84px; text-align: center; border-radius: 7px; font-weight: 600; color: var(--ink-mid); }
         .detail-tabs a:hover { color: var(--ink); background: var(--paper); }
         .detail-tabs a[aria-current] { background: var(--ink); color: var(--paper); }
+        @media (forced-colors: active) {
+            .detail-tabs a[aria-current], .versions .pill[aria-current] { border: 2px solid Highlight; }
+            .detail-tabs a[aria-current] { text-decoration: underline; text-underline-offset: 3px; }
+            .versions .wire::before { forced-color-adjust: none; background: LinkText; }
+            .judge { border: 1px solid ButtonText; }
+            .code .line.hit { border-inline-start: 3px solid CanvasText; }
+        }
         .detail-tabs[aria-busy="true"] a { cursor: progress; }
         .detail-tabs a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
         {{template "chromestyle" .}}
@@ -264,11 +271,11 @@
         .rail .id-line, .rail .prov div:has(.k + a.mono) { flex-direction: column; gap: 2px; }
         .rail .prov a.mono { text-align: left; }
         .identity { display: grid; gap: 6px; overflow-wrap: anywhere; }
-        .identity > * { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: baseline; max-width: none; }
+        .identity > * { display: grid; grid-template-columns: max(64px, 4em) minmax(0, 1fr); align-items: baseline; max-width: none; }
         .identity .source { color: var(--ink-soft); font: 500 12px/1.5 var(--sans); }
         .digest > div { display: flex; align-items: center; gap: 6px; position: relative; min-width: 0; }
         .digest .v { font: 12px/1.5 var(--mono); word-break: break-all; user-select: all; }
-        .copy-sha { border: 0; padding: 5px; line-height: 0; cursor: pointer; color: var(--ink-light); background: none; }
+        .copy-sha { border: 0; padding: 7px; line-height: 0; cursor: pointer; color: var(--ink-light); background: none; }
         .copy-sha:hover { color: var(--blue); }
         .digest [role=status] { position: absolute; right: 0; bottom: 100%; background: var(--paper); font-size: 12px; }
         .scan-credit a { text-decoration: underline; text-underline-offset: 2px; }
@@ -280,8 +287,8 @@
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
         .verdict.dual-use { background: var(--dual-use); }
-        .judges { position: relative; display: inline-flex; gap: 3px; }
-        .judge { display: grid; place-items: center; width: 27px; height: 24px; border-radius: 4px; background: var(--mist); color: var(--ink-light); font: 600 12px/1.5 var(--sans); cursor: help; }
+        .judges { position: relative; display: inline-flex; flex-wrap: wrap; gap: 3px; }
+        .judge { display: grid; place-items: center; min-width: 27px; min-height: 24px; padding: 0 4px; border-radius: 4px; background: var(--mist); color: var(--ink-light); font: 600 12px/1.5 var(--sans); cursor: help; }
         .judge:nth-child(4), .judge:last-child { margin-left: 4px; }
         .judge.hostile { background: var(--hostile-bg); color: var(--hostile); }
         .judge.suspicious { background: var(--suspicious-bg); color: var(--suspicious); }
@@ -289,11 +296,13 @@
         .judge.dual-use { background: #f3e8ff; color: var(--dual-use); }
         .judge:hover { box-shadow: inset 0 0 0 1px currentColor; }
         /* Anchor the tooltip to the whole board so the end labels fit on a phone. */
-        .judge:hover::after, .judges:not(:has(.judge:hover)) .judge:focus::after { content: attr(aria-label); }
+        .judge:not(.dismissed):hover::after,
+        .judges:not(:has(.judge:hover)) .judge:not(.dismissed):focus::after { content: attr(aria-label); }
         .judge::after {
-            position: absolute; z-index: 10; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
-            width: max-content; max-width: calc(100% + 28px); padding: 6px 9px; border-radius: 5px; pointer-events: none;
-            background: var(--ink); color: white; font: 500 12px/1.4 var(--sans); text-align: center; overflow-wrap: anywhere;
+            position: absolute; z-index: 10; bottom: 100%; left: 50%; transform: translateX(-50%);
+            box-sizing: border-box; width: max-content; min-width: 100%; max-width: calc(100% + 20px); padding: 6px 9px;
+            border-bottom: 4px solid transparent; background-clip: padding-box; border-radius: 5px;
+            background-color: var(--ink); color: white; font: 500 12px/1.4 var(--sans); text-align: center; overflow-wrap: anywhere;
         }
         /* Download is what a reader comes for, so it stays out; the menu beside
            it holds the rest. It is a disclosure, so it opens without a script. */
@@ -360,7 +369,7 @@
         .pkg-title h1 { min-width: 0; overflow-wrap: anywhere; }
         .pkg-title small { font: 13px var(--mono); color: var(--ink-light); letter-spacing: 0; vertical-align: middle; }
         .versions {
-            --span: 114px; --short: 18px; --space: 5px; --pad: 10px;
+            --span: 114px; --space: 5px; --pad: 10px;
             display: flex; align-items: center; gap: var(--space); white-space: nowrap;
             min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px 0;
             font: 500 12px/1.4 var(--mono);
@@ -373,30 +382,37 @@
         .versions .suspicious { color: #725100; background: #fff3bc; --ring: #ad7d00; }
         .versions .hostile { color: #ad1037; background: #ffedf1; --ring: #c11340; }
         .versions .dual-use { color: var(--dual-use); background: #f3e8ff; }
-        .versions .pill[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ring,currentColor); font-weight: 600; }
-        .versions a:hover, .versions a:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+        .versions .pill[aria-current] { outline: 1.5px solid var(--ring,currentColor); outline-offset: -1.5px; font-weight: 600; }
+        /* Underlines distinguish adverse assessments without adding another badge. */
+        :is(.versions .pill, .judge).hostile { text-decoration: underline 1px; text-underline-offset: 3px; }
+        :is(.versions .pill, .judge).suspicious { text-decoration: underline dotted 2px; text-underline-offset: 3px; }
+        :is(.versions .pill, .judge).dual-use { text-decoration: underline dashed; text-underline-offset: 3px; }
+        .versions a:hover { color: var(--blue); }
+        .versions a:is(.wire, .pill):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
         .wire {
-            --line: #abb2bd; --stroke: 1px; flex: none; width: var(--short); height: 54px; position: relative;
-            display: flex; align-items: center; justify-content: center; color: var(--ink-light);
+            --line: #abb2bd; --stroke: 1px; flex: none; min-width: 24px; min-height: 54px; position: relative;
+            display: grid; grid-template-rows: 1fr 1.4em 1fr; place-items: center; gap: 2px; color: var(--ink-soft);
             font: 400 11.5px/1.3 var(--sans); font-variant-numeric: tabular-nums;
         }
-        .wire.detailed { width: var(--span); }
+        .wire.detailed { min-width: var(--span); }
         .wire.partial span { visibility: hidden; }
-        .versions.measured .wire.detailed:not(:has(span:not(:empty))) { width: max(32px, var(--short)); }
+        .versions.measured .wire.detailed:not(:has(span:not(:empty))) { min-width: 32px; }
         .wire[aria-current] { --line: #778294; }
         .wire.rise { --line: var(--hostile); }
         .wire.fall { --line: var(--benign); }
         .wire::before {
             --neck: max(50%, calc(100% - 4px - var(--stroke)));
-            content: ""; position: absolute; inset-inline: 0; background: var(--line);
+            content: ""; position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); background: var(--line);
             height: calc(6px + var(--stroke));
             clip-path: polygon(0 3px, var(--neck) 3px, var(--neck) 0, 100% 50%,
                 var(--neck) 100%, var(--neck) calc(100% - 3px), 0 calc(100% - 3px));
         }
-        .wire .elapsed:not(:empty) { position: relative; padding: 0 6px; background: var(--paper); font-weight: 500; }
-        .wire .risk, .wire .behavior { position: absolute; letter-spacing: -.1px; }
-        .wire .risk { bottom: calc(50% + 10px); }
-        .wire .behavior { top: calc(50% + 10px); }
+        .wire span { grid-column: 1; text-align: center; }
+        .wire .elapsed:not(:empty) { grid-row: 2; position: relative; padding: 0 6px; background: var(--paper); font-weight: 500; }
+        .wire .risk, .wire .behavior { white-space: normal; max-width: 38vw; }
+        .wire .risk { grid-row: 1; align-self: end; }
+        .wire .behavior { grid-row: 3; align-self: start; }
+        .wire b { white-space: nowrap; }
         .wire .risk b { color: var(--line); }
         .wire .behavior[data-direction="↑"] b { color: var(--hostile); }
         .wire .behavior[data-direction="↓"] b { color: var(--benign); }
@@ -404,7 +420,7 @@
         #evidence .region + .region { margin-top: 0; }
         #evidence .region { scroll-margin-top: 16px; }
         @media (max-width: 1060px) {
-            .versions { --span: 100px; --short: 12px; --pad: 7px; --space: 3px; font-size: 11px; }
+            .versions { --span: 100px; --pad: 7px; --space: 3px; font-size: 11px; }
             .wire { font-size: 11px; }
         }
         .versions .wire { scroll-snap-align: center; }
@@ -415,12 +431,8 @@
             mask-image: linear-gradient(to right, var(--left, black), black 20px, black calc(100% - 20px), var(--right, black));
         }
         @media (max-width: 600px) {
-            .versions { --span: 108px; --short: 12px; --pad: 6px; --space: 3px; }
+            .versions { --span: 108px; --pad: 6px; --space: 3px; }
             .versions .pill { padding-block: 5px; }
-            .wire { height: 72px; }
-            .wire .elapsed:not(:empty) { position: absolute; bottom: calc(50% + 12px); padding: 0 2px; }
-            .wire .risk:not(:empty) + .elapsed { bottom: calc(50% + 26px); }
-            .wire .behavior { top: calc(50% + 12px); }
         }
         .versions:has(.pill:nth-child(3):last-child) { --span: 114px; --pad: 8px; font-size: 12px; }
         {{end}}
@@ -441,14 +453,15 @@
         .region-title { margin: 0; font: var(--subheading); color: var(--ink); }
         .region-loc { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--ink-light); white-space: nowrap; }
         .region-loc a:hover { color: var(--blue); }
-        .code { border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; padding: 6px 0; background: var(--paper); font-family: var(--mono); font-size: 12.5px; }
+        .code { border: 1px solid var(--rule); border-radius: 6px; overflow-x: auto; padding: 6px 0; background: var(--paper); font-family: var(--mono); font-size: 12.5px; }
         /* Editor metrics: 18px rows on 12.5px type is ~1.44, about what a code
            editor sets. The old 22px plus 2px of padding made every row 26px,
            which read as a transcript rather than as source. */
         .line { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; padding: 0 12px; }
         .line .ln { text-align: right; font-size: 11px; color: var(--ink-soft); line-height: 18px; user-select: none; }
-        .line .src { line-height: 18px; color: var(--ink-light); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-        .line.hit .src { color: var(--ink); white-space: pre-wrap; word-break: break-all; }
+        .line .src { line-height: 1.44; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+        .line.hit .src { color: var(--ink); }
+        .hex .src { white-space: normal; }
         .line.hit-notable { background: var(--notable-bg); box-shadow: inset 3px 0 0 var(--notable); }
         .line.hit-suspicious { background: var(--suspicious-bg); box-shadow: inset 3px 0 0 var(--suspicious); }
         .line.hit-hostile { background: var(--hostile-bg); box-shadow: inset 3px 0 0 var(--hostile); }
@@ -601,7 +614,7 @@
             .shell { grid-template-columns: 1fr; gap: 20px; padding: 16px 18px 28px; }
             .shell:has(.scan-credit) { display: flex; flex-direction: column; }
             .scan-credit { order: -1; margin: 0 0 -10px; font-size: 11px; }
-            .identity > * { grid-template-columns: 56px minmax(0,1fr); }
+            .identity > * { grid-template-columns: max(56px, 3.9em) minmax(0,1fr); }
             .digest .v { font-size: 11px; }
             .rail .ids:not(:has(.id-line)) { display: none; }
             /* No drawing on a phone: the formula reads as text under the URL.
@@ -632,12 +645,14 @@
             .drift-view .region-title { flex-basis: 100%; }
             .drift-view .region-loc { margin-left: 0; white-space: normal; }
             .meta:has(.actions) .judges { order: 1; flex-basis: 100%; }
-            .judge { width: 34px; height: 30px; }
-            /* Use the rest of the row for the tapped judge's description. */
-            .meta:has(.actions) .judges .judge::after {
-                left: 196px; right: 0; bottom: 50%; transform: translateY(50%); width: auto; padding: 0;
-                background: none; color: var(--ink-soft); text-align: left; font-size: 11.5px; line-height: 1.25;
-            }
+            .judge { min-width: 34px; min-height: 30px; }
+        }
+        @media (pointer: coarse) {
+            .judge { min-width: 36px; min-height: 36px; }
+            .copy-sha { padding: 11px; }
+            .detail-tabs a { min-height: 44px; display: grid; place-items: center; }
+            .download-btn, .menu > summary { min-height: 40px; }
+            .versions .pill { min-height: 36px; line-height: 26px; }
         }
         @media (max-width: 465px) {
             :is(.diff, .file-change).hex .line { grid-template-columns: 64px 18px minmax(0, 1fr); min-width: 0; gap: 4px; }
@@ -755,7 +770,7 @@
                 {{range .Pills}}
                 {{if .CompareURL}}
                 <a class="wire{{if .Detailed}} detailed{{end}}" href="{{.CompareURL}}" title="{{.Description}}" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
-                    {{if .Detailed}}<span class="risk"></span><span class="elapsed"></span><span class="behavior"></span>{{end}}
+                    {{if .Detailed}}<span class="risk"></span> <span class="elapsed"></span> <span class="behavior"></span>{{end}}
                 </a>
                 {{end}}
                 <a class="pill {{.Crit}}" href="{{.URL}}" data-sha="{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} aria-label="Version {{.Version}}, {{.Crit}}" title="{{.Version}} · {{.Crit}}">{{.Version}}</a>

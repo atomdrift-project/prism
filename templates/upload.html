@@ -53,6 +53,10 @@
         {{end}}
         <section aria-label="{{.Heading}}">
             {{if or .Pills (not .Package)}}
+            {{if not .Package}}
+            {{if .List}}<form method="GET" action="/{{.List}}" class="filter-form" id="filter-form">
+            {{else}}<form method="GET" action="/firehose" class="filter-form" id="filter-form">{{end}}
+            {{end}}
             <div class="bar">
                 {{if .Pills}}
                 <nav class="pills" aria-label="{{if .Package}}Version{{else}}Platform{{end}}">
@@ -60,7 +64,6 @@
                     {{range .Pills}}<a class="pill" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}{{with .Count}} {{.}}{{end}}</a>{{end}}
                 </nav>
                 {{else if not .List}}
-                <form method="GET" action="/firehose" class="filter-form" id="filter-form">
                     <label class="field">Verdict
                         <select name="criticality" id="criticality">
                             <option value="any" {{if not .SelectedCrit}}selected{{end}}>All</option>
@@ -94,17 +97,20 @@
                             {{end}}
                         </select>
                     </label>
-                </form>
                 {{end}}
                 {{if not .Package}}
-                <div class="bar-side">
+                <div class="filter-actions">
                     <label for="feeds-filter" title="Only samples sighted by an external threat feed"><input type="checkbox" name="feeds" value="1" id="feeds-filter" {{if .FeedsOnly}}checked{{end}} />Sighted elsewhere</label>
+                    <button type="submit" class="apply-filters">Apply</button>
+                </div>
+                <div class="bar-side">
                     {{if not .List}}<a class="link" href="/help/query">Search syntax</a>{{end}}
                     {{if eq .List "review"}}<a class="link" href="/v2/review.atom">Atom feed</a>
                     <a class="link" href="/v2/review-purl.atom">Atom feed (PURLs)</a>{{end}}
                 </div>
                 {{end}}
             </div>
+            {{if not .Package}}</form>{{end}}
             {{end}}
             {{if .FeedDegraded}}<div class="notice" role="status">Feed unavailable{{if .Rows}}. Showing the last copy{{end}}.</div>{{end}}
             {{if .Rows}}

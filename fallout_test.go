@@ -770,7 +770,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		Sectors: []falloutSector{
 			{Ecosystem: "npm", Color: "red", Count: 24, URL: "/fallout?ecosystem=npm"},
 		},
-		Days: []falloutDay{day},
+		Days: []falloutDay{day, {ID: "day-2026-08-03", Label: "Yesterday"}},
 	}
 	var sb strings.Builder
 	if err := tmpl.Execute(&sb, data); err != nil {
@@ -788,8 +788,11 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		// A thread is one row over its catches, in a single row's grammar: a
 		// linked name, then the chip that counts what it folds. It starts open:
 		// what a reader needs is not kept behind another click.
-		`<details class="thread" open>`,
-		`<span class="thread-chip" title="23 catches under 23 names that behave alike">&#43;22</span>`,
+		`<div class="thread">`,
+		`<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-` + testSHAHero + `" title="23 catches under 23 names that behave alike">&#43;22</button>`,
+		`<div class="thread-body" id="members-` + testSHAHero + `">`,
+		`<button type="submit" class="apply-filters">Apply</button>`,
+		`aria-label="Copy SHA-256 ` + testSHARow[:12] + `"`,
 		// It lists every catch with its whole hash. The thread's own package
 		// is not named again: its catch is a hash that links. A lookalike
 		// with no version goes by its name, which is its link, beside the
@@ -816,6 +819,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		// The day head links to itself, so a day can be cited.
 		`class="day-band" id="day-2026-08-04"`,
 		`href="#day-2026-08-04">Today</a>`,
+		`<a class="skip" href="#day-2026-08-03">Skip to Yesterday</a>`,
 		`class="day-date">Tue 4 Aug</span>`,
 		`class="day-stats">24 packages · 24 catches</span>`,
 		`class="row is-fresh"`,
@@ -840,7 +844,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		}
 	}
 	// Fallout has no sightings toggle, and nothing of the waves it once drew.
-	for _, unwanted := range []string{`id="feeds-filter"`, "wave"} {
+	for _, unwanted := range []string{`id="feeds-filter"`, "<summary", "wave"} {
 		if strings.Contains(html, unwanted) {
 			t.Errorf("rendered fallout page has %q", unwanted)
 		}
