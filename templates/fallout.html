@@ -24,7 +24,7 @@
                                     <span class="member-name">{{if and $g.Name (eq $i 0)}}{{if $g.Linked}}<a class="file-link" href="/{{$m.SHA256}}" title="{{$g.Title}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$g.Name}}</span></a>{{else}}<span class="member-pkg" title="{{$g.Title}}">{{$g.Name}}</span>{{end}}{{end}}</span>
                                     <span class="member-ver">{{if $m.Label}}<a class="file-link is-ver" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{$m.Label}}</a>{{end}}</span>
                                     <span class="member-mark">{{if $m.DiscoveryBadge}}{{template "firstseen" $m}}{{end}}{{if not $m.Artifacts}}{{template "judgemarks" $m.JudgeMarks}}{{end}}</span>
-                                    <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<span class="row-hash"><a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{template "judgemarks" .JudgeMarks}}</span>{{end}}{{else if or $m.Label $g.Linked}}<button type="button" class="file-sha" title="Copy" aria-label="Copy {{$m.SHA256}}">{{$m.SHA256}}</button>{{else}}<a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a>{{end}}</span>
+                                    <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a>{{template "copyhash"}}</span>{{template "judgemarks" .JudgeMarks}}</span>{{end}}{{else if or $m.Label $g.Linked}}{{template "plainhash" $m.SHA256}}{{else}}<span class="hash-value"><a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a>{{template "copyhash"}}</span>{{end}}</span>
                                 </li>
                                 {{- end}}{{end}}
                             </ol>
@@ -51,35 +51,13 @@
     <meta name="description" content="{{.Lede}}" />
     <meta name="twitter:card" content="summary" />
     <link rel="alternate" type="application/atom+xml" title="OpenHash: {{if .Malware}}Malware{{else}}Fallout{{end}}" href="{{.Feed}}" />
-    <script nonce="{{.Nonce}}">
-    // The day bands are the reader's calendar days, and only the browser knows
-    // which zone that is. Hand the server the IANA name once and reload, so the
-    // first paint the reader keeps is already labeled in local time; every later
-    // visit reads the cookie and skips straight through. The reload is gated on
-    // the cookie actually sticking, so a browser refusing cookies does nothing
-    // here rather than reloading on every visit.
-    (function () {
-        var present = /(?:^|;\s*)tz=/;
-        if (present.test(document.cookie)) return;
-        var zone;
-        try {
-            zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        } catch (e) {
-            return;
-        }
-        // Mirrors the server's validTZName: an IANA name, never "Local".
-        if (!zone || zone === 'Local' || !/^[A-Za-z0-9\/_+-]{1,64}$/.test(zone)) return;
-        document.cookie = 'tz=' + zone + '; path=/; max-age=31536000; SameSite=Lax' +
-            (location.protocol === 'https:' ? '; Secure' : '');
-        if (present.test(document.cookie)) location.reload();
-    })();
-    </script>
+    {{template "viewerzone" .}}
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
         /* The week at a glance: a bar a day, each a link to that day. */
-        .chart { display: flex; align-items: flex-start; }
-        .chart-day { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 42px; color: var(--ink-soft); font-size: 11.5px; line-height: 1.3; }
+        .chart { display: flex; align-items: flex-start; max-width: 100%; }
+        .chart-day { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 42px; color: var(--ink-soft); font-size: 11.5px; line-height: 1.3; }
         .chart-day svg { display: block; width: 100%; height: 44px; border-bottom: 1px solid #c4c4cc; fill: #71717a; }
         .chart-day span:last-child { font-family: var(--mono); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
         .chart-day.is-today { color: var(--ink); font-weight: 600; }
@@ -91,7 +69,7 @@
         .bar { border-bottom-color: var(--rule); }
         .day { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 18px 0 9px; border-bottom: 1px solid var(--ink); }
         .day-band { scroll-margin-top: 8px; }
-        .day h2 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 17px; letter-spacing: -0.1px; }
+        .day h2 { margin: 0; font: var(--subheading); letter-spacing: -0.1px; }
         .day-date, .day-stats { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
         .day-stats { margin-left: auto; }
         /* An open thread: its row loses its rule to the catches under it. The
@@ -106,11 +84,12 @@
         .thread-body { padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
         li:target > .thread > summary { box-shadow: inset 3px 0 0 var(--toxic-muted); }
         li[id^="t-"] { scroll-margin-top: 8px; }
-        /* The catches are one grid on the row's edges: the time gutter, the
-           name's half, then the reason's half as version, mark and hash. A
-           thread's versions share a column as wide as its longest, and a
-           column nothing fills takes no room. */
-        .thread-body > .list { display: grid; grid-template-columns: 60px calc((100% - 76px) / 2 + 16px) max-content auto minmax(0, 1fr); }
+        /* Keep the descriptions and versions aligned, with room for the
+           full hash and its copy control on desktop. */
+        @media (min-width: 961px) {
+            .row { grid-template-columns: 44px minmax(0, 4fr) minmax(0, 6fr); }
+        }
+        .thread-body > .list { display: grid; grid-template-columns: 60px calc((100% - 76px) * .4 + 16px) max-content auto minmax(0, 1fr); }
         .member { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 20px; }
         .member > * { grid-area: auto; min-width: 0; }
         .member > .row-when { font-size: 11.5px; font-weight: 400; }
@@ -176,7 +155,7 @@
                 {{with .SensMeter}}
                 <label class="field">Sensitivity
                     <select data-nav title="How much evidence a catch needs: 0 shows the fewest, 9 the most">
-                        {{range .}}<option value="{{.URL}}"{{if .Active}} selected{{end}}>{{.Level}}</option>{{end}}
+                        {{range .}}<option value="{{.URL}}"{{if .Active}} selected{{end}}>{{.Level}}{{if eq .Level 0}} · Fewest alerts{{else if eq .Level 9}} · Most alerts{{end}}</option>{{end}}
                     </select>
                 </label>
                 {{end}}

@@ -1158,3 +1158,23 @@ func TestListingSnapshotJudgeMarks(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageAdvisoryVerdict(t *testing.T) {
+	const name = "pkg:npm/example"
+	ledger := map[string][]store.Sighting{name: {{
+		Source: "osv", Subject: name, Affected: "1.2.3", Claim: string(hopper.ClaimMalicious), Basis: string(hopper.BasisReviewed),
+		URL: "https://osv.dev/vulnerability/MAL-2026-0001",
+	}}}
+	for _, tc := range []struct{ version, review, want string }{
+		{"1.2.3", "", "hostile"},
+		{"1.2.4", "", "benign"},
+		{"1.2.3", hopper.ReviewGood, "benign"},
+	} {
+		own := -1
+		row := store.FeedRow{Name: name, Version: tc.version, Class: "benign", Reviewed: tc.review, FiresAt: &own}
+		applyReleaseSightings(&row, ledger)
+		if row.Class != tc.want {
+			t.Errorf("%s review %q: got %s, want %s", tc.version, tc.review, row.Class, tc.want)
+		}
+	}
+}

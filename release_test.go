@@ -423,8 +423,8 @@ func TestFalloutFoldedReleaseJoinsShapeThreadViaSiblingShape(t *testing.T) {
 	if len(day.Rows) != 1 || !day.Rows[0].IsThread() || len(day.Rows[0].Members) != 3 {
 		t.Fatalf("got rows=%d members=%d, want 1 thread of 3", len(day.Rows), len(day.Rows[0].Members))
 	}
-	if day.Rows[0].Chip != "+2" || day.Rows[0].ChipTitle != "3 catches under 3 names that behave alike" {
-		t.Errorf("Chip=%q (%q), want +2", day.Rows[0].Chip, day.Rows[0].ChipTitle)
+	if day.Rows[0].Chip != "3 names" || day.Rows[0].ChipTitle != "3 catches under 3 names that behave alike" {
+		t.Errorf("Chip=%q (%q), want 3 names", day.Rows[0].Chip, day.Rows[0].ChipTitle)
 	}
 	foundFolded := false
 	for _, m := range day.Rows[0].Members {
@@ -486,8 +486,8 @@ func TestFalloutSamePURLMergesThreadsAndSingles(t *testing.T) {
 		t.Fatalf("got rows=%d members=%d, want 1 merged thread of 7", len(day.Rows), len(day.Rows[0].Members))
 	}
 	// Seven catches of three packages: the chip counts the other two.
-	if day.Rows[0].Chip != "+2" || day.Summary != "3 packages · 7 catches" {
-		t.Errorf("Chip = %q, day %q; want +2, 3 packages · 7 catches", day.Rows[0].Chip, day.Summary)
+	if day.Rows[0].Chip != "3 names" || day.Summary != "3 packages · 7 catches" {
+		t.Errorf("Chip = %q, day %q; want 3 names, 3 packages · 7 catches", day.Rows[0].Chip, day.Summary)
 	}
 
 	// Verify input-order stability across shuffles.

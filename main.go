@@ -925,9 +925,10 @@ type resultData struct {
 	LevelConfidence int
 	// VerdictTip is the hover text for the level percentage badge, e.g.
 	// "Detected at S0 (FPR 12/100M)" (see verdictTip).
-	VerdictTip  string
-	Probability float64
-	IsArchive   bool
+	VerdictTip    string
+	VerdictReason string
+	Probability   float64
+	IsArchive     bool
 	// HasTree gates the Structure tab: the containment tree has a root with at
 	// least one child (an archive), not a lone file whose tree is one node.
 	HasTree        bool
@@ -3317,7 +3318,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v25:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	return "feed-v26:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -3711,7 +3712,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	}
 	truncated := windowed && len(rows) >= feedWindowLimit
 	cited := rows
-	if query.Also == nil {
+	if query.Also == nil && args.purlBase == "" {
 		// Keep citation summaries for hostile rows on views without a cited lane.
 		cited = nil
 		for i := range rows {
@@ -3720,7 +3721,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 			}
 		}
 	}
-	sightings, err := sightingSummaries(ctx, st, cited)
+	sightings, err := sightingSummaries(ctx, st, cited, args.purlBase != "")
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
@@ -3871,13 +3872,13 @@ type rowSighting struct {
 	reported bool
 }
 
-// sightingSummaries queries the sightings ledger for every cited row and
-// returns what they say of it, keyed by raw sha256. An uncited row has no
-// ledger rows to read; a row they say nothing against has no entry.
-func sightingSummaries(ctx context.Context, st *store.Store, rows []store.FeedRow) (map[string]rowSighting, error) {
+// sightingSummaries returns the ledger summary for each cited row, keyed by
+// raw sha256. Package listings also apply version-specific advisory verdicts
+// to the rows before the snapshot is cached.
+func sightingSummaries(ctx context.Context, st *store.Store, rows []store.FeedRow, packageView bool) (map[string]rowSighting, error) {
 	subjects := make([]string, 0, 2*len(rows))
 	for i := range rows {
-		if !rows[i].Cited {
+		if !packageView && !rows[i].Cited {
 			continue
 		}
 		subjects = append(subjects, hex.EncodeToString(rows[i].SHA256))
@@ -3890,7 +3891,40 @@ func sightingSummaries(ctx context.Context, st *store.Store, rows []store.FeedRo
 	if err != nil {
 		return nil, err
 	}
+	// Release-wide advisories can cover an artifact even when only its
+	// package name is cited. Use the same ledger and policy as LookupFile,
+	// without issuing an extra lookup per version.
+	if packageView {
+		for i := range rows {
+			applyReleaseSightings(&rows[i], ledger)
+		}
+	}
 	return summarizeSightings(rows, ledger), nil
+}
+
+func applyReleaseSightings(r *store.FeedRow, ledger map[string][]store.Sighting) {
+	if r.Reviewed != "" || r.Label == hopper.ReviewDualUse || r.Class == "hostile" {
+		return
+	}
+	claims := hopper.SightingsOfStore(ledger[hex.EncodeToString(r.SHA256)])
+	claims = append(claims, hopper.SightingsOfStore(ledger[r.Name])...)
+	if len(claims) == 0 {
+		return
+	}
+	rec := &hopper.LookupRecord{FiresAt: r.FiresAt, Cutoff: r.Cutoff}
+	if !hopper.Corroborate(rec, claims, r.Version) {
+		return
+	}
+	class := classFromLevelAt(rec.FiresAt, r.Cutoff)
+	if weakSighting(rec) {
+		class = 1
+	} else if rec.FiresAt == nil || (r.FiresAt != nil && *rec.FiresAt == *r.FiresAt) {
+		return
+	}
+	if class > classIndex(r.Class) {
+		r.Class = classificationName(class)
+		r.FiresAt = rec.FiresAt
+	}
 }
 
 // sightingTime returns when an external sighting was first known: the earlier
@@ -4518,7 +4552,7 @@ func feedDate(t, now time.Time) string {
 	case d < 24*time.Hour:
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
-	return t.Local().Format("Jan 2") //nolint:gosmopolitan // server-local rendering is intentional for the public feed
+	return t.Local().Format("2 Jan") //nolint:gosmopolitan // server-local rendering is intentional for the public feed
 }
 
 // errSampleNotEligible represents Hopper's conflict response to a requeue request.
@@ -9714,6 +9748,23 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// class, the tip names the disagreement too.
 	data.VerdictTip = verdictTip(data.Level, res.OwnLevel, data.Cutoff, mlResp.RawClass, llm)
 	applyLabel(&data, res, classification)
+	if res.Reviewed == nil && res.OwnLevel != nil {
+		own := classFromLevelAt(res.OwnLevel, data.Cutoff)
+		if own < classIndex(data.RiskLevel) {
+			source := "threat intelligence"
+			if len(res.RaisedBy) != 0 {
+				switch res.RaisedBy[0].Kind {
+				case "member":
+					source = "a contained file"
+				case "dependency":
+					source = "a dependency"
+				default:
+					source = "a file reference"
+				}
+			}
+			data.VerdictReason = "Scanner rated " + classificationName(own) + " · Raised by " + source
+		}
+	}
 
 	// Flag when we have limited analysis info (unknown file type AND no findings)
 	if (data.FileType == "UNKNOWN" || data.FileType == "") && totalFindings == 0 {

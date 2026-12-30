@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     {{template "favicon"}}
-    <title>Syntax - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
+    <title>Search syntax - {{if isPublic}}OpenHash{{else}}litmus{{end}}</title>
     <style nonce="{{.StyleNonce}}">
     {{template "fonts" .}}
         :root {
@@ -56,11 +56,8 @@
             margin-bottom: 32px;
         }
         .section h2 {
-            font-family: 'Oxanium', sans-serif;
-            font-size: 20px;
-            font-weight: 700;
+            font: var(--section);
             letter-spacing: -0.2px;
-            line-height: 1.2;
             padding-bottom: 9px;
             border-bottom: 1px solid var(--carbon);
         }
@@ -136,6 +133,15 @@
         }
         .container { flex: 1; width: 100%; }
         {{template "chromestyle" .}}
+        @media (max-width: 620px) {
+            .container { min-width: 0; padding-inline: 16px; overflow-wrap: anywhere; }
+            .syntax-table thead { position: absolute; clip-path: inset(50%); }
+            .syntax-table tbody tr { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+            .syntax-table td, .syntax-table td.token { width: auto; padding: 0; border: 0; min-width: 0; }
+            .syntax-table code, code.tok { white-space: normal; }
+            .example { grid-template-columns: 1fr; gap: 4px; }
+            .example .what { text-align: left; }
+        }
     </style>
 </head>
 <body>
@@ -143,7 +149,7 @@
     {{template "topbar" .Chrome}}
     <main class="container" id="main">
 
-        <h1 class="page-title">Syntax</h1>
+        <h1 class="page-title">Search syntax</h1>
         <p class="page-desc">
             Space-separated tokens. Keys are case-insensitive.
         </p>
@@ -163,7 +169,7 @@
                     <tr>
                         <td class="token"><code class="tok">crit:hostile</code> · <code class="tok">crit:suspicious</code> · <code class="tok">crit:benign</code> · <code class="tok">crit:any</code></td>
                         <td class="desc">
-                            Filter by criticality. Default: <code>crit:any</code>.
+                            Filter by verdict. Default: <code>crit:any</code>.
                             <span class="alias">Numeric comparisons over the class (0 benign, 1 suspicious, 2 hostile): <code>crit:&gt;=1</code>, <code>crit:=2</code>, <code>crit:&lt;1</code>.</span>
                         </td>
                     </tr>

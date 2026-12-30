@@ -65,11 +65,8 @@
             margin-bottom: 36px;
         }
         .format-section h2 {
-            font-family: 'Oxanium', sans-serif;
-            font-size: 20px;
-            font-weight: 700;
+            font: var(--section);
             letter-spacing: -0.2px;
-            line-height: 1.2;
             padding-bottom: 9px;
             border-bottom: 1px solid var(--carbon);
         }
@@ -100,7 +97,7 @@
             border-bottom: none;
         }
         .format-table code {
-            font-size: 13px;
+            font: 12px/18px var(--mono);
             color: var(--graphite);
             background: var(--mist);
             padding: 1px 5px;
@@ -111,6 +108,14 @@
         }
         .container { flex: 1; width: 100%; }
         {{template "chromestyle" .}}
+        @media (max-width: 540px) {
+            .container { min-width: 0; padding-inline: 16px; overflow-wrap: anywhere; }
+            .format-table thead { position: absolute; clip-path: inset(50%); }
+            .format-table tbody tr { display: grid; grid-template-columns: 2fr 3fr; gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+            .format-table td { padding: 0; border: 0; min-width: 0; }
+            .format-table td:first-child { font-weight: 600; }
+            .format-table td:nth-child(3) { grid-column: 1 / -1; color: var(--ink-mid); }
+        }
     </style>
 </head>
 <body>

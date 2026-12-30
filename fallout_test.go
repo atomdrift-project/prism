@@ -140,9 +140,9 @@ func TestBuildFalloutViewThreads(t *testing.T) {
 	if thread.Package != "squat-c" {
 		t.Errorf("thread exemplar = %q, want the top-downloaded squat-c", thread.Package)
 	}
-	// The row is its exemplar, named without a version; the chip counts the rest.
-	if thread.Name() != "squat-c" || thread.Chip != "+3" {
-		t.Errorf("thread = %q %q, want %q %q", thread.Name(), thread.Chip, "squat-c", "+3")
+	// The row is its exemplar, named without a version; the chip counts all names.
+	if thread.Name() != "squat-c" || thread.Chip != "4 names" {
+		t.Errorf("thread = %q %q, want %q %q", thread.Name(), thread.Chip, "squat-c", "4 names")
 	}
 	if single := today.Rows[1]; single.Ecosystem != "aur" || single.IsThread() {
 		t.Errorf("second row must be the aur single, got %q (thread=%v)", single.Ecosystem, single.IsThread())
@@ -444,7 +444,7 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 	last := falloutWeekOf(falloutTestNow.AddDate(0, 0, -7), falloutTestNow)
 	archived := []feedRow{hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "old", 8*24*time.Hour)}
 	view := buildFalloutView(archived, false, falloutTestNow, last, listFilter{}, falloutAny, sensDefault)
-	if want := "Jul 22 – Jul 28"; view.WindowLabel != want {
+	if want := "22 Jul – 28 Jul"; view.WindowLabel != want {
 		t.Errorf("archive label = %q, want %q", view.WindowLabel, want)
 	}
 	if view.WeeklyCount != 1 {
@@ -453,7 +453,7 @@ func TestBuildFalloutViewWindowLabel(t *testing.T) {
 	// A snapshot that gave up before the far edge of the window must not
 	// claim the whole week — it names the oldest day it actually reached.
 	trunc := buildFalloutView(rows, true, falloutTestNow, falloutWeekOf(falloutTestNow, falloutTestNow), listFilter{}, falloutAny, sensDefault)
-	if want := "since " + falloutTestNow.Add(-30*time.Hour).Format("Jan 2"); trunc.WindowLabel != want {
+	if want := "since " + falloutTestNow.Add(-30*time.Hour).Format("2 Jan"); trunc.WindowLabel != want {
 		t.Errorf("truncated label = %q, want %q", trunc.WindowLabel, want)
 	}
 }
@@ -628,8 +628,8 @@ func TestFalloutThreadHeading(t *testing.T) {
 		mk(3, "gs-uitk-date-utils", "9.999.999", "O(Eu)H(CmDb)", time.Hour),
 	}
 	threads = threadRows(multiPURL, nil, nil, len(multiPURL))
-	if len(threads) != 1 || threads[0].Name() != "gs-uitk-array-utils" || threads[0].Chip != "+2" {
-		t.Fatalf("multi-PURL thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "gs-uitk-array-utils", "+2")
+	if len(threads) != 1 || threads[0].Name() != "gs-uitk-array-utils" || threads[0].Chip != "3 names" {
+		t.Fatalf("multi-PURL thread = %q %q (n=%d), want %q %q", threads[0].Name(), threads[0].Chip, len(threads), "gs-uitk-array-utils", "3 names")
 	}
 	// Among several packages a member keeps its whole name.
 	if got := threads[0].Members[0].Name(); got != "gs-uitk-date-utils 9.999.999" {
@@ -800,7 +800,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`<a class="file-sha" href="/` + testSHAHero + `" title="solana-web3-utils, seen 2026-08-04 10:00 UTC">` + testSHAHero + `</a>`,
 		`<span class="member-name"><a class="file-link" href="/` + testSHARow + `" title="solana-web3-utilz"><span class="nm">solana-web3-utilz</span></a></span>`,
 		`<span class="member-ver"></span>`,
-		`aria-label="Copy ` + testSHARow + `">` + testSHARow + `</button>`,
+		`class="file-sha">` + testSHARow + `</span><button type="button" hidden class="hash-copy"`,
 		`<a class="hunt" href="/firehose?mol=O%28CCa%29" title="Search every indexed file for this malecule shape">Similar files</a>`,
 		`<button type="button" class="copy-hashes" hidden>Copy 2 hashes</button>`,
 		`href="/` + testSHAHero + `"`,

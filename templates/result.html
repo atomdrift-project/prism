@@ -228,7 +228,7 @@
         .rail { min-width: 0; align-self: start; display: flex; flex-direction: column; gap: 28px; }
         .rail-block { display: flex; flex-direction: column; }
         /* Rail headings are the section headings of every other page, a size down. */
-        .rail-title { margin: 0; padding-bottom: 7px; border-bottom: 1px solid var(--ink); font: 600 15px/1.35 var(--sans); color: var(--ink); }
+        .rail-title { margin: 0; padding-bottom: 7px; border-bottom: 1px solid var(--ink); font: var(--subheading); color: var(--ink); }
         .compound { display: flex; flex-direction: column; gap: 8px; }
         .compound .malecule { width: 100%; height: auto; display: block; }
         .compound-formula { display: flex; flex-direction: column; gap: 3px; }
@@ -274,7 +274,8 @@
         .scan-credit a { text-decoration: underline; text-underline-offset: 2px; }
         .scan-credit a:hover { color: var(--ink); }
         .verdict { display: inline-flex; align-items: baseline; gap: 6px; font: 600 12px/1.5 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; color: #fff; background: var(--ink-light); cursor: default; }
-        .verdict sup { font-size: 10px; opacity: 0.9; }
+        .verdict sup { font-size: 11px; }
+        .verdict-reason { margin: 0; font-size: 13px; color: var(--ink-soft); }
         .verdict.hostile { background: var(--hostile); }
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
@@ -297,8 +298,8 @@
         /* Download is what a reader comes for, so it stays out; the menu beside
            it holds the rest. It is a disclosure, so it opens without a script. */
         .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-        .download-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; background: var(--toxic); color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
-        a.download-btn:hover { background: var(--toxic-muted); color: var(--ink); }
+        .download-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+        a.download-btn:hover { border-color: var(--ink); background: var(--mist); }
         .download-btn.is-disabled { background: var(--mist); color: var(--ink-light); font-weight: 400; cursor: not-allowed; }
         .menu { position: relative; }
         .menu > summary { display: flex; align-items: center; justify-content: center; width: 36px; height: 34px; border: 1px solid var(--field); border-radius: 8px; color: var(--ink); cursor: pointer; list-style: none; }
@@ -365,7 +366,7 @@
             font: 500 12px/1.4 var(--mono);
         }
         .versions .pill {
-            flex: none; padding: 6px var(--pad); border-radius: 24px; letter-spacing: -.2px;
+            flex: none; padding: 6px var(--pad); border-radius: 24px;
             color: var(--ink-soft); background: var(--mist); max-width: 60%; overflow: hidden; text-overflow: ellipsis;
         }
         .versions .benign { color: #106639; background: #e5f7ea; --ring: #188451; }
@@ -380,6 +381,8 @@
             font: 400 11.5px/1.3 var(--sans); font-variant-numeric: tabular-nums;
         }
         .wire.detailed { width: var(--span); }
+        .wire.partial span { visibility: hidden; }
+        .versions.measured .wire.detailed:not(:has(span:not(:empty))) { width: max(32px, var(--short)); }
         .wire[aria-current] { --line: #778294; }
         .wire.rise { --line: var(--hostile); }
         .wire.fall { --line: var(--benign); }
@@ -391,7 +394,7 @@
                 var(--neck) 100%, var(--neck) calc(100% - 3px), 0 calc(100% - 3px));
         }
         .wire .elapsed:not(:empty) { position: relative; padding: 0 6px; background: var(--paper); font-weight: 500; }
-        .wire .risk, .wire .behavior { position: absolute; }
+        .wire .risk, .wire .behavior { position: absolute; letter-spacing: -.1px; }
         .wire .risk { bottom: calc(50% + 10px); }
         .wire .behavior { top: calc(50% + 10px); }
         .wire .risk b { color: var(--line); }
@@ -404,56 +407,38 @@
             .versions { --span: 100px; --short: 12px; --pad: 7px; --space: 3px; font-size: 11px; }
             .wire { font-size: 11px; }
         }
+        .versions .wire { scroll-snap-align: center; }
+        .versions { scroll-snap-type: x proximity; }
+        .versions.more-left { --left: transparent; }
+        .versions.more-right { --right: transparent; }
+        .versions:is(.more-left, .more-right) {
+            mask-image: linear-gradient(to right, var(--left, black), black 20px, black calc(100% - 20px), var(--right, black));
+        }
         @media (max-width: 600px) {
-            .versions { --span: 80px; --short: 10px; --pad: 5px; --space: 2px; font-size: 10.5px; }
-            .versions .pill { padding-block: 4px; }
-            .wire { font-size: 10px; }
-            .wire .elapsed:not(:empty) { padding: 0 2px; }
-            .wire .risk { bottom: calc(50% + 14px); }
-            .wire .behavior { top: calc(50% + 14px); }
-        }
-        @media (max-width: 490px) {
-            .versions { --span: 61px; --short: 8px; --pad: 4px; font-size: 10px; }
+            .versions { --span: 108px; --short: 12px; --pad: 6px; --space: 3px; }
+            .versions .pill { padding-block: 5px; }
             .wire { height: 72px; }
-            .wire .elapsed:not(:empty) { position: absolute; bottom: calc(50% + 14px); }
-            .wire .risk:not(:empty) + .elapsed { bottom: calc(50% + 28px); }
-        }
-        @media (max-width: 427px) {
-            .versions { --span: 53px; --pad: 3.5px; font-size: 9.5px; }
-            .versions .pill { letter-spacing: -.36px; }
-        }
-        @media (max-width: 389px) {
-            .versions { --span: 44px; --short: 7px; --pad: 3px; }
-            .wire { font-size: 9.5px; }
-            .wire .behavior { display: flex; align-items: center; flex-direction: column; line-height: 1.16; }
-        }
-        @media (max-width: 365px) {
-            .versions { --span: 39px; --short: 6px; --pad: 2.5px; --space: 1.25px; font-size: 9px; }
-            .versions .pill { letter-spacing: -.45px; }
-            .wire { font-size: 9px; }
-        }
-        @media (max-width: 340px) {
-            .versions { --pad: 1.5px; --space: 1px; }
+            .wire .elapsed:not(:empty) { position: absolute; bottom: calc(50% + 12px); padding: 0 2px; }
+            .wire .risk:not(:empty) + .elapsed { bottom: calc(50% + 26px); }
+            .wire .behavior { top: calc(50% + 12px); }
         }
         .versions:has(.pill:nth-child(3):last-child) { --span: 114px; --pad: 8px; font-size: 12px; }
-        .versions:has(.pill:nth-child(3):last-child) .wire { font-size: 11.5px; }
-        .versions:has(.pill:nth-child(3):last-child) .behavior { display: block; }
         {{end}}
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
-        .crit.benign { background: var(--benign); }
+        .crit.benign { background: none; box-shadow: inset 0 0 0 1.5px var(--benign); }
         .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px var(--dual-use); }
         .crit.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
         .crit.hostile { background: var(--hostile); }
         .first-badge:not(.is-exclusive) { height: 24px; padding: 0 8px; font-size: 12px; }
         .note a { color: var(--blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-        h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font: 600 18px/1.3 var(--sans); color: var(--ink); }
+        h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font: var(--section); color: var(--ink); }
         .evidence { display: flex; flex-direction: column; gap: 20px; }
         .region { position: relative; display: flex; flex-direction: column; gap: 8px; padding-left: 18px; }
         .region::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--rule); transition: background 0.15s; }
         .region:hover::before { background: var(--toxic-muted); }
         .id-line.formula { display: none; }
         .region-head { display: flex; align-items: baseline; gap: 10px; }
-        .region-title { margin: 0; font: 600 15px/1.4 var(--sans); color: var(--ink); }
+        .region-title { margin: 0; font: var(--subheading); color: var(--ink); }
         .region-loc { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--ink-light); white-space: nowrap; }
         .region-loc a:hover { color: var(--blue); }
         .code { border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; padding: 6px 0; background: var(--paper); font-family: var(--mono); font-size: 12.5px; }
@@ -541,7 +526,7 @@
         .file-change .line { grid-template-columns: 5ch 18px minmax(0, 1fr); gap: 8px; }
         :is(.diff, .file-change).hex .line { grid-template-columns: 80px 18px minmax(41ch, 1fr) 17ch; min-width: calc(58ch + 146px); }
         .diff .line.hit { background: var(--wash); box-shadow: inset 3px 0 var(--change); }
-        .file-change .line:not(.gap, .hit) { background: var(--wash); }
+        .file-change .line:not(.gap) { background: var(--wash); }
         .file-change .line:not(.gap) .src { color: var(--ink); }
         :is(.diff, .file-change) .gap .src { grid-column: 2 / -1; }
         :is(.diff, .file-change).hex { overflow-x: auto; }
@@ -710,7 +695,7 @@
         <main id="main">
             <div class="head">
                 <div class="meta">
-                    <span class="verdict {{.RiskLevel}}" title="{{.VerdictTip}}">{{.RiskLabel}}{{if gt .LevelConfidence 0}} <sup>{{.LevelConfidence}}%</sup>{{end}}{{with .VerdictTip}}<span class="sr-only">. {{.}}</span>{{end}}</span>
+                    <span class="verdict {{.RiskLevel}}" title="{{if gt .LevelConfidence 0}}Verdict confidence {{.LevelConfidence}}%. {{end}}{{.VerdictTip}}">{{.RiskLabel}}{{if gt .LevelConfidence 0}} <sup>{{.LevelConfidence}}%</sup>{{end}}{{with .VerdictTip}}<span class="sr-only">. {{.}}</span>{{end}}</span>
                     {{template "firstseen" .}}
                     {{with .Judges}}
                     <span class="judges" role="group" aria-label="Individual judgments">
@@ -745,11 +730,12 @@
                 </div>
                 {{else}}<h1>{{.Headline}}</h1>{{end}}
                 <p class="action-note" id="action-note"></p>
+                {{with .VerdictReason}}<p class="verdict-reason">{{.}}</p>{{end}}
                 <div class="identity">
                     {{with .Summary}}<p class="summary"><span class="source">{{if $.ReviewDescription}}Review{{else}}LLM{{end}}</span><span>{{.}}</span></p>{{end}}
                     {{with .RegistryDesc}}<p class="registry-desc"><span class="source" aria-label="Registry description">{{if $.Ribbon}}{{$.Ribbon.Ecosystem}}{{else}}Registry{{end}}</span><span>“{{.}}”</span></p>{{end}}
                     <div class="digest"><span class="source">SHA-256</span><div><span class="v">{{.SHA256}}</span>
-                        <button hidden type="button" class="copy-sha" aria-label="Copy SHA-256" title="Copy SHA-256"><svg viewBox="0 0 20 20" width="15" height="15" stroke="currentColor" fill="none" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V4q0-1 1-1h9v1"/></svg></button>
+                        <button hidden type="button" class="copy-sha" aria-label="Copy SHA-256" title="Copy SHA-256">{{template "copyicon"}}</button>
                         <span role="status"></span>
                     </div></div>
                 </div>

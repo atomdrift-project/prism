@@ -195,7 +195,7 @@ func TestFeedDate(t *testing.T) {
 		{48 * time.Minute, "48m"},
 		{2 * time.Hour, "2h"},
 		{23*time.Hour + 59*time.Minute, "23h"},
-		{72 * time.Hour, now.Add(-72 * time.Hour).Local().Format("Jan 2")}, //nolint:gosmopolitan // mirrors feedDate
+		{72 * time.Hour, now.Add(-72 * time.Hour).Local().Format("2 Jan")}, //nolint:gosmopolitan // mirrors feedDate
 	} {
 		if got := feedDate(now.Add(-tt.age), now); got != tt.want {
 			t.Errorf("feedDate(%s ago) = %q, want %q", tt.age, got, tt.want)
@@ -224,7 +224,7 @@ func TestListRow(t *testing.T) {
 	// not the hash.
 	name := strings.Index(named, `title="evil 1.0.0"><span class="nm">evil</span></a><span class="row-ver">1.0.0</span>`)
 	mark := strings.Index(named, `aria-label="Sighted elsewhere"`)
-	hash := strings.Index(named, `<button type="button" class="file-sha"`)
+	hash := strings.Index(named, `<span class="file-sha"`)
 	if name < 0 || mark < name || hash < mark {
 		t.Errorf("want name, then sighting mark, then hash:\n%s", named)
 	}
@@ -329,8 +329,8 @@ func TestMalwarePage(t *testing.T) {
 	}
 	body := rr.Body.String()
 	for _, want := range []string{
-		"<title>Zero-Day Malware - ",
-		"<h1>Zero-Day Malware</h1>",
+		"<title>Malware - ",
+		"<h1>Malware</h1>",
 		`<p class="lede">Recently discovered malware across the Internet.</p>`,
 		`<a href="/malware" aria-current="page">Malware</a>`,
 		`id="search-input" value=""`, // one fixed question: the box stays empty
@@ -425,13 +425,14 @@ func TestHomePreviews(t *testing.T) {
 		`<p>Supply-chain attacks.</p>`,
 		`<a class="link" href="/fallout">456 in the last week</a>`,
 		`<a class="firsts" href="/fallout?first=1" title="Verified first against monitored feeds">101 first discoveries</a>`,
-		`<h2 id="malware-h">Zero-Day Malware</h2>`,
+		`<h2 id="malware-h">Malware</h2>`,
 		`<p>Recently discovered malware across the Internet.</p>`,
 		`<a class="link" href="/malware">All</a>`,
 		`<a class="file-link" href="/` + strings.Repeat("a", 64) + `"`,
 		// The row shows its whole hash, and the thread's count after it leads
 		// to the thread on its log.
-		`aria-label="Copy ` + strings.Repeat("a", 64) + `">` + strings.Repeat("a", 64) + `</button><a class="file-chip-more" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
+		`<span class="file-sha">` + strings.Repeat("a", 64) + `</span><button type="button" hidden class="hash-copy"`,
+		`<a class="file-chip-more" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
 		`title="2026-12-19 04:42 UTC"`,
 		`<div class="empty">Nothing yet.</div>`,
 	} {
@@ -685,10 +686,9 @@ func TestReviewMarks(t *testing.T) {
 						t.Errorf("%s row: missing %q in\n%s", tc.name, want, got)
 					}
 				}
-				// A preview's column is narrow: its discovery badge leads the reason,
-				// leaving the name line to the name.
-				if def == "homerow" && strings.Contains(got, `class="first-badge`) && strings.Index(got, `class="first-badge`) < strings.Index(got, `<span class="row-desc"`) {
-					t.Errorf("%s row: discovery badge must lead the reason in\n%s", tc.name, got)
+				// A discovery belongs beside the name in both layouts.
+				if mark := strings.Index(got, `class="first-badge`); mark >= 0 && mark > strings.Index(got, `<span class="row-desc"`) {
+					t.Errorf("%s row: discovery badge must accompany the name in\n%s", tc.name, got)
 				}
 				for _, not := range tc.nots {
 					if strings.Contains(got, not) {

@@ -315,14 +315,17 @@ for (const button of document.querySelectorAll("button.copy-hashes")) {
   button.hidden = false;
 }
 
-// Full SHA-256s click-copy — the fastest path from feed row to ticket or
-// terminal. The copied state is a brief color flip, said aloud through the
+if (navigator.clipboard) {
+  for (const button of document.querySelectorAll(".hash-copy")) button.hidden = false;
+}
+
+// The copy control stays separate from the report link. Announce through the
 // upload status region; clipboard failures (permissions, http) degrade to the
 // text simply staying selectable.
 document.addEventListener("click", (ev) => {
-  const sha = ev.target.closest("button.file-sha");
+  const sha = ev.target.closest(".hash-copy");
   if (!sha || !navigator.clipboard) return;
-  const text = (sha.textContent || "").trim();
+  const text = sha.previousElementSibling.textContent.trim();
   if (!/^[a-f0-9]{64}$/i.test(text)) return;
   navigator.clipboard
     .writeText(text)

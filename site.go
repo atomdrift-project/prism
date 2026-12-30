@@ -28,7 +28,7 @@ const homeRows = 5
 const (
 	falloutHeading = "Fallout"
 	falloutLede    = "Supply-chain attacks."
-	malwareHeading = "Zero-Day Malware"
+	malwareHeading = "Malware"
 	malwareLede    = "Recently discovered malware across the Internet."
 )
 

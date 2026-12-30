@@ -1,12 +1,38 @@
 const versions = document.querySelector(".versions");
 const activeRelease = versions.querySelector(".pill[aria-current]");
-function centerRelease() {
-  const rect = activeRelease.getBoundingClientRect();
-  const frame = versions.getBoundingClientRect();
-  versions.scrollLeft += rect.left - frame.left + (rect.width - frame.width) / 2;
+function indicateOverflow() {
+  versions.classList.toggle("more-left", versions.scrollLeft > 1);
+  versions.classList.toggle(
+    "more-right",
+    versions.scrollLeft + versions.clientWidth < versions.scrollWidth - 1
+  );
 }
+
+function centerRelease() {
+  const pair = versions.querySelector(".wire[aria-current]");
+  const target = pair || activeRelease;
+  if (target) {
+    const rect = target.getBoundingClientRect();
+    const frame = versions.getBoundingClientRect();
+    versions.scrollLeft += rect.left - frame.left + (rect.width - frame.width) / 2;
+  }
+  indicateOverflow();
+}
+versions.addEventListener("scroll", indicateOverflow, { passive: true });
 new ResizeObserver(centerRelease).observe(versions);
 document.fonts.ready.then(centerRelease);
+
+// A clipped percentage can read as a different number. Keep the arrow
+// visible as a scroll cue until its complete measurement fits.
+const visibility = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      entry.target.classList.toggle("partial", entry.intersectionRatio < 0.99);
+    }
+  },
+  { root: versions, threshold: 0.99 }
+);
+for (const wire of versions.querySelectorAll(".wire.detailed")) visibility.observe(wire);
 
 function signal(element, label, value) {
   const number = document.createElement("b");
@@ -21,13 +47,18 @@ function showRates(rates) {
         pair.from === wire.previousElementSibling.dataset.sha &&
         pair.to === wire.nextElementSibling.dataset.sha
     );
-    if (!match) continue;
+    if (!match) {
+      wire.title += " · Comparison metrics unavailable";
+      wire.setAttribute("aria-label", `Compare ${wire.title}`);
+      continue;
+    }
     const detailed = wire.classList.contains("detailed");
     const info = [wire.title];
     if (match.elapsed) {
       info.push(`${match.elapsed} between releases`);
       if (detailed) wire.querySelector(".elapsed").textContent = match.elapsed;
     }
+    if (match.unavailable) info.push("Behavior data unavailable");
     if (!match.unavailable && Number.isFinite(match.rate)) {
       // Keep small changes visible without changing the spacing of releases.
       // The weight is the magnitude of the change, independent of ML risk.
@@ -53,11 +84,13 @@ function showRates(rates) {
       const label = `${direction + (percent > 9999 ? ">9999" : Number(percent.toFixed(1)))}%`;
       info.push(`Relative change in package ML probability ${direction}${percent.toFixed(1)}%`);
       wire.classList.add(match.risk > 0 ? "rise" : "fall");
-      if (detailed) signal(wire.querySelector(".risk"), "Risk", label);
+      if (detailed) signal(wire.querySelector(".risk"), "ML risk", label);
     }
     wire.title = info.join(" · ");
     wire.setAttribute("aria-label", `Compare ${wire.title}`);
   }
+  versions.classList.add("measured");
+  centerRelease();
 }
 
 if (versions.dataset.estimates) {
@@ -65,8 +98,6 @@ if (versions.dataset.estimates) {
 } else {
   fetch(versions.dataset.rates, { priority: "low" })
     .then((response) => (response.ok ? response.json() : []))
-    .then(showRates)
-    .catch(() => {
-      // Comparison links still work without optional measurements.
-    });
+    .catch(() => [])
+    .then(showRates);
 }

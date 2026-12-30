@@ -63,7 +63,7 @@
                 <form method="GET" action="/firehose" class="filter-form" id="filter-form">
                     <label class="field">Verdict
                         <select name="criticality" id="criticality">
-                            <option value="any" {{if not .SelectedCrit}}selected{{end}}>Any</option>
+                            <option value="any" {{if not .SelectedCrit}}selected{{end}}>All</option>
                             <option value="hostile" {{if eq .SelectedCrit "hostile"}}selected{{end}}>Hostile</option>
                             <option value="&gt;=1" {{if eq .SelectedCrit ">=1"}}selected{{end}}>Suspicious + Hostile</option>
                             <option value="suspicious" {{if eq .SelectedCrit "suspicious"}}selected{{end}}>Suspicious</option>
@@ -72,7 +72,7 @@
                     </label>
                     <label class="field">Ecosystem
                         <select name="eco" id="ecosystem-filter">
-                            <option value="" {{if not .SelectedEco}}selected{{end}}>Any</option>
+                            <option value="" {{if not .SelectedEco}}selected{{end}}>All</option>
                             {{range .Ecosystems}}
                             <option value="{{.}}" {{if eq $.SelectedEco .}}selected{{end}}>{{.}}</option>
                             {{end}}
@@ -80,7 +80,7 @@
                     </label>
                     <label class="field">Source
                         <select name="source" id="source-filter">
-                            <option value="" {{if not .SelectedSource}}selected{{end}}>Any</option>
+                            <option value="" {{if not .SelectedSource}}selected{{end}}>All</option>
                             {{range .Sources}}
                             <option value="{{.}}" {{if eq $.SelectedSource .}}selected{{end}}>{{.}}</option>
                             {{end}}
@@ -88,7 +88,7 @@
                     </label>
                     <label class="field">Feed
                         <select name="feed" id="feed-filter">
-                            <option value="" {{if not .SelectedFeed}}selected{{end}}>Any</option>
+                            <option value="" {{if not .SelectedFeed}}selected{{end}}>All</option>
                             {{range .Feeds}}
                             <option value="{{.}}" {{if eq $.SelectedFeed .}}selected{{end}}>{{.}}</option>
                             {{end}}

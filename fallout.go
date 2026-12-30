@@ -203,7 +203,7 @@ func (w falloutWeek) label() string {
 	if w.Current {
 		return "in the last week"
 	}
-	return w.Start.Format("Jan 2") + " – " + w.End.AddDate(0, 0, -1).Format("Jan 2")
+	return w.Start.Format("2 Jan") + " – " + w.End.AddDate(0, 0, -1).Format("2 Jan")
 }
 
 // falloutURL is the log's canonical link: the current week is bare /fallout,
@@ -1033,7 +1033,7 @@ func buildFalloutView(
 	label := week.label()
 	if truncated && len(shown) > 0 {
 		oldest := slices.MinFunc(shown, func(a, b feedRow) int { return a.AnalyzedAt.Compare(b.AnalyzedAt) })
-		label = "since " + oldest.AnalyzedAt.In(now.Location()).Format("Jan 2")
+		label = "since " + oldest.AnalyzedAt.In(now.Location()).Format("2 Jan")
 	}
 	view := buildLogView(shown, f, now)
 	view.WindowLabel = label
@@ -1459,7 +1459,7 @@ func catchName(r *feedRow) string {
 }
 
 // newThread folds members, newest first, into the one row that stands for
-// them. Its chip counts what it folds: the other names that behave like the
+// them. Its chip counts what it folds: the names including the
 // exemplar, the versions of one package, or the variants of one name.
 //
 // A thread of one name is its newest catch: that hash and that rationale,
@@ -1477,7 +1477,7 @@ func newThread(members []feedRow, heat func(*feedRow) float64) falloutRow {
 	case n > 1:
 		ex = threadExemplar(members, heat)
 		ex.AnalyzedAt, ex.AnalyzedDate, ex.TimeAgo = members[0].AnalyzedAt, members[0].AnalyzedDate, members[0].TimeAgo
-		row.Chip = fmt.Sprintf("+%d", n-1)
+		row.Chip = plural(n, "name", "names")
 		row.ChipTitle = fmt.Sprintf("%d catches under %d names that behave alike", len(members), n)
 	case hasSamePURLVersions(members):
 		row.Chip = plural(len(members), "version", "versions")

@@ -1,14 +1,11 @@
-{{- /* One preview row, in the grammar of the lists it previews, narrowed to
-       a column: the name line holds only name, version, mark and tag; a 1st
-       leads the reason, and a thread's count follows its hash, leading to the
-       thread on its own log. Dot is a falloutRow. */ -}}
+{{- /* A preview links grouped names and versions to their thread in the log. */ -}}
 {{define "homerow"}}
                 <li class="row{{if .Fresh}} is-fresh{{end}}">
                     <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
-                    <span class="row-name">{{template "rowlink" .}}{{if .DiscoveryBadge}}{{template "sighted" .}}{{else}}{{template "rowmark" .}}{{end}}{{template "judgemarks" .JudgeMarks}}</span>
-                    <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{if .DiscoveryBadge}}{{template "firstseen" .}}{{end}}{{template "rowdesc" .}}</span>
+                    <span class="row-name">{{template "rowlink" .}}{{template "rowmark" .}}{{template "judgemarks" .JudgeMarks}}{{if .Chip}}<a class="file-chip-more" href="{{.ChipURL}}" title="{{.ChipTitle}}">{{.Chip}}</a>{{else if .Artifacts}}<span class="file-chip-more">{{len .Artifacts}} files</span>{{end}}</span>
+                    <span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span>
                     <span class="row-eco">{{template "rowbadge" .}}</span>
-                    <span class="row-hashes"><span class="row-hash"><button type="button" class="file-sha" title="Copy" aria-label="Copy {{.SHA256}}">{{.SHA256}}</button>{{if .Chip}}<a class="file-chip-more" href="{{.ChipURL}}" title="{{.ChipTitle}}">{{.Chip}}</a>{{else if .Artifacts}}<span class="file-chip-more">{{len .Artifacts}} files</span>{{end}}</span></span>
+                    <span class="row-hashes"><span class="row-hash">{{template "plainhash" .SHA256}}</span></span>
                 </li>
 {{end}}
 <!DOCTYPE html>
@@ -27,6 +24,7 @@
     <meta name="twitter:card" content="summary" />
     <link rel="alternate" type="application/atom+xml" title="OpenHash: Fallout" href="/v2/fallout.atom" />
     <link rel="alternate" type="application/atom+xml" title="OpenHash: Malware" href="/v2/malware.atom" />
+    {{template "viewerzone" .}}
     <style nonce="{{.StyleNonce}}">
         {{template "fonts" .}}
         {{template "sitestyle" .}}
@@ -59,19 +57,18 @@
         .previews section { flex: 1 1 440px; min-width: 0; }
         .feed-head { padding-bottom: 9px; border-bottom: 1px solid var(--ink); }
         .feed-head div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-        .feed-head h2 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: -0.2px; line-height: 1.2; white-space: nowrap; }
+        .feed-head h2 { margin: 0; font: var(--section); letter-spacing: -0.2px; white-space: nowrap; }
         .feed-head .link { font-size: 13px; white-space: nowrap; }
         .feed-head p { min-width: 0; margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
         /* A column is too narrow for a line a row: the reason and the hash
            sit under the name, as the lists themselves do on a phone. The rows
            share one grid, so the time column is as wide as its widest time
-           ("4m", "Dec 14") and no wider. A version past a few characters (a
-           Go pseudo-version) gives way to the name; a thread's count wraps
-           under the hash before the hash wraps. */
+           ("4m", "14 Dec") and no wider. A version past a few characters (a
+           Go pseudo-version) gives way to the name. */
         .previews .list { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 12px; }
         .previews .row { grid-column: 1 / -1; grid-template-columns: subgrid; grid-template-areas: "t n e" ". d d" ". h h"; column-gap: 12px; }
         .previews .row-ver { max-width: 10ch; }
-        .previews .row-hash { flex-wrap: wrap; }
+        .previews .file-chip-more { font: 500 12px/16px var(--sans); }
         @media (max-width: 760px) {
             .page { gap: 44px; padding-top: 28px; }
         }
@@ -97,7 +94,7 @@
             <div class="lookup">
                 <form method="GET" action="/firehose" class="search-form" id="search-form" role="search">
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
-                    <input type="search" name="q" id="search-input" placeholder="sha256 or purl" autocomplete="off" spellcheck="false" aria-label="Look up a sha256 or a PURL" autofocus />
+                    <input type="search" name="q" id="search-input" placeholder="SHA-256 or PURL" autocomplete="off" spellcheck="false" aria-label="Look up a SHA-256 or PURL" autofocus />
                     <button type="submit" aria-label="Search"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
                 </form>
                 <p class="hint">Look up a hash or a <a href="/purl">PURL</a>{{if .Chrome.UploadEnabled}}, or <label for="file-input">upload a file</label>. Results are public.{{else}}.{{end}}</p>
