@@ -83,25 +83,63 @@ func TestAdjacentJudgments(t *testing.T) {
 	}
 }
 
-func TestReleaseTraitChange(t *testing.T) {
-	// The same member is excluded even from the denominator.
-	edits := changedMembers(releasePaths{"": 1, "a": 2, "b": 3}, releasePaths{"": 4, "a": 2, "c": 5})
-	if len(edits) != 3 {
-		t.Fatalf("unexpected changed members: %v", edits)
-	}
-	var sum traitTotals
-	if sum.rate() != 0 {
+func TestReleaseBehaviorChange(t *testing.T) {
+	if behaviorChange(nil, nil) != 0 {
 		t.Fatal("empty comparison")
 	}
-	sum.add([]rateTrait{{"promoted", 3, 1}, {"same", 5, 1}, {"removed", 4, .5}}, []rateTrait{{"promoted", 4, 1}, {"same", 5, .5}})
-	sum.add(nil, []rateTrait{{"new", 3, .5}, {"baseline", 2, 1}})
+	before, after := behaviorFamilies{}, behaviorFamilies{}
+	before.add([]rateTrait{{"objectives/promoted::a", 3, 1}, {"objectives/same", 5, 1}, {"objectives/removed", 4, .5}})
+	after.add([]rateTrait{{"objectives/promoted::b", 4, 1}, {"objectives/same", 5, .5}, {"objectives/new", 3, .5}})
 	// Confidence changes on their own add no change weight.
-	if got, want := sum.rate(), (39+20+.5)/141; math.Abs(got-want) > 1e-6 {
+	if got, want := behaviorChange(before, after), (39+20+.5)/141; math.Abs(got-want) > 1e-6 {
 		t.Errorf("rate = %v, want %v", got, want)
 	}
-	sum.add([]rateTrait{{"old", 5, 1}}, []rateTrait{{"other", 5, 1}})
-	if sum.rate() != 1 {
+	before.add([]rateTrait{{"objectives/old", 5, 1}})
+	after.add([]rateTrait{{"objectives/other", 5, 1}})
+	if behaviorChange(before, after) != 1 {
 		t.Fatal("unbounded rate")
+	}
+}
+
+// Mirrors Cleave's new_behavior_families_exclude_the_whole_baseline.
+func TestReleaseBehaviorFamilies(t *testing.T) {
+	const http = "micro-behaviors/communications/http/"
+	reports := map[int64][]rateTrait{
+		1: {{http + "download/client::existing", 3, 1}},
+		2: {
+			{http + "download/other-client::new-leaf", 3, 1},
+			{http + "upload/client::new-capability", 3, 1},
+			{"micro-behaviors/process/create/shell::weak-clue", 2, 1},
+			{"metadata/file/name::new-name", 3, 1},
+			{"third_party/example::hit", 5, 1},
+		},
+		3: nil,
+	}
+	before := packageBehaviors([]int64{1, 3}, reports)
+	after := packageBehaviors([]int64{1, 2, 3}, reports)
+	if len(before) != 1 || len(after) != 2 || after[http+"download"].Crit != 3 || after[http+"upload"].Crit != 3 || behaviorChange(before, after) != .5 {
+		t.Fatalf("unexpected families: %v vs %v", before, after)
+	}
+	if packageBehaviors([]int64{1, 4}, reports) != nil {
+		t.Fatal("counted an incomplete inventory")
+	}
+}
+
+func TestReleaseStrongestBehavior(t *testing.T) {
+	const family = "objectives/example/operation/target"
+	reports := map[int64][]rateTrait{
+		1: {{family + "::one", 4, .5}, {family + "::two", 3, 1}},
+		2: {{family + "/other::three", 4, .75}},
+		3: {{"objectives/other::four", 3, 1}},
+	}
+	before := packageBehaviors([]int64{1, 2}, reports)
+	after := packageBehaviors([]int64{2, 1, 1}, reports)
+	if len(before) != 1 || before[family] != reports[2][0] || after[family] != reports[2][0] || behaviorChange(before, after) != 0 {
+		t.Fatalf("inconsistent strongest behavior: %v vs %v", before, after)
+	}
+	after.add(reports[3])
+	if got := behaviorChange(before, after); got != 1.0/31 {
+		t.Fatalf("one added behavior against 30 stable weight: got %v", got)
 	}
 }
 
@@ -252,5 +290,55 @@ func TestReleaseQueryBudget(t *testing.T) {
 	}
 	if n, sql := queries.read(); n != 2 {
 		t.Fatalf("warm navigation ran additional queries: %v", sql)
+	}
+}
+
+// The same family appears in both the archive and a stable member in v1.0.0.
+// Losing the archive copy in v1.0.1 leaves the family unchanged.
+func TestGoModuleReleaseRate(t *testing.T) {
+	writer := newTestStore(t)
+	const module = "example.org/owner/project"
+	const name = "pkg:golang/" + module
+	for _, version := range []string{"v1.0.0", "v1.0.1"} {
+		key := module + "@" + version
+		if _, err := writer.Ingest(t.Context(), []store.Arrival{{
+			Name: name, Version: version, SHA256: digest(key), Size: 4000, Path: key + ".zip", Source: "forager", Feed: "proxy.golang.org",
+		}}, store.QueueNew); err != nil {
+			t.Fatal(err)
+		}
+		_, _, files, reports := evilResult()
+		files[0]["sha256"] = hexDigest(key)
+		files[0]["type"] = "zip"
+		files[0]["contents"] = map[string]any{"children": []int{1}, "paths": []string{key + "/install.js"}}
+		reports[0] = `{"traits":[{"id":"objectives/example::archive","crit":5,"conf":1}]}`
+		if version == "v1.0.1" {
+			reports[0] = `{"traits":[{"id":"objectives/other::new","crit":4,"conf":1}]}`
+		}
+		files[0]["report"] = sumOf(reports[0])
+		reports[1] = `{"traits":[{"id":"objectives/example::member","crit":5,"conf":1}]}`
+		files[1]["report"] = sumOf(reports[1])
+		fileResult(t, writer, files, reports)
+	}
+	rows, err := hopperStore.Load().Feed(t.Context(), &store.FeedQuery{Name: name, TopLevel: true, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := orderedReleases(rows)
+	if len(window) != 2 {
+		t.Fatalf("got %d releases", len(window))
+	}
+	key := ratePair{window[0].SHA256, window[1].SHA256}
+	t.Cleanup(func() { pairRates.Delete(key) })
+	ctx, queries := withQueryLog(t.Context())
+	rates, err := measureReleases(ctx, hopperReadPool.Load(), window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only objectives/other changed. Its 40 weight joins the existing 120.
+	if len(rates) != 1 || rates[0].Rate != .25 {
+		t.Fatalf("expected 25%% package behavior change: %+v", rates)
+	}
+	if n, sql := queries.read(); n != 2 {
+		t.Fatalf("measuring the ribbon used %d queries: %v", n, sql)
 	}
 }

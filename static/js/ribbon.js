@@ -29,15 +29,19 @@ function showRates(rates) {
     const path = wire.querySelector("path");
     path.removeAttribute("stroke-dasharray");
     path.setAttribute("stroke-width", String(1.15 + 5.25 * Math.sqrt(match.rate)));
-    const change = `≈${(match.rate * 100).toFixed(1)}% trait change`;
+    const percent = match.rate * 100;
+    const label = percent > 0 && percent < 0.1 ? "<0.1%" : `≈${percent.toFixed(1)}%`;
+    const change = `${label} weighted behavior change`;
     wire.title =
-      wire.title.replace("Trait change unavailable", change) +
+      wire.title.replace("Behavior change unavailable", change) +
       (match.differentRules ? " · Different rule versions" : "");
     wire.setAttribute("aria-label", `Compare ${wire.title}`);
     if (wire.hasAttribute("aria-current")) {
       const rate = document.createElement("p");
       rate.className = "drift-rate";
       rate.textContent = change;
+      rate.title =
+        "Each behavior family counts once per package. Highest severity wins, then confidence.";
       document.getElementById("drift-heading")?.after(rate);
     }
   }

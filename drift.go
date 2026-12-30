@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -394,16 +395,73 @@ func driftPaths(files []cleaveFile, version string) map[string]*cleaveFile {
 			if !member || name == "" {
 				continue
 			}
-			root, parts, hasWrapper := strings.Cut(name, "/")
-			if hasWrapper && version != "" {
-				// Wheel metadata moves with the package version.
-				stem := strings.TrimSuffix(root, ".dist-info")
-				if strings.HasSuffix(stem, "-"+version) || strings.HasSuffix(stem, "@"+version) {
-					name = stem[:len(stem)-len(version)] + root[len(stem):] + "/" + parts
-				}
-			}
 		}
 		paths[name] = file
+	}
+	return releasePathKeys(paths, version)
+}
+
+// A Go module ZIP places every member under <module path>@<version>/.
+// The module path may span several directories. Only match a shared
+// wrapper, never a versioned dependency or a path inside a nested archive.
+func moduleWrapper(paths map[string]*cleaveFile, version string) string {
+	var prefix string
+	for name := range paths {
+		if name == "" {
+			continue // the archive itself
+		}
+		if prefix == "" {
+			outer, _, _ := strings.Cut(name, "!!")
+			module, _, ok := strings.Cut(outer, "@"+version+"/")
+			if !ok || module == "" {
+				return ""
+			}
+			prefix = module + "@" + version + "/"
+		}
+		if !strings.HasPrefix(name, prefix) {
+			return ""
+		}
+	}
+	return prefix
+}
+
+// Normalize comparison keys while retaining original paths for display and evidence.
+func releasePathKeys(paths map[string]*cleaveFile, version string) map[string]*cleaveFile {
+	if version == "" {
+		return paths
+	}
+	if wrapper := moduleWrapper(paths, version); wrapper != "" {
+		prefix := strings.TrimSuffix(wrapper, version+"/") + "/"
+		paired := make(map[string]*cleaveFile, len(paths))
+		for name, value := range paths {
+			if name != "" {
+				name = prefix + name[len(wrapper):]
+			}
+			paired[name] = value
+		}
+		return paired
+	}
+	// Source distribution roots and wheel metadata directories can
+	// coexist with unversioned entries. Only copy when a key changes.
+	var paired map[string]*cleaveFile
+	for name, value := range paths {
+		root, _, ok := strings.Cut(name, "/")
+		stem := strings.TrimSuffix(root, ".dist-info")
+		if !ok || strings.Contains(root, "!!") || !strings.HasSuffix(stem, "-"+version) {
+			continue
+		}
+		key := strings.TrimSuffix(stem, version) + name[len(stem):]
+		if paired == nil {
+			paired = maps.Clone(paths)
+		}
+		if _, exists := paired[key]; exists {
+			return paths // never collapse two distinct members
+		}
+		delete(paired, name)
+		paired[key] = value
+	}
+	if paired != nil {
+		return paired
 	}
 	return paths
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -478,5 +479,57 @@ func TestDriftViewHasEvidence(t *testing.T) {
 	}
 	if !(&driftView{Metrics: []driftMetric{{After: 25}}}).hasEvidence() {
 		t.Error("metric deltas should count as comparison evidence")
+	}
+}
+
+func TestGoModuleDriftPaths(t *testing.T) {
+	files := func(version string) []cleaveFile {
+		root := "artex.zip!!github.com/imrnes/artex@" + version + "/"
+		return []cleaveFile{
+			{SHA256: version},
+			{Path: root + "go.mod", SHA256: "same"},
+			{Path: root + "cmd/main.go", SHA256: version + "-main"},
+			{Path: root + "data.zip!!nested/file", SHA256: "same-child"},
+		}
+	}
+	before, after := files("v0.33.0"), files("v0.33.1")
+	var view driftView
+	pairs := view.changedDriftFiles(before, after, "v0.33.0", "v0.33.1")
+	if view.Changed != 1 || view.Total != 3 || len(pairs) != 2 {
+		t.Fatalf("got %d/%d changed and %d pairs, want one changed member and its archive", view.Changed, view.Total, len(pairs))
+	}
+	if pairs[1].old != &before[2] || pairs[1].new != &after[2] || !strings.Contains(after[2].Path, "@v0.33.1/") {
+		t.Fatalf("lost original member or path: %+v", pairs[1])
+	}
+}
+
+func TestReleasePathKeys(t *testing.T) {
+	member := &cleaveFile{SHA256: "same"}
+	for _, tc := range []struct{ old, next string }{
+		{"github.com/owner/project@v1.0.0/dir/a.go", "github.com/owner/project@v1.0.1/dir/a.go"},
+		{"project-v1.0.0/src/app.py", "project-v1.0.1/src/app.py"},
+		{"project-v1.0.0.dist-info/METADATA", "project-v1.0.1.dist-info/METADATA"},
+	} {
+		before := releasePathKeys(map[string]*cleaveFile{tc.old: member}, "v1.0.0")
+		after := releasePathKeys(map[string]*cleaveFile{tc.next: member}, "v1.0.1")
+		if !maps.Equal(before, after) {
+			t.Errorf("version-only directory change: %v vs %v", before, after)
+		}
+	}
+	for _, names := range [][]string{
+		{"README", "deps/mod@v1.0.0/file"},
+		{"README", "mod@v1.0.0/file"},
+		{"child.zip!!mod@v1.0.0/file"},
+		{"example.org/mod@v1.0.0/file", "example.org/mod@v2.0.0/file"},
+		{"pkg-v1.0.0/file", "pkg-/file"},
+		{"example.org/mod@v1.0.01/file"},
+	} {
+		paths := map[string]*cleaveFile{}
+		for _, name := range names {
+			paths[name] = member
+		}
+		if got := releasePathKeys(maps.Clone(paths), "v1.0.0"); !maps.Equal(got, paths) {
+			t.Errorf("unexpected rewrite of %v: %v", names, got)
+		}
 	}
 }

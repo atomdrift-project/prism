@@ -29,9 +29,7 @@ type rateTrait struct {
 	Conf float64 `json:"conf"`
 }
 
-// Scan's Cleave diff_traits score weights. Compare only changed paths,
-// pooling both denominators before computing the rate. Confidence alone
-// does not trigger a change.
+// Use Cleave's severity and confidence weights.
 func (t rateTrait) weight() float64 {
 	switch t.Crit {
 	case 5:
@@ -45,32 +43,59 @@ func (t rateTrait) weight() float64 {
 	}
 }
 
-type traitTotals struct{ before, after, change float64 }
+// Match Cleave's diff::behavior_family, used by atomscan drift. The first
+// four directories distinguish e.g. HTTP downloads from uploads while
+// folding language-specific matchers into the same behavior.
+type behaviorFamilies map[string]rateTrait
 
-func (s *traitTotals) add(before, after []rateTrait) {
-	old := make(map[string]rateTrait, len(before))
-	for _, t := range before {
-		old[t.ID] = t
-		s.before += t.weight()
-	}
-	for _, t := range after {
-		s.after += t.weight()
-		if prev := old[t.ID]; prev.Crit != t.Crit {
-			s.change += math.Abs(t.weight() - prev.weight())
+func (families behaviorFamilies) add(findings []rateTrait) {
+	for _, t := range findings {
+		if t.Crit < minNotableCrit || (!strings.HasPrefix(t.ID, "micro-behaviors/") && !strings.HasPrefix(t.ID, "objectives/")) {
+			continue
 		}
-		delete(old, t.ID)
-	}
-	for _, t := range old {
-		s.change += t.weight()
+		key := traitFamily(t.ID, 4)
+		prev := families[key]
+		if t.Crit > prev.Crit || (t.Crit == prev.Crit && t.Conf > prev.Conf) {
+			families[key] = t
+		}
 	}
 }
 
-func (s *traitTotals) rate() float64 {
-	total := max(s.before, s.after)
+// Include unchanged members and the archive itself. A missing report makes
+// the inventory incomplete, distinct from a report with no behaviors.
+func packageBehaviors(ids []int64, reports map[int64][]rateTrait) behaviorFamilies {
+	families := make(behaviorFamilies)
+	for _, id := range ids {
+		findings, ok := reports[id]
+		if !ok {
+			return nil
+		}
+		families.add(findings)
+	}
+	return families
+}
+
+// Apply Cleave's trait rate of change to each family's strongest finding
+// once per package. A change in confidence alone contributes no change weight.
+func behaviorChange(before, after behaviorFamilies) float64 {
+	var oldWeight, newWeight, change float64
+	for id, old := range before {
+		oldWeight += old.weight()
+		if next := after[id]; next.Crit != old.Crit {
+			change += math.Abs(next.weight() - old.weight())
+		}
+	}
+	for id, next := range after {
+		newWeight += next.weight()
+		if _, exists := before[id]; !exists {
+			change += next.weight()
+		}
+	}
+	total := max(oldWeight, newWeight)
 	if total == 0 {
 		return 0
 	}
-	return min(1, s.change/total)
+	return min(1, change/total)
 }
 
 // Keep the server-selected IDs briefly between the HTML response and its
@@ -181,121 +206,79 @@ func handleReleaseRates(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type releasePaths map[string]int64
-
-// Like store.Members, cap both the depth and the number of members per
-// archive. Only fetch path and sample ID: IDs uniquely identify bytes.
-func releaseIndexes(ctx context.Context, pool *pgxpool.Pool, roots []int64) (paths map[int64]releasePaths, rules map[int64]string, err error) {
-	const maxPaths = 513 // root plus 512 archive members; read one more to detect overflow
+// A package comparison needs only sample IDs. Avoid constructing paths or
+// returning duplicate members at the same depth in the recursive query.
+func releaseMembers(ctx context.Context, pool *pgxpool.Pool, roots []int64) (members map[int64][]int64, rules map[int64]string, err error) {
+	const maxMembers = 513 // root plus 512 members, with one extra row to detect overflow
 	rows, err := pool.Query(ctx, `
-		SELECT root.id, v.ruleset, m.id, m.path
-		FROM unnest($1::bigint[]) root(id)
-		JOIN verdicts v ON v.sample_id = root.id AND v.scanner_id = 1
-		CROSS JOIN LATERAL (
-			WITH RECURSIVE tree(id, path, depth) AS (
-				SELECT root.id, ''::text, 0
-				UNION ALL
-				SELECT child.id, CASE WHEN t.depth = 0 THEN child.path ELSE t.path || '!!' || child.path END, t.depth + 1
+		SELECT root.id, v.ruleset, ARRAY(
+			WITH RECURSIVE tree(id, depth) AS (
+				SELECT root.id, 0
+				UNION
+				SELECT child.id, t.depth + 1
 				FROM tree t JOIN contents c ON c.parent_id = t.id,
-					unnest(c.child_ids, c.paths) AS child(id, path)
+					unnest(c.child_ids) AS child(id)
 				WHERE t.depth < 16
-			) SELECT id, path FROM tree LIMIT $2
-		) m`, roots, maxPaths+1)
+			) SELECT id FROM tree LIMIT $2
+		)
+		FROM unnest($1::bigint[]) root(id)
+		JOIN verdicts v ON v.sample_id = root.id AND v.scanner_id = 1`, roots, maxMembers+1)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
-	paths = map[int64]releasePaths{}
-	rules = map[int64]string{}
+	members = make(map[int64][]int64, len(roots))
+	rules = make(map[int64]string, len(roots))
 	for rows.Next() {
-		var root, id int64
-		var path, rule string
-		if err := rows.Scan(&root, &rule, &id, &path); err != nil {
+		var root int64
+		var rule string
+		var ids []int64
+		if err := rows.Scan(&root, &rule, &ids); err != nil {
 			return nil, nil, err
 		}
-		if _, ok := paths[root]; !ok {
-			paths[root] = releasePaths{}
+		if len(ids) <= maxMembers {
+			members[root] = ids
 			rules[root] = rule
 		}
-		if paths[root] == nil {
-			continue
-		}
-		if len(paths[root]) >= maxPaths || paths[root][path] != 0 {
-			paths[root] = nil
-			continue
-		}
-		paths[root][path] = id
 	}
-	return paths, rules, rows.Err()
+	return members, rules, rows.Err()
 }
 
-type changedIDs struct{ old, new int64 }
-
-func changedMembers(a, b releasePaths) []changedIDs {
-	var edits []changedIDs
-	if a == nil || b == nil {
-		return nil
-	}
-	for path, old := range a {
-		if next := b[path]; old != next {
-			edits = append(edits, changedIDs{old, next})
-		}
-	}
-	for path, next := range b {
-		if a[path] == 0 {
-			edits = append(edits, changedIDs{0, next})
-		}
-	}
-	return edits
-}
-
-// Fetch only changed reports, deduplicating across all six comparisons.
+// Read each distinct report once across the entire window, including the
+// unchanged members that establish which traits persist across releases.
 func measureReleases(ctx context.Context, pool *pgxpool.Pool, window []packageRelease) ([]releaseRate, error) {
 	rates, roots := cachedRates(window)
 	if len(roots) == 0 {
 		return rates, nil
 	}
-	paths, rules, err := releaseIndexes(ctx, pool, roots)
+	members, rules, err := releaseMembers(ctx, pool, roots)
 	if err != nil {
 		return nil, err
 	}
-	edits := make([][]changedIDs, len(window))
 	wanted := map[int64]bool{}
-	for i := 1; i < len(window); i++ {
-		a, b := window[i-1], window[i]
-		if slices.ContainsFunc(rates, func(r releaseRate) bool { return r.From == a.SHA256 && r.To == b.SHA256 }) {
-			continue
-		}
-		edits[i] = changedMembers(paths[a.ID], paths[b.ID])
-		for _, e := range edits[i] {
-			wanted[e.old], wanted[e.new] = true, true
+	for _, ids := range members {
+		for _, id := range ids {
+			wanted[id] = true
 		}
 	}
-	delete(wanted, 0)
 	if len(wanted) == 0 || len(wanted) > 1024 {
 		return rates, nil
 	}
-	traits, err := readTraits(ctx, pool, slices.Collect(maps.Keys(wanted)))
+	reports, err := readTraits(ctx, pool, slices.Collect(maps.Keys(wanted)))
 	if err != nil {
 		return nil, err
 	}
-	for i, pairs := range edits {
-		if len(pairs) == 0 {
-			continue
-		}
+	packages := make(map[int64]behaviorFamilies, len(members))
+	for root, ids := range members {
+		packages[root] = packageBehaviors(ids, reports)
+	}
+	for i := 1; i < len(window); i++ {
 		a, b := window[i-1], window[i]
-		// Scan's stored diff treats a member without a report as having
-		// no findings. Require both root reports before offering an estimate.
-		_, left := traits[a.ID]
-		_, right := traits[b.ID]
-		if !left || !right {
+		before, after := packages[a.ID], packages[b.ID]
+		if before == nil || after == nil || slices.ContainsFunc(rates, func(r releaseRate) bool { return r.From == a.SHA256 && r.To == b.SHA256 }) {
 			continue
 		}
-		var totals traitTotals
-		for _, e := range pairs {
-			totals.add(traits[e.old], traits[e.new])
-		}
-		rate := releaseRate{a.SHA256, b.SHA256, totals.rate(), rules[a.ID] != rules[b.ID]}
+		rate := releaseRate{a.SHA256, b.SHA256, behaviorChange(before, after), rules[a.ID] != rules[b.ID]}
 		pairRates.SetTTL(ratePair{a.SHA256, b.SHA256}, rate, verdictTTL)
 		rates = append(rates, rate)
 	}
