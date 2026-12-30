@@ -114,6 +114,8 @@ var (
 	feedDropdownCache  *fido.TieredCache[string, feedDropdowns]
 	reportCache        *fido.TieredCache[string, cachedReport]
 	parentArchiveCache *fido.TieredCache[string, cachedParents]
+	releasesCache      *fido.TieredCache[string, []packageRelease]
+	ratesCache         *fido.TieredCache[string, []releaseRate]
 	siblingsCache      *fido.TieredCache[string, cachedSiblings]
 	driftTargetsCache  *fido.TieredCache[string, driftTargets]
 	membersCache       *fido.TieredCache[string, cachedMembers]
@@ -716,6 +718,7 @@ type resultData struct {
 	Pending        bool
 	PendingUpload  bool
 	PendingStarted int64
+	Ribbon         *releaseRibbon
 	HasDrift       bool
 	Drift          *driftView
 	DriftTarget    *driftTarget
@@ -2478,8 +2481,10 @@ func main() {
 	// claimsCache is as fresh as the verdict the claims went into, and is
 	// memory-only with it.
 	claimsCache = openNullCache[[]hopper.Sighting]("claims cache")
-	// siblingsCache is memory-only for the same reason: one indexed lookup on
-	// samples_release rebuilds it, and toggling between artifacts hits memory.
+	// Share release history and behavioral estimates across adjacent pages.
+	// Keep them in memory so new analyses surface within verdictTTL.
+	releasesCache = openNullCache[[]packageRelease]("package releases")
+	ratesCache = openNullCache[[]releaseRate]("release rates")
 	siblingsCache = openNullCache[cachedSiblings]("purl-siblings cache")
 	driftTargetsCache = openNullCache[driftTargets]("drift targets cache")
 	// feedStaleCache is always memory-only (like feedCache) — even under
@@ -2677,6 +2682,16 @@ func main() {
 				logger.Error("failed to close fido parent-archive cache", "error", err)
 			}
 		}
+		if releasesCache != nil {
+			if err := releasesCache.Close(); err != nil {
+				logger.Error("closing releases cache", "error", err)
+			}
+		}
+		if ratesCache != nil {
+			if err := ratesCache.Close(); err != nil {
+				logger.Error("closing rates cache", "error", err)
+			}
+		}
 		if siblingsCache != nil {
 			if err := siblingsCache.Close(); err != nil {
 				logger.Error("failed to close fido purl-siblings cache", "error", err)
@@ -2848,6 +2863,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /file/{sha256}/refresh", handleRefresh)
 	mux.HandleFunc("POST /file/{sha256}/appeal", handleAppeal)
 	mux.HandleFunc("POST /file/{sha256}/rum", handleFileRUM)
+	mux.HandleFunc("GET /file/{sha256}/rates", handleReleaseRates)
 	mux.HandleFunc("GET /file/{sha256}/members", handleFileMembers)
 	if publicMode {
 		mux.HandleFunc("GET /file/{sha256}/ossf", handleOSSFReport)
@@ -5350,7 +5366,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 		canonical = res.CanonicalSHA256
 	}
 
-	versions, allVersions := "", purlIndexURL(res.PURLBase)
+	versions, allVersions := "", allVersionsURL(res.PURLBase)
 	if allVersions != "" {
 		versions = "See all"
 	}
@@ -5971,8 +5987,9 @@ func handleEcosystem(w http.ResponseWriter, r *http.Request) {
 }
 
 // servePURL resolves a package coordinate from the URL path, written either
-// way: /npm/lodash@4.17.21 or /pkg:npm/lodash@4.17.21. A coordinate that
-// matches exactly one file lands on that file's page; anything else (several
+// way: /npm/lodash@4.17.21 or /pkg:npm/lodash@4.17.21. An unpinned package opens
+// its latest version unless the full index was requested. A pinned version
+// with one file lands on that file's page. Anything else (several
 // files, none, hopper down) renders the package's file list in place. The
 // redirect target is a DB-sourced hex sha behind a literal "/", so no
 // user-controlled byte reaches the Location header.
@@ -5982,9 +5999,17 @@ func servePURL(w http.ResponseWriter, r *http.Request, coordinate string) {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	if sha := soleSampleByPURL(r.Context(), base, version); sha != "" {
+	var sha string
+	if version != "" {
+		sha = soleSampleByPURL(r.Context(), base, version)
+	} else if r.URL.Query().Get("versions") != "all" {
+		if releases := packageReleases(r.Context(), base); len(releases) > 0 {
+			sha = releases[len(releases)-1].SHA256
+		}
+	}
+	if sha != "" {
 		//nolint:gosec // G710: sha is a DB-sourced 64-hex digest behind a literal "/", so the target stays same-origin.
-		http.Redirect(w, r, "/"+sha, http.StatusFound)
+		http.Redirect(w, r, releaseURL(sha, r.URL.Query().Get("tab") == "drift"), http.StatusFound)
 		return
 	}
 	renderFeed(w, r, feedScope{purl: canonical})
@@ -6436,7 +6461,8 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 	)
 	prepStart := time.Now()
 	data := prepareResultData(res.Filename, sha, &res)
-	if data.HasDrift {
+	prepareRibbon(r, &res, &data)
+	if data.Ribbon == nil && data.HasDrift {
 		if r.URL.Query().Get("tab") == "drift" {
 			view := loadDrift(ctx, &res)
 			if view.hasEvidence() {
@@ -6607,7 +6633,9 @@ func enrichFileFromHopper(
 		parentsDur = time.Since(parentsStart)
 	}
 	if res.PURLBase != "" && res.Version != "" {
-		data.DriftTarget = lookupDriftTarget(ctx, sha, res.PURLBase, reqLogger)
+		if data.Ribbon == nil {
+			data.DriftTarget = lookupDriftTarget(ctx, sha, res.PURLBase, reqLogger)
+		}
 		siblings := lookupReleaseSiblings(ctx, res.PURLBase, res.Version, reqLogger)
 		data.ReleaseFiles, data.ReleaseFilesHidden, data.ReleaseFilesURL = selectReleaseFiles(
 			siblings, sha, res.Filename, data.RiskLevel, res.PURLBase, res.Version,

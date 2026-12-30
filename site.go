@@ -534,7 +534,7 @@ func newPackageView(base, version string, all, shown []feedRow) *packageView {
 	if version != "" && counts[version] > 0 && !slices.Contains(newest, version) {
 		newest = append(newest, version)
 	}
-	v.Versions = append(v.Versions, pill{Label: "All", URL: purlPageURL(base, ""), Count: len(all), Active: version == ""})
+	v.Versions = append(v.Versions, pill{Label: "All", URL: allVersionsURL(base), Count: len(all), Active: version == ""})
 	for _, ver := range newest {
 		v.Versions = append(v.Versions, pill{Label: ver, URL: purlPageURL(base, ver), Count: counts[ver], Active: ver == version})
 	}

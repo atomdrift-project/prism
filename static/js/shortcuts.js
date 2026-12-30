@@ -105,6 +105,15 @@ document.addEventListener("keydown", (ev) => {
   if (document.querySelector("dialog[open]")) return;
 
   switch (ev.key) {
+    case "ArrowLeft":
+    case "ArrowRight": {
+      const step = ev.key === "ArrowLeft" ? "prev" : "next";
+      const link = document.querySelector(`.steps a[rel="${step}"]`);
+      if (!link) return;
+      ev.preventDefault();
+      link.click();
+      return;
+    }
     case "j":
       if (!next) return;
       ev.preventDefault();

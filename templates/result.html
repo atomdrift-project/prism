@@ -56,6 +56,30 @@
 </div>{{end}}{{end}}
 {{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{end}}
 {{define "changeMark"}}<span class="change-mark{{if .}} {{.}}{{end}}">{{if .}}<span class="sr-only">{{.}} </span><span aria-hidden="true">{{if eq . "added"}}+{{else}}−{{end}}</span>{{end}}</span>{{end}}
+{{define "fileIDs"}}
+                <div class="ids" id="file-info">
+                    {{with .Ribbon}}
+                    {{range .Package}}
+                    <div class="id-line"><span class="k">{{or .Label "PURL"}}</span><span class="v">{{if .Href}}<a href="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{if .Label}}{{.Value}}{{else}}{{$.PURL}}{{end}}</a>{{else}}{{if .Label}}{{.Value}}{{else}}{{$.PURL}}{{end}}{{end}}{{if not .Label}} · <a href="{{$.Ribbon.All}}">All versions</a>{{end}}</span></div>
+                    {{with .Note}}<p class="prov-note">{{.}}</p>{{end}}
+                    {{end}}
+                    {{end}}
+                    <div class="id-line"><span class="k">SHA-256</span><span class="v">{{.SHA256}}</span></div>
+                    {{if .ShowFilename}}<div class="id-line"><span class="k">File</span><span class="v">{{.Filename}}</span></div>{{end}}
+                    {{if .SourceURL}}<div class="id-line"><span class="k">URL</span><a class="v" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer">{{.SourceURL}}</a></div>{{end}}
+                    {{with .DriftTarget}}<div class="id-line"><span class="k">Drift</span><a class="v" href="/{{.SHA256}}?tab=drift" title="View the comparison with {{.Version}}">Baseline for {{.Version}} <span aria-hidden="true">→</span></a></div>{{end}}
+                    {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
+                    {{if or .DetectedBy .MoreSources}}
+                    <div class="id-line references">
+                        <span class="k" id="references-label">References</span>
+                        <ul class="v" role="list" aria-labelledby="references-label">
+                            {{range .DetectedBy}}<li>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}
+                            {{with .MoreSources}}<li>{{.}}</li>{{end}}
+                        </ul>
+                    </div>
+                    {{end}}
+                </div>
+{{end}}
 {{define "driftVersions"}}
 <div class="drift-versions">
     <a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>
@@ -104,12 +128,14 @@
     <div class="drift-mobile">{{template "driftVersions" .}}{{if .Total}}<small>{{.Changed}} of {{.Total}} files changed</small>{{end}}</div>
     <div class="drift-summary">
         <h2 id="drift-heading">{{or .Headline "Release comparison"}}</h2>
+        {{if or .Heuristic.Class .LLM.Class .ML.Class}}
         <div><b>Heuristics</b><span>{{template "driftOpinion" .Heuristic}}</span></div>
         <div><b>LLM</b><span>{{template "driftOpinion" .LLM}}</span></div>
         <div><b>ML</b><span>{{template "driftOpinion" .ML}}</span></div>
+        {{end}}
     </div>
     {{with .Status}}<p class="note">{{.}}</p>{{end}}
-    {{if .DifferentTraits}}<p class="note">Different trait versions. Trait changes are unavailable.</p>{{end}}
+    {{if .DifferentTraits}}<p class="note">Different trait versions. Individual trait changes are unavailable.</p>{{end}}
     {{if .Incomplete}}<p class="note">The archive index is incomplete. Counts and changes cover recorded paths only.</p>
     {{else if .Partial}}<p class="note">Showing evidence and measurements for a subset of the changed files.</p>{{end}}
     {{if .FileViews}}
@@ -319,6 +345,37 @@
         .release-pills .pill:hover { border-color: var(--blue); color: var(--blue); }
         .release-pills .pill[aria-current] { border-color: var(--toxic-muted); background: var(--toxic-dim); color: var(--ink); font-weight: 600; }
         .release-pills .pill[aria-current]:hover { border-color: var(--toxic-muted); color: var(--ink); }
+        {{if .Ribbon}}
+        .pkg-title, .steps { display: flex; align-items: center; gap: 12px; }
+        .pkg-title h1 { min-width: 0; overflow-wrap: anywhere; }
+        .pkg-title small { font: 13px var(--mono); color: var(--ink-light); letter-spacing: 0; vertical-align: middle; }
+        .steps { margin-left: auto; white-space: nowrap; font-size: 13px; gap: 4px; color: var(--ink-soft); }
+        .steps a { color: var(--blue); }
+        .steps a:hover, .file-toggle:hover { text-decoration: underline; }
+        .steps .step { display: grid; place-items: center; width: 28px; height: 32px; font-size: 20px; color: var(--ink-soft); }
+        .steps .step[aria-disabled] { opacity: .35; }
+        .steps a.step:hover { color: var(--blue); text-decoration: none; background: var(--mist); border-radius: 4px; }
+        .pillbar { position: sticky; top: 0; z-index: 8; overflow: clip; background: var(--paper); padding: 9px 0; margin: -9px 0; min-width: 0; }
+        .versions { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; padding: 3px 0; gap: 0; }
+        .versions .pill { flex: none; min-height: 32px; white-space: nowrap; font-size: 12px; }
+        .versions .crit.hostile { border-radius: 1px; transform: rotate(45deg) scale(.9); }
+        .versions .mate { border-color: var(--ink); color: var(--ink); }
+        .wire { display: flex; flex: 1 0 34px; min-width: 0; position: relative; align-items: center; height: 32px; color: #acafb2; }
+        .wire svg { display: block; width: 100%; height: 26px; overflow: visible; }
+        .wire path { vector-effect: non-scaling-stroke; }
+        .wire.rise { color: var(--hostile); }
+        .wire.fall { color: var(--benign); }
+        .wire:hover, .wire:focus-visible { background: var(--mist); border-radius: 5px; }
+        .wire[aria-current]::after { content: ""; position: absolute; bottom: -2px; height: 2px; background: var(--ink); left: 3px; right: 3px; }
+        .detail-tabs { align-items: center; }
+        .file-toggle { font: inherit; font-size: 12px; color: var(--blue); background: none; border: none; margin-left: auto; cursor: pointer; }
+        .ids[hidden] { display: none; }
+        .ids .v { overflow-wrap: anywhere; }
+        .ids .v a { color: var(--blue); }
+        #evidence .region + .region { margin-top: 0; }
+        .drift-rate { margin: 0; color: var(--ink-soft); font-size: 13px; }
+        #evidence .region, .drift-view details, .drift-view section { scroll-margin-top: 64px; }
+        {{end}}
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
         .crit.benign { background: var(--benign); }
         .crit.dual-use { background: none; box-shadow: inset 0 0 0 1.5px var(--dual-use); }
@@ -561,7 +618,32 @@
             <div class="head pending-shell">
                 <span class="pending-kicker" id="pending-phase">Upload received</span>
                 <div class="pending-title-row">
-                    <h1>{{.Headline}}</h1>
+                    {{with .Ribbon}}
+                <div class="pkg-title">
+                    <h1>{{.Name}} <small>{{.Ecosystem}}</small></h1>
+                    <nav class="steps" aria-label="Version navigation">
+                        {{with .Latest}}<a href="{{.}}">Latest →</a>{{else}}<span>Latest</span>{{end}}
+                        {{with .Prev}}<a class="step" href="{{.}}" rel="prev" aria-label="Previous release" aria-keyshortcuts="ArrowLeft">‹</a>{{else}}<span class="step" aria-disabled="true">‹</span>{{end}}
+                        {{with .Next}}<a class="step" href="{{.}}" rel="next" aria-label="Next release" aria-keyshortcuts="ArrowRight">›</a>{{else}}<span class="step" aria-disabled="true">›</span>{{end}}
+                    </nav>
+                </div>
+            </div>
+            <div class="pillbar">
+                <nav class="release-pills versions" aria-label="Releases, oldest to newest" data-rates="/file/{{$.SHA256}}/rates">
+                    {{range .Pills}}
+                    {{if .CompareURL}}
+                    <a class="wire {{.Direction}}" href="{{.CompareURL}}" title="{{.Description}} · Trait change unavailable" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
+                        <svg viewBox="0 -13 48 26" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+                            <path stroke-dasharray="3 3" d="{{if .Direction}}M0 0C15 0 16 -13.5 29 -13.5C37 -13.5 40 -9 48 -9{{else}}M0 0H48{{end}}"{{if eq .Direction "fall"}} transform="scale(1 -1)"{{end}}/>
+                        </svg>
+                    </a>
+                    {{end}}
+                    <a class="pill{{if .Compared}} mate{{end}}" href="{{.URL}}" data-sha="{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} title="{{.Version}} · {{.Crit}}">{{template "crit" .Crit}}{{.Version}}</a>
+                    {{end}}
+                </nav>
+            </div>
+            <div class="head">
+                {{else}}<h1>{{.Headline}}</h1>{{end}}
                     <span class="pending-state" id="pending-state">In flight</span>
                 </div>
                 <div class="pending-meta">
@@ -627,7 +709,32 @@
                     {{end}}
                 </div>
                 <p class="scan-credit">Powered by <a href="https://atomdrift.org/scan/">Atomdrift Scan</a></p>
-                <h1>{{.Headline}}</h1>
+                {{with .Ribbon}}
+                <div class="pkg-title">
+                    <h1>{{.Name}} <small>{{.Ecosystem}}</small></h1>
+                    <nav class="steps" aria-label="Version navigation">
+                        {{with .Latest}}<a href="{{.}}">Latest →</a>{{else}}<span>Latest</span>{{end}}
+                        {{with .Prev}}<a class="step" href="{{.}}" rel="prev" aria-label="Previous release" aria-keyshortcuts="ArrowLeft">‹</a>{{else}}<span class="step" aria-disabled="true">‹</span>{{end}}
+                        {{with .Next}}<a class="step" href="{{.}}" rel="next" aria-label="Next release" aria-keyshortcuts="ArrowRight">›</a>{{else}}<span class="step" aria-disabled="true">›</span>{{end}}
+                    </nav>
+                </div>
+            </div>
+            <div class="pillbar">
+                <nav class="release-pills versions" aria-label="Releases, oldest to newest" data-rates="/file/{{$.SHA256}}/rates">
+                    {{range .Pills}}
+                    {{if .CompareURL}}
+                    <a class="wire {{.Direction}}" href="{{.CompareURL}}" title="{{.Description}} · Trait change unavailable" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
+                        <svg viewBox="0 -13 48 26" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+                            <path stroke-dasharray="3 3" d="{{if .Direction}}M0 0C15 0 16 -13.5 29 -13.5C37 -13.5 40 -9 48 -9{{else}}M0 0H48{{end}}"{{if eq .Direction "fall"}} transform="scale(1 -1)"{{end}}/>
+                        </svg>
+                    </a>
+                    {{end}}
+                    <a class="pill{{if .Compared}} mate{{end}}" href="{{.URL}}" data-sha="{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} title="{{.Version}} · {{.Crit}}">{{template "crit" .Crit}}{{.Version}}</a>
+                    {{end}}
+                </nav>
+            </div>
+            <div class="head">
+                {{else}}<h1>{{.Headline}}</h1>{{end}}
                 <p class="action-note" id="action-note"></p>
                 {{if not .Drift}}
                 {{with .Summary}}<p class="summary">{{.}}</p>{{end}}
@@ -639,36 +746,23 @@
                 <nav class="release-files" aria-label="Files in this release">
                     <span class="k">Files</span>
                     <span class="release-pills">
-                        {{- range .ReleaseFiles}}<a class="pill" href="/{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} title="{{.Filename}} ({{.SHA256}})">{{template "crit" .Crit}}{{.Label}}</a>{{end -}}
+                        {{- range .ReleaseFiles}}<a class="pill" href="/{{.SHA256}}{{if $.Drift}}?tab=drift{{end}}"{{if .Active}} aria-current="page"{{end}} title="{{.Filename}} ({{.SHA256}})">{{template "crit" .Crit}}{{.Label}}</a>{{end -}}
                         {{- if .ReleaseFilesHidden}}<a class="pill" href="{{.ReleaseFilesURL}}">+{{.ReleaseFilesHidden}} more →</a>{{end -}}
                     </span>
                 </nav>
                 {{end}}
-                <div class="ids">
-                    <div class="id-line"><span class="k">SHA-256</span><span class="v">{{.SHA256}}</span></div>
-                    {{if .ShowFilename}}<div class="id-line"><span class="k">File</span><span class="v">{{.Filename}}</span></div>{{end}}
-                    {{if .SourceURL}}<div class="id-line"><span class="k">URL</span><a class="v" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer">{{.SourceURL}}</a></div>{{end}}
-                    {{with .DriftTarget}}<div class="id-line"><span class="k">Drift</span><a class="v" href="/{{.SHA256}}?tab=drift" title="View the comparison with {{.Version}}">Baseline for {{.Version}} <span aria-hidden="true">→</span></a></div>{{end}}
-                    {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
-                    {{if or .DetectedBy .MoreSources}}
-                    <div class="id-line references">
-                        <span class="k" id="references-label">References</span>
-                        <ul class="v" role="list" aria-labelledby="references-label">
-                            {{range .DetectedBy}}<li>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}
-                            {{with .MoreSources}}<li>{{.}}</li>{{end}}
-                        </ul>
-                    </div>
-                    {{end}}
-                </div>
+                {{if not .Ribbon}}{{template "fileIDs" .}}{{end}}
             </div>
             {{if .HasDrift}}
             <nav class="detail-tabs" aria-label="Analysis views">
                 <a href="/{{.SHA256}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
                 <a href="/{{.SHA256}}?tab=drift"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
+                {{if .Ribbon}}<button class="file-toggle" type="button" aria-expanded="true" aria-controls="file-info" hidden>File details</button>{{end}}
             </nav>
+            {{if .Ribbon}}{{template "fileIDs" .}}{{end}}
             {{end}}
             {{if .Drift}}{{template "driftBody" .Drift}}{{else}}
-            <h2>Evidence</h2>
+            {{if not .Ribbon}}<h2>Evidence</h2>{{end}}
             <div class="evidence" id="evidence">
                 {{if .DeferredMembers}}<div class="evidence-pending" id="members-loading" role="status"><span class="sr-only">Loading archive evidence.</span><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div></div>{{end}}
                 {{if .MembersHTML}}{{.MembersHTML}}{{else}}{{template "contentBody" .}}{{end}}
@@ -743,6 +837,7 @@
     })();
     </script>
     {{end}}
+    {{if .Ribbon}}<script nonce="{{.Nonce}}" src="/static/js/ribbon.js?v={{.BuildCommit}}"></script>{{end}}
     <script nonce="{{.Nonce}}" src="/static/js/menu.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/js/select.js?v={{.BuildCommit}}"></script>
     <script nonce="{{.Nonce}}" src="/static/js/refresh.js?v={{.BuildCommit}}"></script>
@@ -774,6 +869,7 @@
             if (live) live.textContent = m.has_content ? "Evidence loaded." : "No additional evidence locations found.";
             var badges = document.querySelector(".badges-slot");
             if (badges && m.traits_html) badges.outerHTML = m.traits_html;
+            {{if .Ribbon}}document.dispatchEvent(new Event("evidence-loaded"));{{end}}
         }).catch(function () {
             if (note) { note.className = "note"; note.textContent = "Additional evidence failed to load."; }
         });

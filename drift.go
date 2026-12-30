@@ -175,14 +175,11 @@ func (v *driftView) hasEvidence() bool {
 // loadDrift reads a baseline only on the Drift tab. The matching archive
 // members are fetched in one batch per release, under the evidence size cap.
 func loadDrift(ctx context.Context, current *storedResult) *driftView {
-	view := &driftView{
-		driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version,
-		Registry: current.Ecosystem, Filename: current.Filename,
-	}
 	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
 	defer cancel()
 	base, err := loadParentSample(ctx, current.Drift.Baseline)
 	if err != nil {
+		view := newDriftView(current)
 		if _, ok := errors.AsType[*pendingAnalysisError](err); ok {
 			view.Status = "Baseline analysis pending."
 		} else {
@@ -190,6 +187,18 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 		}
 		return view
 	}
+	return compareDrift(ctx, current, &base)
+}
+
+func newDriftView(current *storedResult) *driftView {
+	return &driftView{
+		driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version,
+		Registry: current.Ecosystem, Filename: current.Filename,
+	}
+}
+
+func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
+	view := newDriftView(current)
 	if base.Version != "" {
 		view.BaselineLabel = base.Version
 	} else if base.Filename != "" {
@@ -197,7 +206,7 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 	}
 	view.DifferentTraits = base.TraitsVersion != "" && current.TraitsVersion != "" && base.TraitsVersion != current.TraitsVersion
 	view.Release = driftRelease(base.Version, current.Version)
-	before, after := driftReportOf(&base), driftReportOf(current)
+	before, after := driftReportOf(base), driftReportOf(current)
 	baselineFiles, currentFiles := before.Files, after.Files
 	view.Incomplete = before.Omitted > 0 || after.Omitted > 0
 	if len(baselineFiles) == 0 || len(currentFiles) == 0 {
@@ -224,7 +233,7 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 		for _, side := range []struct {
 			result        *storedResult
 			old, deferred bool
-		}{{&base, true, baseDeferred}, {current, false, currentDeferred}} {
+		}{{base, true, baseDeferred}, {current, false, currentDeferred}} {
 			if !side.deferred {
 				continue
 			}
