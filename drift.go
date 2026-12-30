@@ -172,12 +172,22 @@ func (v *driftView) hasEvidence() bool {
 	return v.Status == "No changed files."
 }
 
+// Use the same cached parent and freshness checks as Evidence. Stepping
+// from one release to the next often makes the previous page the baseline.
+func comparisonSample(ctx context.Context, sha string) (storedResult, error) {
+	if cache == nil || verdictCache == nil {
+		return loadParentSample(ctx, sha)
+	}
+	_, res, err := lookupResult(ctx, sha, logger)
+	return res, err
+}
+
 // loadDrift reads a baseline only on the Drift tab. The matching archive
 // members are fetched in one batch per release, under the evidence size cap.
 func loadDrift(ctx context.Context, current *storedResult) *driftView {
 	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
 	defer cancel()
-	base, err := loadParentSample(ctx, current.Drift.Baseline)
+	base, err := comparisonSample(ctx, current.Drift.Baseline)
 	if err != nil {
 		view := newDriftView(current)
 		if _, ok := errors.AsType[*pendingAnalysisError](err); ok {

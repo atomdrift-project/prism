@@ -618,32 +618,7 @@
             <div class="head pending-shell">
                 <span class="pending-kicker" id="pending-phase">Upload received</span>
                 <div class="pending-title-row">
-                    {{with .Ribbon}}
-                <div class="pkg-title">
-                    <h1>{{.Name}} <small>{{.Ecosystem}}</small></h1>
-                    <nav class="steps" aria-label="Version navigation">
-                        {{with .Latest}}<a href="{{.}}">Latest →</a>{{else}}<span>Latest</span>{{end}}
-                        {{with .Prev}}<a class="step" href="{{.}}" rel="prev" aria-label="Previous release" aria-keyshortcuts="ArrowLeft">‹</a>{{else}}<span class="step" aria-disabled="true">‹</span>{{end}}
-                        {{with .Next}}<a class="step" href="{{.}}" rel="next" aria-label="Next release" aria-keyshortcuts="ArrowRight">›</a>{{else}}<span class="step" aria-disabled="true">›</span>{{end}}
-                    </nav>
-                </div>
-            </div>
-            <div class="pillbar">
-                <nav class="release-pills versions" aria-label="Releases, oldest to newest" data-rates="/file/{{$.SHA256}}/rates">
-                    {{range .Pills}}
-                    {{if .CompareURL}}
-                    <a class="wire {{.Direction}}" href="{{.CompareURL}}" title="{{.Description}} · Trait change unavailable" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
-                        <svg viewBox="0 -13 48 26" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
-                            <path stroke-dasharray="3 3" d="{{if .Direction}}M0 0C15 0 16 -13.5 29 -13.5C37 -13.5 40 -9 48 -9{{else}}M0 0H48{{end}}"{{if eq .Direction "fall"}} transform="scale(1 -1)"{{end}}/>
-                        </svg>
-                    </a>
-                    {{end}}
-                    <a class="pill{{if .Compared}} mate{{end}}" href="{{.URL}}" data-sha="{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} title="{{.Version}} · {{.Crit}}">{{template "crit" .Crit}}{{.Version}}</a>
-                    {{end}}
-                </nav>
-            </div>
-            <div class="head">
-                {{else}}<h1>{{.Headline}}</h1>{{end}}
+                    <h1>{{.Headline}}</h1>
                     <span class="pending-state" id="pending-state">In flight</span>
                 </div>
                 <div class="pending-meta">
@@ -720,7 +695,7 @@
                 </div>
             </div>
             <div class="pillbar">
-                <nav class="release-pills versions" aria-label="Releases, oldest to newest" data-rates="/file/{{$.SHA256}}/rates">
+                <nav class="release-pills versions" aria-label="Releases, oldest to newest" {{if .Rates}}data-estimates="{{.Rates}}"{{else}}data-rates="/file/{{$.SHA256}}/rates"{{end}}>
                     {{range .Pills}}
                     {{if .CompareURL}}
                     <a class="wire {{.Direction}}" href="{{.CompareURL}}" title="{{.Description}} · Trait change unavailable" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>

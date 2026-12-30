@@ -114,7 +114,7 @@ var (
 	feedDropdownCache  *fido.TieredCache[string, feedDropdowns]
 	reportCache        *fido.TieredCache[string, cachedReport]
 	parentArchiveCache *fido.TieredCache[string, cachedParents]
-	releasesCache      *fido.TieredCache[string, []packageRelease]
+	releasesCache      *fido.TieredCache[string, *releaseIndex]
 	ratesCache         *fido.TieredCache[string, []releaseRate]
 	siblingsCache      *fido.TieredCache[string, cachedSiblings]
 	driftTargetsCache  *fido.TieredCache[string, driftTargets]
@@ -832,6 +832,7 @@ type resultData struct {
 	// PURL (PURLBase+Version) when more than one exists, so the reader can
 	// switch between artifacts (e.g. sdist and wheel) without leaving the page.
 	ReleaseFiles       []releaseArtifact
+	SingleArtifact     bool
 	ReleaseFilesHidden int
 	ReleaseFilesURL    string
 	// DetectedBy lists the public references that cite this release. MoreSources
@@ -2483,7 +2484,7 @@ func main() {
 	claimsCache = openNullCache[[]hopper.Sighting]("claims cache")
 	// Share release history and behavioral estimates across adjacent pages.
 	// Keep them in memory so new analyses surface within verdictTTL.
-	releasesCache = openNullCache[[]packageRelease]("package releases")
+	releasesCache = openNullCache[*releaseIndex]("package releases")
 	ratesCache = openNullCache[[]releaseRate]("release rates")
 	siblingsCache = openNullCache[cachedSiblings]("purl-siblings cache")
 	driftTargetsCache = openNullCache[driftTargets]("drift targets cache")
@@ -6003,7 +6004,7 @@ func servePURL(w http.ResponseWriter, r *http.Request, coordinate string) {
 	if version != "" {
 		sha = soleSampleByPURL(r.Context(), base, version)
 	} else if r.URL.Query().Get("versions") != "all" {
-		if releases := packageReleases(r.Context(), base); len(releases) > 0 {
+		if releases := packageReleases(r.Context(), base, ""); len(releases) > 0 {
 			sha = releases[len(releases)-1].SHA256
 		}
 	}
@@ -6460,8 +6461,7 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 		"duration_ms", time.Since(requestStart).Milliseconds(),
 	)
 	prepStart := time.Now()
-	data := prepareResultData(res.Filename, sha, &res)
-	prepareRibbon(r, &res, &data)
+	data := prepareFileResult(r, sha, &res)
 	if data.Ribbon == nil && data.HasDrift {
 		if r.URL.Query().Get("tab") == "drift" {
 			view := loadDrift(ctx, &res)
@@ -6635,6 +6635,9 @@ func enrichFileFromHopper(
 	if res.PURLBase != "" && res.Version != "" {
 		if data.Ribbon == nil {
 			data.DriftTarget = lookupDriftTarget(ctx, sha, res.PURLBase, reqLogger)
+		}
+		if data.SingleArtifact {
+			return reportDur, parentsDur
 		}
 		siblings := lookupReleaseSiblings(ctx, res.PURLBase, res.Version, reqLogger)
 		data.ReleaseFiles, data.ReleaseFilesHidden, data.ReleaseFilesURL = selectReleaseFiles(

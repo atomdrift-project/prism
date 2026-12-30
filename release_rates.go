@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codeGROOVE-dev/fido"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/zstd"
 )
@@ -72,6 +73,66 @@ func (s *traitTotals) rate() float64 {
 	return min(1, s.change/total)
 }
 
+// Keep the server-selected IDs briefly between the HTML response and its
+// follow-up. A request landing on another process falls back to one small
+// indexed identity lookup. Never accept arbitrary pairs from the browser.
+var rateWindows = fido.New[string, []packageRelease](fido.Size(2048))
+
+// A sliding window usually introduces only one new pair. Retain the small
+// numeric result for each edge, never the reports. The existing whole-window
+// cache still coalesces simultaneous requests for the same cold ribbon.
+type ratePair struct{ from, to string }
+
+var pairRates = fido.New[ratePair, releaseRate](fido.Size(16384))
+
+func cachedRates(window []packageRelease) (rates []releaseRate, missing []int64) {
+	rates = make([]releaseRate, 0, len(window))
+	for i := 1; i < len(window); i++ {
+		a, b := window[i-1], window[i]
+		if rate, ok := pairRates.Get(ratePair{a.SHA256, b.SHA256}); ok {
+			rates = append(rates, rate)
+			continue
+		}
+		if len(missing) == 0 || missing[len(missing)-1] != a.ID {
+			missing = append(missing, a.ID)
+		}
+		missing = append(missing, b.ID)
+	}
+	return rates, missing
+}
+
+func prepareRates(sha string, window []packageRelease, at int) string {
+	rates, missing := cachedRates(window)
+	if len(missing) == 0 {
+		if encoded, err := json.Marshal(rates); err == nil {
+			return string(encoded)
+		}
+	}
+	if window[at].ID != 0 {
+		rateWindows.SetTTL(sha, window, time.Minute)
+	}
+	return ""
+}
+
+func rateWindow(ctx context.Context, pool *pgxpool.Pool, sha string) []packageRelease {
+	if window, ok := rateWindows.Get(sha); ok {
+		return window
+	}
+	digest, err := hex.DecodeString(sha)
+	if err != nil {
+		return nil
+	}
+	var base string
+	current := packageRelease{SHA256: sha}
+	err = pool.QueryRow(ctx, `SELECT s.id, n.name, s.version FROM samples s
+		JOIN names n ON n.id = s.name_id WHERE s.sha256 = $1`, digest).Scan(&current.ID, &base, &current.Version)
+	if err != nil || current.Version == "" || !strings.HasPrefix(base, "pkg:") {
+		return nil
+	}
+	window, _ := releaseWindow(packageReleases(ctx, base, current.Version), current)
+	return window
+}
+
 // Bound background work independently of requests for evidence. Only the
 // small set of rates is cached, never the reports or their source contexts.
 var rateSlots = make(chan struct{}, 2)
@@ -82,9 +143,8 @@ func handleReleaseRates(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	st := hopperStore.Load()
 	pool := hopperReadPool.Load()
-	if st == nil || pool == nil || ratesCache == nil || dbBreaker.allowBestEffort() != nil {
+	if pool == nil || ratesCache == nil || dbBreaker.allowBestEffort() != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -97,18 +157,8 @@ func handleReleaseRates(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	digest, err := hex.DecodeString(sha)
-	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	sample, err := st.Sample(ctx, digest)
-	if err != nil || !strings.HasPrefix(sample.Name, "pkg:") {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	window, at := releaseWindow(packageReleases(ctx, sample.Name), packageRelease{ID: sample.ID, Version: sample.Version, SHA256: sha})
-	if at < 0 {
+	window := rateWindow(ctx, pool, sha)
+	if len(window) < 2 {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -201,9 +251,9 @@ func changedMembers(a, b releasePaths) []changedIDs {
 
 // Fetch only changed reports, deduplicating across all six comparisons.
 func measureReleases(ctx context.Context, pool *pgxpool.Pool, window []packageRelease) ([]releaseRate, error) {
-	roots := make([]int64, len(window))
-	for i, r := range window {
-		roots[i] = r.ID
+	rates, roots := cachedRates(window)
+	if len(roots) == 0 {
+		return rates, nil
 	}
 	paths, rules, err := releaseIndexes(ctx, pool, roots)
 	if err != nil {
@@ -212,20 +262,23 @@ func measureReleases(ctx context.Context, pool *pgxpool.Pool, window []packageRe
 	edits := make([][]changedIDs, len(window))
 	wanted := map[int64]bool{}
 	for i := 1; i < len(window); i++ {
-		edits[i] = changedMembers(paths[roots[i-1]], paths[roots[i]])
+		a, b := window[i-1], window[i]
+		if slices.ContainsFunc(rates, func(r releaseRate) bool { return r.From == a.SHA256 && r.To == b.SHA256 }) {
+			continue
+		}
+		edits[i] = changedMembers(paths[a.ID], paths[b.ID])
 		for _, e := range edits[i] {
 			wanted[e.old], wanted[e.new] = true, true
 		}
 	}
 	delete(wanted, 0)
-	if len(wanted) > 1024 {
-		return []releaseRate{}, nil
+	if len(wanted) == 0 || len(wanted) > 1024 {
+		return rates, nil
 	}
 	traits, err := readTraits(ctx, pool, slices.Collect(maps.Keys(wanted)))
 	if err != nil {
 		return nil, err
 	}
-	rates := []releaseRate{}
 	for i, pairs := range edits {
 		if len(pairs) == 0 {
 			continue
@@ -242,7 +295,9 @@ func measureReleases(ctx context.Context, pool *pgxpool.Pool, window []packageRe
 		for _, e := range pairs {
 			totals.add(traits[e.old], traits[e.new])
 		}
-		rates = append(rates, releaseRate{a.SHA256, b.SHA256, totals.rate(), rules[a.ID] != rules[b.ID]})
+		rate := releaseRate{a.SHA256, b.SHA256, totals.rate(), rules[a.ID] != rules[b.ID]}
+		pairRates.SetTTL(ratePair{a.SHA256, b.SHA256}, rate, verdictTTL)
+		rates = append(rates, rate)
 	}
 	return rates, nil
 }

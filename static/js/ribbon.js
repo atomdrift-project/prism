@@ -43,12 +43,16 @@ function showRates(rates) {
   }
 }
 
-fetch(versions.dataset.rates)
-  .then((response) => (response.ok ? response.json() : []))
-  .then(showRates)
-  .catch(() => {
-    // The dashed connectors and their comparison links work without rates.
-  });
+if (versions.dataset.estimates) {
+  showRates(JSON.parse(versions.dataset.estimates));
+} else {
+  fetch(versions.dataset.rates, { priority: "low" })
+    .then((response) => (response.ok ? response.json() : []))
+    .then(showRates)
+    .catch(() => {
+      // The dashed connectors and their comparison links work without rates.
+    });
+}
 
 // Keep findings with no displayed context, and put the highest-ranked
 // findings that do have context first. Deferred archives replace both lists.

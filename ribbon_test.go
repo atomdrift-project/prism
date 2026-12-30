@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,5 +102,155 @@ func TestReleaseTraitChange(t *testing.T) {
 	sum.add([]rateTrait{{"old", 5, 1}}, []rateTrait{{"other", 5, 1}})
 	if sum.rate() != 1 {
 		t.Fatal("unbounded rate")
+	}
+}
+
+// orderedReleases is the original full-feed reference for parity tests.
+func orderedReleases(rows []store.FeedRow) []packageRelease {
+	byVersion := make(map[string]packageRelease)
+	for i := range rows {
+		if rows[i].Version != "" {
+			addRelease(byVersion, &rows[i])
+		}
+	}
+	releases := make([]packageRelease, 0, len(byVersion))
+	for _, r := range byVersion {
+		releases = append(releases, r)
+	}
+	slices.SortFunc(releases, func(a, b packageRelease) int { return versionOrder(a.Version, b.Version) })
+	return releases
+}
+
+// The threshold policy belongs to Hopper. Fail on a schema change rather
+// than silently giving the ribbon and the feed different verdicts.
+func TestRibbonClassMatchesHopper(t *testing.T) {
+	normalize := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	if !strings.Contains(normalize(store.Schema), normalize(strings.ReplaceAll(ribbonClassSQL, "v.", ""))) {
+		t.Fatal("compare the ribbon verdict expression with Hopper's default-class index")
+	}
+}
+
+func TestReleaseIndex(t *testing.T) {
+	for _, step := range []int{1, 2, 11} {
+		idx := releaseIndex{resolved: map[string]packageRelease{}}
+		var all []packageRelease
+		known := map[string]packageRelease{}
+		for i := 1; i <= 90; i++ {
+			version := fmt.Sprintf("v%d", i)
+			idx.versions = append(idx.versions, version)
+			if i%step == 0 && i < 90 {
+				r := packageRelease{ID: int64(i), Version: version, SHA256: hexDigest(version)}
+				all = append(all, r)
+				known[version] = r
+			}
+		}
+		// Include gaps at both ends, in the middle and at the latest release.
+		seen := map[string]bool{}
+		read := func(versions []string) (map[string]packageRelease, error) {
+			result := map[string]packageRelease{}
+			for _, v := range versions {
+				if seen[v] {
+					t.Fatalf("read %s twice", v)
+				}
+				seen[v] = true
+				if r, ok := known[v]; ok {
+					result[v] = r
+				}
+			}
+			return result, nil
+		}
+		middle := all[len(all)/2]
+		idx.nearby(middle.Version, read)
+		if step == 1 && len(seen) > 17 {
+			t.Fatalf("read %d candidates for a dense window", len(seen))
+		}
+		for _, current := range all {
+			got, at := releaseWindow(idx.nearby(current.Version, read), current)
+			want, pos := releaseWindow(all, current)
+			if at != pos || !slices.Equal(got, want) {
+				t.Fatalf("at %v, got %v, want %v", current, got, want)
+			}
+		}
+		if latest := idx.nearby("", read); len(latest) != 1 || latest[0] != all[len(all)-1] {
+			t.Fatalf("latest %v", latest)
+		}
+		if unscanned := idx.nearby("v90", read); len(unscanned) != 0 {
+			t.Fatalf("unscanned %v", unscanned)
+		}
+	}
+}
+
+func TestCachedRateNeighbors(t *testing.T) {
+	a := packageRelease{SHA256: hexDigest("first"), ID: 1}
+	b := packageRelease{SHA256: hexDigest("second"), ID: 2}
+	c := packageRelease{SHA256: hexDigest("third"), ID: 3}
+	window := []packageRelease{a, b, c}
+	key := ratePair{a.SHA256, b.SHA256}
+	t.Cleanup(func() {
+		pairRates.Delete(key)
+		pairRates.Delete(ratePair{b.SHA256, c.SHA256})
+		rateWindows.Delete(b.SHA256)
+	})
+	pairRates.Set(key, releaseRate{From: key.from, To: key.to, Rate: .25})
+	rates, ids := cachedRates(window)
+	if len(rates) != 1 || !slices.Equal(ids, []int64{2, 3}) {
+		t.Fatalf("re-read cached edge: %+v %v", rates, ids)
+	}
+	if prepareRates(b.SHA256, window, 1) != "" || !slices.Equal(rateWindow(t.Context(), nil, b.SHA256), window) {
+		t.Fatal("lost selected window before rates request")
+	}
+	pairRates.Set(ratePair{b.SHA256, c.SHA256}, releaseRate{From: b.SHA256, To: c.SHA256})
+	if prepareRates(b.SHA256, window, 1) == "" {
+		t.Fatal("warm ribbon still needs a rates request")
+	}
+}
+
+func TestReleaseQueryBudget(t *testing.T) {
+	writer := newTestStore(t)
+	const name = "pkg:npm/example"
+	previous := releasesCache
+	releasesCache = openNullCache[*releaseIndex]("release index test")
+	t.Cleanup(func() {
+		if err := releasesCache.Close(); err != nil {
+			t.Error(err)
+		}
+		releasesCache = previous
+	})
+	for i, version := range []string{"1.0", "1.1", "1.1", "1.2", "1.9", "1.10", "1.11"} {
+		key := fmt.Sprintf("artifact-%d", i)
+		if _, err := writer.Ingest(t.Context(), []store.Arrival{{Name: name, Version: version, SHA256: digest(key), Size: 4000, Path: key, Source: "forager", Feed: "npmjs.org"}}, store.QueueNew); err != nil {
+			t.Fatal(err)
+		}
+		if version == "1.11" {
+			continue
+		}
+		_, _, files, reports := evilResult()
+		files[0]["sha256"] = hexDigest(key)
+		fileResult(t, writer, files, reports)
+	}
+	ctx, queries := withQueryLog(t.Context())
+	latest := packageReleases(ctx, name, "")
+	if len(latest) != 1 || latest[0].Version != "1.10" {
+		t.Fatalf("latest %+v", latest)
+	}
+	if n, sql := queries.read(); n != 2 {
+		t.Fatalf("cold index used %d queries: %v", n, sql)
+	}
+	rows, err := hopperStore.Load().Feed(t.Context(), &store.FeedQuery{Name: name, TopLevel: true, Limit: store.MaxFeedLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := orderedReleases(rows)
+	if len(want) != 5 || !want[1].Multiple {
+		t.Fatalf("unexpected reference %v", want)
+	}
+	for _, r := range want {
+		got := packageReleases(ctx, name, r.Version)
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	if n, sql := queries.read(); n != 2 {
+		t.Fatalf("warm navigation ran additional queries: %v", sql)
 	}
 }
