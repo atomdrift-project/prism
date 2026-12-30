@@ -51,10 +51,13 @@
        as the verdict, so they render with it on every request and never enter
        the members cache, which outlives a change of verdict. */ -}}
 {{define "depbadges"}}{{if .FlaggedDeps}}<div class="badges" role="group" aria-label="Flagged dependencies">
-{{- range .FlaggedDeps}}{{if .Href}}<a class="badge {{.Crit}}" href="{{.Href}}" title="{{.Locator}}">{{template "depbadge" .}}</a>{{else}}<span class="badge {{.Crit}}" title="{{.Locator}}">{{template "depbadge" .}}</span>{{end}}{{end}}
+{{- range .FlaggedDeps}}{{if .PackageHref}}
+<div class="badge {{.Crit}}">{{template "depmark" .}}<span class="dep-pair"><a href="{{.PackageHref}}" title="All versions of {{.Label}}">{{.Label}}</a><a class="dep-pin" href="{{.Href}}" title="Recorded version · {{.Locator}}">{{.Pin}}</a><span>Dependency advisory</span></span></div>
+{{- else if .Href}}<a class="badge {{.Crit}}" href="{{.Href}}" title="{{.Locator}}">{{template "depbadge" .}}</a>{{else}}<span class="badge {{.Crit}}" title="{{.Locator}}">{{template "depbadge" .}}</span>{{end}}{{end}}
 {{- with .FlaggedDepsHidden}}<span class="badge">+{{.}} more</span>{{end -}}
 </div>{{end}}{{end}}
-{{define "depbadge"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>Depends on {{.Label}}{{end}}
+{{define "depmark"}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span class="sr-only">{{.Crit}}: </span>{{end}}
+{{define "depbadge"}}{{template "depmark" .}}{{if .Advisory}}Dependency advisory ·{{else}}Depends on{{end}} {{.Label}}{{end}}
 {{define "changeMark"}}<span class="change-mark{{if .}} {{.}}{{end}}">{{if .}}<span class="sr-only">{{.}} </span><span aria-hidden="true">{{if eq . "added"}}+{{else}}−{{end}}</span>{{end}}</span>{{end}}
 {{define "fileIDs"}}
                 <div class="ids" id="file-info">
@@ -197,9 +200,11 @@
             flex-direction: column;
         }
         a { color: inherit; text-decoration: none; }
-        .detail-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); }
-        .detail-tabs a { padding: 8px 2px; border-bottom: 2px solid transparent; color: var(--ink-soft); }
-        .detail-tabs a:hover, .detail-tabs a[aria-current] { color: var(--ink); border-color: var(--ink); }
+        .detail-tabs { display: flex; width: fit-content; padding: 3px; gap: 2px; border: 1px solid var(--rule); border-radius: 10px; background: var(--mist); }
+        .detail-tabs a { padding: 7px 18px; min-width: 84px; text-align: center; border-radius: 7px; font-weight: 600; color: var(--ink-mid); }
+        .detail-tabs a:hover { color: var(--ink); background: var(--paper); }
+        .detail-tabs a[aria-current] { background: var(--ink); color: var(--paper); }
+        .detail-tabs a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
         {{template "chromestyle" .}}
         .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; padding: 28px 24px 48px; max-width: var(--width); margin: 0 auto; }
         .rail { min-width: 0; align-self: start; display: flex; flex-direction: column; gap: 28px; }
@@ -308,7 +313,11 @@
         /* Findings are a ruled list, one to a line: nothing to hunt across. */
         .badges { display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
         .badge { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 500; color: var(--ink); }
-        a.badge:hover { color: var(--blue); }
+        a.badge, .badge a { color: var(--blue); overflow-wrap: anywhere; }
+        a.badge:hover, .badge a:hover { text-decoration: underline; text-underline-offset: 3px; }
+        .dep-pair { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+        .dep-pin { font: 500 12px/1.5 var(--mono); background: var(--notable-bg); padding: 1px 6px; border-radius: 5px; }
+        .dep-pair > span { font-size: 12px; font-weight: 400; color: var(--ink-soft); }
         .crit-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); flex: none; }
         .crit-dot.hostile { background: var(--hostile); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
         .crit-dot.suspicious { background: #facc15; box-shadow: inset 0 0 0 1px #ca8a04; }
@@ -746,7 +755,7 @@
                 {{if not .Ribbon}}{{template "fileIDs" .}}{{end}}
             </div>
             {{with .Ribbon}}
-            <nav class="versions" aria-label="Releases, oldest to newest" {{if .Rates}}data-estimates="{{.Rates}}"{{else}}data-rates="/file/{{$.SHA256}}/rates"{{end}}>
+            <nav class="versions" aria-label="Releases, oldest to newest" {{if .Rates}}data-estimates="{{.Rates}}"{{else}}data-rates="/file/{{or .Forward $.SHA256}}/rates"{{end}}>
                 {{range .Pills}}
                 {{if .CompareURL}}
                 <a class="wire{{if .Detailed}} detailed{{end}}" href="{{.CompareURL}}" title="{{.Description}}" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
@@ -759,8 +768,8 @@
             {{end}}
             {{if .HasDrift}}
             <nav class="detail-tabs" aria-label="Analysis views">
-                <a href="/{{.SHA256}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
-                <a href="/{{.SHA256}}?tab=drift"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
+                <a href="/{{.SHA256}}{{with .Ribbon}}{{with .Forward}}?to={{.}}{{end}}{{end}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
+                <a href="/{{.SHA256}}?tab=drift{{with .Ribbon}}{{with .Forward}}&amp;to={{.}}{{end}}{{end}}"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
             </nav>
             {{end}}
             {{if .Drift}}{{template "driftBody" .Drift}}{{else}}

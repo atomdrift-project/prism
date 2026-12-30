@@ -37,6 +37,7 @@ type releasePill struct {
 
 type releaseRibbon struct {
 	Name, Ecosystem, Latest, Prev, Next, All, Rates string
+	Forward                                         string // verified target when the open baseline lacks indexed neighbors
 	Pills                                           []releasePill
 }
 
@@ -283,6 +284,70 @@ func releaseWindow(releases []packageRelease, current packageRelease) (window []
 	return window, at - start
 }
 
+// Look up two analyzed files by digest when one arrived without a package
+// coordinate. The caller must verify the scanner recorded this comparison.
+func recordedPair(ctx context.Context, sha, baseline string) (pair []packageRelease, base string) {
+	pool := hopperReadPool.Load()
+	if pool == nil || !validSHA256(baseline) || !validSHA256(sha) || baseline == sha || dbBreaker.allowBestEffort() != nil {
+		return nil, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, releaseLookupTimeout)
+	defer cancel()
+	rows, err := pool.Query(ctx, `
+		SELECT s.id, s.version, coalesce(n.name, ''), s.label::text,
+			coalesce(s.label_source, ''), `+ribbonClassSQL+`::text
+		FROM samples s
+		LEFT JOIN names n ON n.id = s.name_id
+		JOIN scans sc ON sc.sample_id = s.id
+		JOIN verdicts v ON v.sample_id = s.id AND v.scanner_id = 1 AND v.class IS NOT NULL
+		WHERE s.sha256 IN (decode($1, 'hex'), decode($2, 'hex')) AND s.file_type IS DISTINCT FROM 'registry'
+		ORDER BY s.sha256 = decode($2, 'hex')`, baseline, sha)
+	if err != nil {
+		return nil, ""
+	}
+	defer rows.Close()
+	pair = []packageRelease{{SHA256: baseline}, {SHA256: sha}}
+	for i := range pair {
+		var row store.FeedRow
+		var name, source string
+		r := &pair[i]
+		if !rows.Next() || rows.Scan(&r.ID, &r.Version, &name, &row.Label, &source, &row.Class) != nil {
+			return nil, ""
+		}
+		if base != "" && name != "" && base != name {
+			return nil, ""
+		}
+		base = cmp.Or(base, name)
+		row.Reviewed = store.Served(row.Label, source)
+		r.Crit = verdictCrit(servedClass(&row), row.Label == hopper.ReviewDualUse)
+		r.Version = cmp.Or(r.Version, r.SHA256[:12])
+	}
+	if rows.Next() || rows.Err() != nil {
+		return nil, ""
+	}
+	if pair[0].Version == pair[1].Version {
+		pair[0].Version = pair[0].SHA256[:12]
+		pair[1].Version = pair[1].SHA256[:12]
+	}
+	return pair, base
+}
+
+// Preserve newer indexed releases when the open version is the first one
+// the index knows. Don't displace a normal indexed predecessor.
+func withRecordedPair(window, pair []packageRelease) []packageRelease {
+	if len(pair) != 2 {
+		return window
+	}
+	if len(window) < 2 {
+		return pair
+	}
+	if window[0].SHA256 != pair[1].SHA256 || versionOrder(pair[0].Version, window[0].Version) >= 0 ||
+		slices.ContainsFunc(window, func(r packageRelease) bool { return r.SHA256 == pair[0].SHA256 }) {
+		return window
+	}
+	return append(pair, window[1:min(len(window), ribbonSize-1)]...)
+}
+
 func releaseURL(sha string, drift bool) string {
 	if drift {
 		return "/" + sha + "?tab=drift"
@@ -415,14 +480,18 @@ func (bar *releaseRibbon) compare(ctx context.Context, res *storedResult, at int
 // Only copy package coordinates across the goroutine boundary.
 func prepareFileResult(r *http.Request, sha string, res *storedResult) resultData {
 	base, version := res.PURLBase, res.Version
-	if base == "" || version == "" || releasesCache == nil {
-		return prepareResultData(res.Filename, sha, res)
+	var ready chan []packageRelease
+	if base != "" && version != "" && releasesCache != nil {
+		ctx := r.Context()
+		ready = make(chan []packageRelease, 1)
+		go func() { ready <- packageReleases(ctx, base, version) }()
 	}
-	ctx := r.Context()
-	ready := make(chan []packageRelease, 1)
-	go func() { ready <- packageReleases(ctx, base, version) }()
 	data := prepareResultData(res.Filename, sha, res)
-	prepareRibbon(r, res, &data, <-ready)
+	var releases []packageRelease
+	if ready != nil {
+		releases = <-ready
+	}
+	prepareRibbon(r, res, &data, releases)
 	return data
 }
 
@@ -438,13 +507,58 @@ func prepareRibbon(r *http.Request, res *storedResult, data *resultData, release
 		}
 	}
 	window, at := releaseWindow(releases, current)
+	q := r.URL.Query()
+	drift := q.Get("tab") == "drift"
+	base := res.PURLBase
+	var forward string
+	var addedBaseline bool
+	if at <= 0 && res.Drift != nil {
+		pair, name := recordedPair(r.Context(), data.SHA256, res.Drift.Baseline)
+		window = withRecordedPair(window, pair)
+		if len(window) >= 2 && window[1].SHA256 == data.SHA256 {
+			if at < 0 {
+				releases = window
+			}
+			at, addedBaseline = 1, true
+			base = cmp.Or(base, name)
+		}
+	}
+	// Follow a fallback pill back to the baseline without allowing an
+	// arbitrary ?to= digest to become a comparison or inherit judgments.
+	if to := q.Get("to"); at < 0 && validSHA256(to) {
+		pair, name := recordedPair(r.Context(), to, data.SHA256)
+		if len(pair) == 2 && nextBaseline(r.Context(), pair[1].ID) == data.SHA256 {
+			window, releases, at, forward = pair, pair, 0, to
+			base = cmp.Or(base, name)
+		}
+	}
 	if at < 0 {
 		return
 	}
-	q := r.URL.Query()
-	drift := q.Get("tab") == "drift"
-	data.Ribbon = newRibbon(res.PURLBase, releases, window, at, drift)
-	data.Ribbon.Rates = prepareRates(data.SHA256, window, at)
+	window[at].Crit = data.RiskLevel
+	// The verified pair may supply a heading, never a provenance claim.
+	data.Ribbon = newRibbon(base, releases, window, at, drift)
+	if forward != "" {
+		data.Ribbon.Forward = forward
+		data.Ribbon.Latest = "" // a recorded successor need not be the latest release
+	}
+	if addedBaseline || forward != "" {
+		separator := "?"
+		if drift {
+			separator = "&"
+		}
+		data.Ribbon.Pills[0].URL += separator + "to=" + window[1].SHA256
+		if addedBaseline {
+			data.Ribbon.Prev = data.Ribbon.Pills[0].URL
+		}
+	}
+	if data.Ribbon.Name == "" {
+		data.Ribbon.Name = data.Headline
+		data.Ribbon.Ecosystem = res.Ecosystem
+	}
+	if forward == "" {
+		data.Ribbon.Rates = prepareRates(data.SHA256, window, at)
+	}
 	data.ShortProv = releaseProvenance(data, res)
 	data.HasDrift = true
 	if drift {

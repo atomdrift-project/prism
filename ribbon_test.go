@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +42,68 @@ func TestReleaseWindow(t *testing.T) {
 	}
 	if w, _ := releaseWindow(releases[:1], releases[0]); w != nil {
 		t.Fatal("unexpected single-release ribbon")
+	}
+}
+
+func TestRecordedRibbon(t *testing.T) {
+	w := newTestStore(t)
+	ctx := t.Context()
+	const name = "pkg:npm/cuoshuer-engine"
+	before, current := hexDigest("bare tarball"), hexDigest("captured")
+	for _, a := range []store.Arrival{
+		{SHA256: digest("bare tarball"), Version: "1.0.2", Path: "before.tgz"},
+		{SHA256: digest("captured"), Name: name, Version: "1.0.3", Path: "current.tgz"},
+		{SHA256: digest("pending"), Name: name, Version: "1.0.4", Path: "pending.tgz"},
+		{SHA256: digest("different"), Name: "pkg:npm/other", Version: "1.0.1", Path: "other.tgz"},
+	} {
+		a.Size = 4000
+		if _, err := w.Ingest(ctx, []store.Arrival{a}, store.QueueNew); err != nil {
+			t.Fatal(err)
+		}
+		if a.Version == "1.0.4" {
+			continue
+		}
+		_, _, files, reports := evilResult()
+		files[0]["sha256"] = fmt.Sprintf("%x", a.SHA256)
+		if a.Version == "1.0.3" {
+			files[0]["drift_heuristic"] = map[string]any{"base": before, "class": "benign"}
+		}
+		fileResult(t, w, files, reports)
+	}
+	for _, bad := range []string{current, hexDigest("pending"), hexDigest("different"), hexDigest("absent")} {
+		if pair, _ := recordedPair(ctx, current, bad); len(pair) != 0 {
+			t.Fatalf("invalid comparison: %+v", pair)
+		}
+	}
+	window := rateWindow(ctx, hopperReadPool.Load(), current)
+	if len(window) != 2 || window[0].SHA256 != before || window[1].SHA256 != current || window[0].ID == 0 {
+		t.Fatalf("cold rates lost the recorded pair: %+v", window)
+	}
+	for _, tab := range []string{"evidence", "drift"} {
+		res := storedResult{PURLBase: name, Version: "1.0.3", Drift: &driftRecord{Baseline: before}}
+		data := resultData{SHA256: current, RiskLevel: "hostile"}
+		prepareRibbon(httptest.NewRequest(http.MethodGet, "/?tab="+tab, http.NoBody), &res, &data, window[1:])
+		if data.Ribbon == nil || !data.HasDrift || !data.Ribbon.Pills[1].Active || data.Ribbon.Pills[0].Version != "1.0.2" {
+			t.Fatalf("missing %s navigation: %+v", tab, data.Ribbon)
+		}
+		if tab == "drift" && (data.Drift == nil || !data.Drift.InRibbon) {
+			t.Fatal("recorded comparison not selected")
+		}
+		old := resultData{SHA256: before, RiskLevel: "hostile"}
+		prepareRibbon(httptest.NewRequest(http.MethodGet, data.Ribbon.Prev, http.NoBody), &storedResult{Version: "1.0.2"}, &old, nil)
+		if old.Ribbon == nil || old.Ribbon.Name != "cuoshuer-engine" || old.Ribbon.Forward != current || !old.Ribbon.Pills[0].Active || old.Ribbon.Next == "" || old.Ribbon.Latest != "" {
+			t.Fatalf("no return path: %+v", old.Ribbon)
+		}
+	}
+	bad := resultData{SHA256: before}
+	prepareRibbon(httptest.NewRequest(http.MethodGet, "/?to="+hexDigest("different"), http.NoBody), &storedResult{}, &bad, nil)
+	if bad.HasDrift || bad.Ribbon != nil {
+		t.Fatal("trusted an unrelated target")
+	}
+	newer := packageRelease{Version: "1.0.4", SHA256: hexDigest("new")}
+	got := withRecordedPair([]packageRelease{window[1], newer}, window)
+	if len(got) != 3 || got[2] != newer {
+		t.Fatalf("lost newer release: %+v", got)
 	}
 }
 
@@ -103,12 +167,12 @@ func TestReleaseBehaviorChange(t *testing.T) {
 
 // Mirrors Cleave's new_behavior_families_exclude_the_whole_baseline.
 func TestReleaseBehaviorFamilies(t *testing.T) {
-	const http = "micro-behaviors/communications/http/"
+	const httpFamily = "micro-behaviors/communications/http/"
 	reports := map[int64][]rateTrait{
-		1: {{http + "download/client::existing", 3, 1}},
+		1: {{httpFamily + "download/client::existing", 3, 1}},
 		2: {
-			{http + "download/other-client::new-leaf", 3, 1},
-			{http + "upload/client::new-capability", 3, 1},
+			{httpFamily + "download/other-client::new-leaf", 3, 1},
+			{httpFamily + "upload/client::new-capability", 3, 1},
 			{"micro-behaviors/process/create/shell::weak-clue", 2, 1},
 			{"metadata/file/name::new-name", 3, 1},
 			{"third_party/example::hit", 5, 1},
@@ -117,7 +181,7 @@ func TestReleaseBehaviorFamilies(t *testing.T) {
 	}
 	before := packageBehaviors([]int64{1, 3}, reports)
 	after := packageBehaviors([]int64{1, 2, 3}, reports)
-	if rate, _ := behaviorChange(before, after); len(before) != 1 || len(after) != 2 || after[http+"download"].Crit != 3 || after[http+"upload"].Crit != 3 || rate != .5 {
+	if rate, _ := behaviorChange(before, after); len(before) != 1 || len(after) != 2 || after[httpFamily+"download"].Crit != 3 || after[httpFamily+"upload"].Crit != 3 || rate != .5 {
 		t.Fatalf("unexpected families: %v vs %v", before, after)
 	}
 	if packageBehaviors([]int64{1, 4}, reports) != nil {

@@ -24,11 +24,46 @@ type flaggedDep struct {
 	// tooltip. Attacker-authored, so it is never used for layout.
 	Locator string
 	SHA256  string
-	// Href is the dependency's own record, empty when its sha is missing or
-	// malformed — the chip then renders as a plain span.
-	Href  string
-	Crit  string // "hostile" / "suspicious"
-	critN int
+	// Href prefers fetched bytes, then the package coordinate. A paired
+	// advisory keeps a second link to the unversioned package.
+	Href        string
+	PackageHref string
+	Pin         string
+	Crit        string // "hostile" / "suspicious"
+	critN       int
+	Advisory    bool
+}
+
+// Only group advisory references without fetched bytes. A versionless
+// reference and a single version can share a row, but neither proves that
+// the declaration resolved to those bytes. Keep both links.
+type advisoryKey struct {
+	name string
+	crit int
+}
+
+func pairedAdvisories(raisers []hopper.LookupRaiser) map[advisoryKey]bool {
+	bare := make(map[advisoryKey]bool)
+	pins := make(map[advisoryKey]string)
+	for _, r := range raisers {
+		if r.Kind != "dependency" || r.Why != hopper.RaisedCorroborated || r.SHA256 != nil {
+			continue
+		}
+		key := advisoryKey{r.Name, classFromLevelAt(r.FiresAt, r.Cutoff)}
+		if r.Version == "" {
+			bare[key] = true
+		} else if pin, ok := pins[key]; !ok || pin == r.Version {
+			pins[key] = r.Version
+		} else {
+			pins[key] = "" // ambiguous
+		}
+	}
+	for key := range bare {
+		if pins[key] == "" {
+			delete(bare, key)
+		}
+	}
+	return bare
 }
 
 // flaggedDeps names the references hopper's lookup says raised the verdict
@@ -39,6 +74,7 @@ type flaggedDep struct {
 func flaggedDeps(raisers []hopper.LookupRaiser) (flagged []flaggedDep, dropped int) {
 	var deps []flaggedDep
 	seen := make(map[string]bool, len(raisers))
+	paired := pairedAdvisories(raisers)
 	for _, r := range raisers {
 		if r.Kind == "member" || r.Name == "" {
 			continue
@@ -48,13 +84,30 @@ func flaggedDeps(raisers []hopper.LookupRaiser) (flagged []flaggedDep, dropped i
 			continue
 		}
 		locator := r.Name
-		if r.Version != "" && strings.HasPrefix(locator, "pkg:") {
-			locator += "@" + r.Version
+		_, _, _, pkg := purlCoords(locator)
+		if pkg {
+			locator = purlWithVersion(r.Name, r.Version)
 		}
 		dep := flaggedDep{Locator: locator, Label: depLabel(locator), Crit: classificationName(crit), critN: crit}
+		dep.Advisory = pkg && r.Why == hopper.RaisedCorroborated && r.Kind == "dependency"
 		if r.SHA256 != nil && validSHA256(*r.SHA256) {
 			dep.SHA256 = *r.SHA256
 			dep.Href = "/" + dep.SHA256
+		} else if pkg && r.SHA256 == nil {
+			pair := dep.Advisory && paired[advisoryKey{r.Name, crit}]
+			switch {
+			case pair && r.Version == "":
+				continue
+			case r.Version == "":
+				dep.Href = allVersionsURL(r.Name)
+			default:
+				dep.Href = purlPageURL(r.Name, r.Version)
+				if pair {
+					dep.PackageHref = allVersionsURL(r.Name)
+					dep.Label = depLabel(r.Name)
+					dep.Pin = truncateRunes("v"+strings.TrimPrefix(r.Version, "v"), 36)
+				}
+			}
 		}
 		// The same payload reached twice (two manifests, one tarball) is one
 		// dependency, not two chips.

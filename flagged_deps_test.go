@@ -81,12 +81,48 @@ func TestFlaggedDepsReportsCappedRemainder(t *testing.T) {
 	}
 }
 
-// A dependency without a usable sha still names itself; it just has no record
-// to link to, so the chip must render as a span rather than a dead link.
-func TestFlaggedDepsWithoutSHAHasNoHref(t *testing.T) {
+func TestFlaggedDepsMalformedSHAHasNoHref(t *testing.T) {
 	deps, _ := flaggedDeps([]hopper.LookupRaiser{raiser("pkg:npm/zaboodle", "1.49", "not-a-sha", new(0))})
 	if len(deps) != 1 || deps[0].Href != "" || deps[0].SHA256 != "" {
 		t.Errorf("deps = %+v, want one chip with no link", deps)
+	}
+}
+
+func TestDependencyAdvisoryLinks(t *testing.T) {
+	const name = "pkg:npm/http"
+	bare := raiser(name, "", "", new(0))
+	bare.Why = hopper.RaisedCorroborated
+	pin := bare
+	pin.Version = "0.0.1-security"
+	for _, rs := range [][]hopper.LookupRaiser{{bare, pin}, {pin, bare, pin}} {
+		deps, more := flaggedDeps(rs)
+		if len(deps) != 1 || more != 0 || deps[0].SHA256 != "" {
+			t.Fatalf("wanted one advisory without fetched bytes, got %+v (+%d)", deps, more)
+		}
+		var out strings.Builder
+		err := resultTemplateForTest(t).ExecuteTemplate(&out, "depbadges", resultData{FlaggedDeps: deps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`href="/npm/http?versions=all"`, `href="/npm/http@0.0.1-security"`, "Dependency advisory", ">npm: http</a>", ">v0.0.1-security</a>"} {
+			if strings.Count(out.String(), want) != 1 {
+				t.Errorf("wanted %q once in %s", want, out.String())
+			}
+		}
+	}
+	if deps, _ := flaggedDeps([]hopper.LookupRaiser{bare}); len(deps) != 1 || deps[0].Href != "/npm/http?versions=all" {
+		t.Fatalf("unpinned advisory must open the index: %+v", deps)
+	}
+	other := pin
+	other.Version = "2.0.0"
+	fetched := pin
+	fetched.SHA256 = new(depSHAHostile)
+	detected := pin
+	detected.Why = hopper.RaisedDetected
+	for _, rs := range [][]hopper.LookupRaiser{{bare, pin, other}, {bare, fetched}, {bare, detected}} {
+		if deps, _ := flaggedDeps(rs); len(deps) != len(rs) {
+			t.Errorf("merged distinct references: %+v", deps)
+		}
 	}
 }
 
@@ -207,8 +243,8 @@ func TestFlaggedDepsNamesLookupRaisers(t *testing.T) {
 	if pe.Crit != "hostile" || pe.Href != "/"+sha || pe.Locator != "pkg:golang/github.com/saferwall/pe@v1.6.5" {
 		t.Errorf("pe chip = %+v", pe)
 	}
-	if al := got["golang: actionlint.kjanat.dev v1.17.0"]; al.Href != "" || al.Crit != "hostile" {
-		t.Errorf("actionlint chip = %+v, want hostile with no link (no sha)", al)
+	if al := got["golang: actionlint.kjanat.dev v1.17.0"]; al.Href != "/golang/actionlint.kjanat.dev@v1.17.0" || al.Crit != "hostile" {
+		t.Errorf("actionlint chip = %+v, want hostile with version link", al)
 	}
 	if u := got["x.y.z/x.exe"]; u.Locator != "https://x.y.z/dl/x.exe" || u.Crit != "hostile" {
 		t.Errorf("url chip = %+v, want the bare URL, hostile for a level-less raise", u)

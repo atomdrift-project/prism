@@ -303,6 +303,31 @@ func TestCatalogNotFoundAndPending(t *testing.T) {
 	}
 }
 
+// A release can be both a standalone scan and a member of an unrelated
+// archive. The latter should not make the package's dependency links go dead.
+func TestBundledReleaseByPURL(t *testing.T) {
+	w := newTestStore(t)
+	ctx := t.Context()
+	pkg, _ := evilPackage(t, w)
+	_, _, files, reports := evilResult()
+	files[0]["sha256"] = hexDigest("outer archive")
+	files[0]["contents"] = map[string]any{"children": []int{1}, "paths": []string{"nested.tgz"}}
+	files[1]["sha256"], files[1]["size"], files[1]["type"] = pkg, 4000, "npm"
+	fileResult(t, w, files, reports)
+	const name = "pkg:npm/evil"
+	if got := soleSampleByPURL(ctx, name, "1.0.0"); got != pkg {
+		t.Errorf("version resolved to %q, want %q", got, pkg)
+	}
+	q := feedQueryFor(&feedQueryArgs{purlBase: name})
+	rows, err := hopperStore.Load().Feed(ctx, &q)
+	if err != nil || len(rows) != 1 || hex.EncodeToString(rows[0].SHA256) != pkg {
+		t.Errorf("package index got %+v, %v", rows, err)
+	}
+	if !feedQueryFor(&feedQueryArgs{}).TopLevel {
+		t.Error("unfiltered feed must still omit archive members")
+	}
+}
+
 func TestCatalogFeed(t *testing.T) {
 	w := newTestStore(t)
 	pkg, _ := evilPackage(t, w)

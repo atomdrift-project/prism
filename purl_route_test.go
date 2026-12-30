@@ -45,6 +45,7 @@ func TestPURLIndexURL(t *testing.T) {
 		{"pkg:npm/lodash", "/npm/lodash"},
 		{"pkg:npm/@scope/pkg", "/npm/@scope/pkg"},
 		{"pkg:npm/%40scope/pkg", "/npm/@scope/pkg"},
+		{"pkg:npm/%2e%2e/other", "/?purl=pkg%3Anpm%2F%252e%252e%2Fother"},
 		{"pkg:golang/github.com/user/repo", "/golang/github.com/user/repo"},
 		{
 			"pkg:vscode-extension/pub/name?repository_url=https://open-vsx.org",

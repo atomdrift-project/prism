@@ -170,12 +170,23 @@ func rateWindow(ctx context.Context, pool *pgxpool.Pool, sha string) []packageRe
 	}
 	var base string
 	current := packageRelease{SHA256: sha}
-	err = pool.QueryRow(ctx, `SELECT s.id, n.name, s.version FROM samples s
-		JOIN names n ON n.id = s.name_id WHERE s.sha256 = $1`, digest).Scan(&current.ID, &base, &current.Version)
-	if err != nil || current.Version == "" || !strings.HasPrefix(base, "pkg:") {
+	err = pool.QueryRow(ctx, `SELECT s.id, coalesce(n.name, ''), s.version FROM samples s
+		LEFT JOIN names n ON n.id = s.name_id WHERE s.sha256 = $1`, digest).Scan(&current.ID, &base, &current.Version)
+	if err != nil {
 		return nil
 	}
-	window, _ := releaseWindow(packageReleases(ctx, base, current.Version), current)
+	var window []packageRelease
+	if current.Version != "" && strings.HasPrefix(base, "pkg:") {
+		var at int
+		window, at = releaseWindow(packageReleases(ctx, base, current.Version), current)
+		if at > 0 {
+			return window
+		}
+	}
+	if baseline := nextBaseline(ctx, current.ID); baseline != "" {
+		pair, _ := recordedPair(ctx, sha, baseline)
+		return withRecordedPair(window, pair)
+	}
 	return window
 }
 

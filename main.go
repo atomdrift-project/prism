@@ -3607,10 +3607,9 @@ func feedQueryFor(args *feedQueryArgs) store.FeedQuery {
 		ClaimName:   args.claimName,
 		ClaimSigner: args.claimSigner,
 		Shape:       args.shape,
-		// A claim filter searches the whole containment tree: the exe that
-		// carries a signer's claim lives inside its installers, never at the
-		// top level. Every other view keeps the top-level restriction.
-		TopLevel: args.claimName == "" && args.claimSigner == "",
+		// Claims and explicit package coordinates also find nested files.
+		// An independently scanned release can itself be bundled elsewhere.
+		TopLevel: args.claimName == "" && args.claimSigner == "" && args.purlBase == "",
 		// Cited is hopper's samples.cited: at least one external threat feed,
 		// scanner, blog, or advisory names this file's sha256 or release (the
 		// sightings ledger).
@@ -5216,7 +5215,11 @@ func purlIndexURL(base string) string {
 	if !ok {
 		return ""
 	}
-	if strings.ContainsAny(rest, "?#") {
+	// Manifest coordinates can contain escaped path segments. Keep them in
+	// the query if a browser could normalize the link out of the package.
+	decoded, err := url.PathUnescape(rest)
+	if err != nil || strings.ContainsAny(rest, "?#") || strings.ContainsAny(decoded, "\\\r\n\t") ||
+		strings.Contains("/"+decoded+"/", "/../") || strings.Contains("/"+decoded+"/", "/./") {
 		return "/?purl=" + url.QueryEscape(base)
 	}
 	path := purlDisplayString(base)
@@ -6022,7 +6025,7 @@ func servePURL(w http.ResponseWriter, r *http.Request, coordinate string) {
 	renderFeed(w, r, feedScope{purl: canonical})
 }
 
-// soleSampleByPURL returns the sha256 of the one judged top-level file
+// soleSampleByPURL returns the sha256 of the one judged file
 // filed under the canonical purl base (and version, when set), or "" when the
 // coordinate matches zero or several — ambiguity the purl-filtered feed
 // resolves better than a guess. The query is an indexed exact match on the
@@ -6040,7 +6043,7 @@ func soleSampleByPURL(ctx context.Context, base, version string) string {
 	ctx, cancel := context.WithTimeout(ctx, hopperQueryTimeout)
 	defer cancel()
 	start := time.Now()
-	samples, err := st.Feed(ctx, &store.FeedQuery{Name: store.NameOf(base), Version: version, TopLevel: true, Limit: 2})
+	samples, err := st.Feed(ctx, &store.FeedQuery{Name: store.NameOf(base), Version: version, Limit: 2})
 	if err != nil {
 		dbFailed(err)
 		recordDep(ctx, "hopper-db", "purl", "error", start)
