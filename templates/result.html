@@ -16,16 +16,17 @@
 {{end}}
 {{end}}
 {{define "regionBlocks"}}
+    {{$fileChange := .FileChange}}
     {{range .Blocks}}
     {{$hex := .Hex}}
-    <div class="code {{if .Hex}}hex{{else}}chroma{{end}}{{if .Diff}} diff{{end}}"{{if .Diff}} role="group" aria-label="Recorded context diff"{{end}}>
+    <div class="code {{if .Hex}}hex{{else}}chroma{{end}}{{if .Diff}} diff{{else if $fileChange}} file-change {{$fileChange}}{{end}}"{{if .Diff}} role="group" aria-label="Recorded context diff"{{else if $fileChange}} role="group" aria-label="Recorded context from {{if eq $fileChange "added"}}an added{{else}}a removed{{end}} file"{{end}}>
         {{range .Rows}}
         {{if .Gap}}
         <div class="line gap"><span class="ln">⋯</span><span class="src">{{.Gap}} {{if $hex}}more {{if eq .Gap 1}}row{{else}}rows{{end}}{{else}}{{if eq .Gap 1}}line{{else}}lines{{end}}{{end}}</span></div>
         {{else}}
         <div class="line{{with .Drift}}{{if .Kind}} hit {{.Kind}}{{end}}{{else}}{{if .Crit}}{{if .Cont}} cont cont-{{.Crit}}{{else}} hit hit-{{.Crit}}{{end}}{{end}}{{end}}"{{if .Annos}} title="{{range $i, $a := .Annos}}{{if $i}} · {{end}}{{$a.Desc}}{{end}}"{{end}}>
             {{if and .Drift (not $hex)}}<span class="ln">{{with .Drift.OldLine}}<span class="sr-only">Old line </span>{{.}}{{end}}</span><span class="ln">{{with .Drift.NewLine}}<span class="sr-only">New line </span>{{.}}{{end}}</span>{{else}}<span class="ln">{{.Loc}}</span>{{end}}
-            {{with .Drift}}{{template "changeMark" .Kind}}{{end}}
+            {{if .Drift}}{{template "changeMark" .Drift.Kind}}{{else if $fileChange}}{{template "changeMark" $fileChange}}{{end}}
             {{if $hex}}<span class="src">{{range .Segs}}<span class="cell">{{.Text}}</span>{{end}}</span><span class="ascii">{{range .ASCII}}{{.Text}}{{end}}</span>{{else}}<span class="src">{{if .Lead}}<span class="clip">… </span>{{end}}{{range .Segs}}{{if .Class}}<span class="{{.Class}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{if .Trail}}<span class="clip"> …</span>{{end}}</span>{{end}}{{template "anno" .}}
         </div>
         {{end}}
@@ -93,6 +94,7 @@
         {{if and (not .InRibbon) .BaselineLabel}}
         <p><a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>{{with .CurrentLabel}} → {{.}}{{end}}</p>
         {{end}}
+        {{with .ArtifactTransition}}<p class="drift-limits">{{.}}</p>{{end}}
         {{if .LLM.Class}}<div><b>LLM</b><span>{{template "driftOpinion" .LLM}}</span></div>{{end}}
         {{if .ML.Class}}<div><b>ML</b><span>{{template "driftOpinion" .ML}}</span></div>{{end}}
         {{with .Status}}<p class="note">{{.}}</p>{{end}}
@@ -104,14 +106,13 @@
             <h3 class="region-title"><a href="#{{$file.Anchor}}">{{$file.Path}}</a></h3>
             <span class="region-loc" title="{{.Range}}">{{if $file.Excerpt}}<span class="sr-only">Edits shown </span>{{template "driftCounts" $file}}{{else}}{{.Range}}{{end}}</span>
         </header>
-        {{if .Title}}<div class="added-finding"><strong class="{{.Crit}}">{{.Crit}}</strong> {{.Title}}</div>{{end}}
+        {{with .DriftFindings}}
+        <ul class="drift-findings" role="list" aria-label="Findings in this excerpt">
+            {{range .}}<li>{{template "changeMark" .Kind}}<div><strong class="{{.Crit}}">{{.Crit}}</strong> {{.Desc}}{{if ne .Desc .ID}}<code>{{.ID}}</code>{{end}}</div></li>{{end}}
+        </ul>
+        {{end}}
         {{template "regionBlocks" .}}
         {{with $file.Excerpt}}<small class="drift-limits">{{.}}</small>{{end}}
-        {{with .Changes}}
-        <div class="drift-traits">
-            {{range .}}<div>{{template "changeMark" .Kind}}<strong class="{{.Crit}}">{{.Crit}}</strong><span>{{.Desc}}{{if ne .Desc .ID}}<code>{{.ID}}</code>{{end}}</span></div>{{end}}
-        </div>
-        {{end}}
     </section>
     {{end}}{{end}}
     {{with .FileGroups}}
@@ -205,7 +206,7 @@
             min-height: 100vh;
             background: var(--paper);
             color: var(--ink);
-            font-family: "Inter", system-ui, -apple-system, sans-serif;
+            font-family: var(--sans);
             font-size: 14px;
             line-height: 1.5;
             -webkit-font-smoothing: antialiased;
@@ -227,13 +228,13 @@
         .rail { min-width: 0; align-self: start; display: flex; flex-direction: column; gap: 28px; }
         .rail-block { display: flex; flex-direction: column; }
         /* Rail headings are the section headings of every other page, a size down. */
-        .rail-title { margin: 0; padding-bottom: 7px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 16px; font-weight: 700; letter-spacing: -0.1px; color: var(--ink); }
+        .rail-title { margin: 0; padding-bottom: 7px; border-bottom: 1px solid var(--ink); font: 600 15px/1.35 var(--sans); color: var(--ink); }
         .compound { display: flex; flex-direction: column; gap: 8px; }
         .compound .malecule { width: 100%; height: auto; display: block; }
         .compound-formula { display: flex; flex-direction: column; gap: 3px; }
         .compound > a { font-size: 12.5px; font-weight: 500; color: var(--blue); }
         .compound > a:hover { text-decoration: underline; text-underline-offset: 2px; }
-        .compound-formula .k { font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink-light); }
+        .compound-formula .k { font: 600 12px/1.4 var(--sans); color: var(--ink-soft); }
         .formula { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--ink); word-break: break-all; }
         .prov a.v:hover, .prov a.whole:hover, .parents a:hover, .id-line a.v:hover, .note a:hover { text-decoration: underline; text-underline-offset: 2px; }
         .prov { display: flex; flex-direction: column; }
@@ -256,7 +257,7 @@
         .scan-credit { grid-column: 2; grid-row: 1; text-align: right; margin: 5px 0 0; font-size: 12px; color: var(--ink-light); }
         .shell:has(.scan-credit) { grid-template-rows: auto 1fr; row-gap: 18px; }
         .shell:has(.scan-credit) main { grid-row: 1 / 3; }
-        .rail-title small { float: right; font: 400 12px/2 Inter, sans-serif; color: var(--ink-light); }
+        .rail-title small { float: right; font: 400 12px/1.7 var(--sans); color: var(--ink-soft); }
         .badges-slot:not(:has(.badges)) { display: none; }
         @media (min-width: 961px) { .rail .ids:not(:has(.references, .id-line:not(.formula))) { display: none; } }
         .rail .prov .v { white-space: normal; overflow-wrap: anywhere; }
@@ -264,7 +265,7 @@
         .rail .prov a.mono { text-align: left; }
         .identity { display: grid; gap: 6px; overflow-wrap: anywhere; }
         .identity > * { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: baseline; max-width: none; }
-        .identity .source { color: var(--ink-light); font: 500 11.5px/1.5 Inter, sans-serif; }
+        .identity .source { color: var(--ink-soft); font: 500 12px/1.5 var(--sans); }
         .digest > div { display: flex; align-items: center; gap: 6px; position: relative; min-width: 0; }
         .digest .v { font: 12px/1.5 var(--mono); word-break: break-all; user-select: all; }
         .copy-sha { border: 0; padding: 5px; line-height: 0; cursor: pointer; color: var(--ink-light); background: none; }
@@ -272,14 +273,14 @@
         .digest [role=status] { position: absolute; right: 0; bottom: 100%; background: var(--paper); font-size: 12px; }
         .scan-credit a { text-decoration: underline; text-underline-offset: 2px; }
         .scan-credit a:hover { color: var(--ink); }
-        .verdict { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--display); font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; color: #fff; background: var(--ink-light); cursor: default; }
+        .verdict { display: inline-flex; align-items: baseline; gap: 6px; font: 600 12px/1.5 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; color: #fff; background: var(--ink-light); cursor: default; }
         .verdict sup { font-size: 10px; opacity: 0.9; }
         .verdict.hostile { background: var(--hostile); }
         .verdict.suspicious { background: var(--suspicious); }
         .verdict.benign { background: var(--benign); }
         .verdict.dual-use { background: var(--dual-use); }
         .judges { position: relative; display: inline-flex; gap: 3px; }
-        .judge { display: grid; place-items: center; width: 27px; height: 24px; border-radius: 4px; background: var(--mist); color: var(--ink-light); font: 700 12.5px var(--display); cursor: help; }
+        .judge { display: grid; place-items: center; width: 27px; height: 24px; border-radius: 4px; background: var(--mist); color: var(--ink-light); font: 600 12px/1.5 var(--sans); cursor: help; }
         .judge:nth-child(4), .judge:last-child { margin-left: 4px; }
         .judge.hostile { background: var(--hostile-bg); color: var(--hostile); }
         .judge.suspicious { background: var(--suspicious-bg); color: var(--suspicious); }
@@ -291,7 +292,7 @@
         .judge::after {
             position: absolute; z-index: 10; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
             width: max-content; max-width: calc(100% + 28px); padding: 6px 9px; border-radius: 5px; pointer-events: none;
-            background: var(--ink); color: white; font: 500 12px/1.4 "Inter", sans-serif; text-align: center; overflow-wrap: anywhere;
+            background: var(--ink); color: white; font: 500 12px/1.4 var(--sans); text-align: center; overflow-wrap: anywhere;
         }
         /* Download is what a reader comes for, so it stays out; the menu beside
            it holds the rest. It is a disclosure, so it opens without a script. */
@@ -325,7 +326,7 @@
         .dialog-btn { background: var(--paper); color: var(--ink); border: 1px solid var(--field); }
         .dialog-btn:hover { border-color: var(--blue); color: var(--blue); }
         .dialog-btn.is-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-        h1 { margin: 0; font-family: var(--display); font-size: 34px; font-weight: 700; letter-spacing: -0.7px; line-height: 1.1; color: var(--ink); word-break: break-word; }
+        h1 { margin: 0; font: 700 clamp(24px, 4vw, 34px)/1.15 var(--display); letter-spacing: -0.02em; color: var(--ink); overflow-wrap: anywhere; }
         .summary { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ink-mid); max-width: 72ch; }
         /* Findings are a ruled list, one to a line: nothing to hunt across. */
         .badges { display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
@@ -354,12 +355,9 @@
         .release-pills .pill[aria-current] { border-color: var(--toxic-muted); background: var(--toxic-dim); color: var(--ink); font-weight: 600; }
         .release-pills .pill[aria-current]:hover { border-color: var(--toxic-muted); color: var(--ink); }
         {{if .Ribbon}}
-        .pkg-title, .steps { display: flex; align-items: center; gap: 12px; }
+        .pkg-title { display: flex; align-items: center; gap: 12px; }
         .pkg-title h1 { min-width: 0; overflow-wrap: anywhere; }
         .pkg-title small { font: 13px var(--mono); color: var(--ink-light); letter-spacing: 0; vertical-align: middle; }
-        .steps { margin-left: auto; white-space: nowrap; font-size: 13px; gap: 14px; flex-wrap: wrap; justify-content: end; color: var(--ink-soft); }
-        .steps a { color: var(--blue); }
-        .steps a:hover { text-decoration: underline; }
         .versions {
             --span: 114px; --short: 18px; --space: 5px; --pad: 10px;
             display: flex; align-items: center; gap: var(--space); white-space: nowrap;
@@ -379,7 +377,7 @@
         .wire {
             --line: #abb2bd; --stroke: 1px; flex: none; width: var(--short); height: 54px; position: relative;
             display: flex; align-items: center; justify-content: center; color: var(--ink-light);
-            font: 400 11.5px/1.3 Inter, sans-serif; font-variant-numeric: tabular-nums;
+            font: 400 11.5px/1.3 var(--sans); font-variant-numeric: tabular-nums;
         }
         .wire.detailed { width: var(--span); }
         .wire[aria-current] { --line: #778294; }
@@ -448,14 +446,14 @@
         .crit.hostile { background: var(--hostile); }
         .first-badge:not(.is-exclusive) { height: 24px; padding: 0 8px; font-size: 12px; }
         .note a { color: var(--blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-        h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); }
+        h2 { margin: 12px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--ink); font: 600 18px/1.3 var(--sans); color: var(--ink); }
         .evidence { display: flex; flex-direction: column; gap: 20px; }
         .region { position: relative; display: flex; flex-direction: column; gap: 8px; padding-left: 18px; }
         .region::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--rule); transition: background 0.15s; }
         .region:hover::before { background: var(--toxic-muted); }
         .id-line.formula { display: none; }
         .region-head { display: flex; align-items: baseline; gap: 10px; }
-        .region-title { margin: 0; font-family: var(--display); font-size: 15px; font-weight: 700; color: var(--ink); }
+        .region-title { margin: 0; font: 600 15px/1.4 var(--sans); color: var(--ink); }
         .region-loc { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--ink-light); white-space: nowrap; }
         .region-loc a:hover { color: var(--blue); }
         .code { border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; padding: 6px 0; background: var(--paper); font-family: var(--mono); font-size: 12.5px; }
@@ -474,24 +472,21 @@
         .line.cont-suspicious { box-shadow: inset 3px 0 0 var(--suspicious-bg); }
         .line.cont-hostile { box-shadow: inset 3px 0 0 var(--hostile-bg); }
         .clip { color: var(--ink-soft); }
-        .line.gap .src, .line.gap .ln { color: var(--ink-soft); font-family: "Inter", system-ui, sans-serif; font-size: 11.5px; }
+        .line.gap .src, .line.gap .ln { color: var(--ink-soft); font-family: var(--sans); font-size: 11.5px; }
         .line.gap { background: var(--mist); }
         .hex .line { grid-template-columns: 80px minmax(0, 1fr) 140px; }
         .hex .cell { display: inline-block; width: 2ch; margin-right: 0.5ch; }
         .hex .ascii { color: var(--ink-light); white-space: pre; }
         .note { margin: 0; font-size: 13px; color: var(--ink-mid); }
-        {{if .Drift}}
         .drift-view { overflow-wrap: anywhere; min-width: 0; }
         .drift-view section { scroll-margin-top: 16px; }
-        .drift-title { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 0; font-size: 18px; }
-        .drift-title small, .drift-files small { margin-left: auto; color: var(--ink-soft); font: 400 13px/1.5 Inter, sans-serif; letter-spacing: normal; font-variant-numeric: tabular-nums; }
+        .drift-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 2px 0 0; }
+        .drift-title small, .drift-files small { margin-left: auto; color: var(--ink-soft); font: 400 12px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
         .drift-title small { text-align: right; }
-        #drift-heading { flex-wrap: wrap; border: none; font: 600 15px/1.5 Inter, sans-serif; }
-        .drift-view .region-title a { font: 600 13px/1.5 var(--mono); color: var(--ink); }
+        #drift-heading { border: none; padding-bottom: 0; }
+        .drift-view .region-title a { color: inherit; }
         .drift-view .region-loc span { color: var(--change); }
         .drift-files .Added { color: var(--benign); }
-        .added-finding { font-size: 13px; }
-        .added-finding strong { margin-right: 6px; }
         .drift-files .Removed { color: var(--hostile); }
         .drift-summary > div { display: grid; grid-template-columns: 92px 1fr; margin-top: 6px; color: var(--ink-mid); }
         .drift-summary b { font-weight: 500; color: var(--ink-soft); }
@@ -506,11 +501,13 @@
         .drift-view a { color: var(--blue); }
         .drift-view a:hover { text-decoration: underline; }
         .drift-view .region:target::before { background: var(--toxic-muted); }
-        .drift-view .region-loc { color: var(--ink-soft); }
+        .drift-view .region-loc { color: var(--ink-soft); font: 400 12px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
         .drift-view .line:not(.gap) .src { white-space: pre-wrap; overflow-wrap: anywhere; }
         .drift-view .hex .line .src { white-space: pre; }
-        .drift-traits > div { display: grid; align-items: start; grid-template-columns: 18px 80px 1fr; gap: 8px; padding: 4px 0; font-size: 13px; }
-        .drift-traits code { display: block; color: var(--ink-soft); font: 11.5px/1.5 var(--mono); }
+        .drift-findings { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+        .drift-findings li { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 8px; font: 400 14px/1.5 var(--sans); }
+        .drift-findings strong { margin-right: 4px; }
+        .drift-findings code { display: block; margin-top: 1px; color: var(--ink-soft); font: 12px/1.5 var(--mono); }
         .drift-path, .drift-symbol code { font: 12.5px/1.55 var(--mono); }
         .drift-files > div, .drift-symbol { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule-soft); }
         .drift-files small { flex: none; }
@@ -532,24 +529,22 @@
         @media (max-width: 600px) {
             .drift-title { font-size: 16px; }
             .drift-summary > div { grid-template-columns: 76px 1fr; font-size: 13px; }
-            .drift-view .region-title { font-size: 14px; }
-            .drift-traits > div { grid-template-columns: 18px 1fr; gap: 3px 8px; }
-            .drift-traits > div > span:last-child { grid-column: 2; }
             #drift-metrics :is(th, td) { padding: 7px 2px; font-size: 12px; }
             #drift-metrics tr > :first-child { width: 34%; }
         }
-        {{end}}
-        .change-mark { flex: none; width: 18px; text-align: center; font: bold 14px/18px var(--mono); user-select: none; }
-        .added { --change: var(--benign); --wash: #eaf8ee; }
-        .removed { --change: var(--hostile); --wash: var(--hostile-bg); }
-        .change-mark.added, .change-mark.removed { color: var(--change); border-radius: 3px; background: var(--wash); }
+        .change-mark { flex: none; width: 18px; text-align: center; font: 700 15px/18px var(--mono); user-select: none; }
+        .added { --change: #116329; --wash: #e8f6ed; }
+        .removed { --change: #a21837; --wash: #fcecef; }
+        .change-mark.added, .change-mark.removed { color: var(--change); }
         .diff .line { display: grid; grid-template-columns: 5ch 5ch 18px minmax(0, 1fr); gap: 8px; }
         .diff .ln { margin: 0; padding: 0; overflow-wrap: normal; }
-        .diff.hex .line { grid-template-columns: 80px 18px minmax(41ch, 1fr) 17ch; min-width: calc(58ch + 146px); }
+        .file-change .line { grid-template-columns: 5ch 18px minmax(0, 1fr); gap: 8px; }
+        :is(.diff, .file-change).hex .line { grid-template-columns: 80px 18px minmax(41ch, 1fr) 17ch; min-width: calc(58ch + 146px); }
         .diff .line.hit { background: var(--wash); box-shadow: inset 3px 0 var(--change); }
-        .diff .gap .src { grid-column: 2 / -1; }
-        .diff.hex .line .src { white-space: pre; }
-        .diff.hex { overflow-x: auto; }
+        .file-change .line:not(.gap, .hit) { background: var(--wash); }
+        .file-change .line:not(.gap) .src { color: var(--ink); }
+        :is(.diff, .file-change) .gap .src { grid-column: 2 / -1; }
+        :is(.diff, .file-change).hex { overflow-x: auto; }
         /* Single-key shortcuts must be switchable off (WCAG 2.1.4); the switch
            is out of sight until a keyboard reaches it, like the skip link. */
         .kbd-note { position: fixed; left: 8px; bottom: 8px; z-index: 100; max-width: min(520px, calc(100vw - 16px)); margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-size: 13px; transform: translateY(150%); }
@@ -623,13 +618,11 @@
             .scan-credit { order: -1; margin: 0 0 -10px; font-size: 11px; }
             .identity > * { grid-template-columns: 56px minmax(0,1fr); }
             .digest .v { font-size: 11px; }
-            .steps { gap: 4px 10px; font-size: 12px; }
             .rail .ids:not(:has(.id-line)) { display: none; }
             /* No drawing on a phone: the formula reads as text under the URL.
                Download and rescan stay, since a zoomed desktop lands here too. */
             .compound { display: none; }
             .id-line.formula { display: flex; }
-            h1 { font-size: 22px; }
             .summary { font-size: 15px; }
             .ids { gap: 8px; padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
             .id-line { flex-direction: column; gap: 2px; }
@@ -647,9 +640,12 @@
             .hex .line { grid-template-columns: 60px minmax(0, 1fr); }
             .hex .ascii { display: none; }
             .diff .line { grid-template-columns: 4ch 4ch 18px minmax(0, 1fr); gap: 6px; }
-            .diff.hex .line { grid-template-columns: 64px 18px minmax(41ch, 1fr); min-width: calc(41ch + 110px); }
+            .file-change .line { grid-template-columns: 4ch 18px minmax(0, 1fr); gap: 6px; }
+            :is(.diff, .file-change).hex .line { grid-template-columns: 64px 18px minmax(41ch, 1fr); min-width: calc(41ch + 110px); }
         }
         @media (max-width: 500px) {
+            .drift-view .region-title { flex-basis: 100%; }
+            .drift-view .region-loc { margin-left: 0; white-space: normal; }
             .meta:has(.actions) .judges { order: 1; flex-basis: 100%; }
             .judge { width: 34px; height: 30px; }
             /* Use the rest of the row for the tapped judge's description. */
@@ -659,9 +655,9 @@
             }
         }
         @media (max-width: 465px) {
-            .diff.hex .line { grid-template-columns: 64px 18px minmax(0, 1fr); min-width: 0; gap: 4px; }
-            .diff.hex .line .src { display: grid; grid-template-columns: repeat(8, 1fr); }
-            .diff.hex .gap .src { display: block; }
+            :is(.diff, .file-change).hex .line { grid-template-columns: 64px 18px minmax(0, 1fr); min-width: 0; gap: 4px; }
+            :is(.diff, .file-change).hex .line .src { display: grid; grid-template-columns: repeat(8, 1fr); }
+            :is(.diff, .file-change).hex .gap .src { display: block; }
         }
     </style>
 </head>
@@ -742,12 +738,10 @@
                 {{with .Ribbon}}
                 <div class="pkg-title">
                     <h1>{{.Name}} <small>{{.Ecosystem}}</small></h1>
-                    <nav class="steps" aria-label="Version navigation">
+                    <div class="steps" hidden>
                         {{with .Prev}}<a hidden href="{{.}}" rel="prev" aria-label="Previous release" aria-keyshortcuts="ArrowLeft"></a>{{end}}
                         {{with .Next}}<a hidden href="{{.}}" rel="next" aria-label="Next release" aria-keyshortcuts="ArrowRight"></a>{{end}}
-                        {{with .Latest}}<a href="{{.}}">Latest →</a>{{end}}
-                        {{with .All}}<a href="{{.}}">All versions ↗</a>{{end}}
-                    </nav>
+                    </div>
                 </div>
                 {{else}}<h1>{{.Headline}}</h1>{{end}}
                 <p class="action-note" id="action-note"></p>

@@ -119,6 +119,7 @@ type driftView struct {
 	*driftRecord
 
 	BaselineLabel, CurrentLabel                    string
+	ArtifactTransition                             string
 	Status                                         string
 	Regions                                        []driftRegion
 	FileViews                                      []fileView
@@ -217,6 +218,9 @@ func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
 	view.DifferentTraits = base.TraitsVersion != "" && current.TraitsVersion != "" && base.TraitsVersion != current.TraitsVersion
 	before, after := driftReportOf(base), driftReportOf(current)
 	baselineFiles, currentFiles := before.Files, after.Files
+	if oldKind, newKind := pythonArtifactKind(baselineFiles), pythonArtifactKind(currentFiles); oldKind != "" && newKind != "" && oldKind != newKind {
+		view.ArtifactTransition = oldKind + " → " + newKind
+	}
 	view.Incomplete = before.Omitted > 0 || after.Omitted > 0
 	if len(baselineFiles) == 0 || len(currentFiles) == 0 {
 		view.Status = "Comparison data unavailable."
@@ -390,6 +394,22 @@ func driftReportOf(result *storedResult) driftReport {
 	return envelope.Raw
 }
 
+const sourceDistribution = "Source distribution"
+
+func pythonArtifactKind(files []cleaveFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	switch files[0].FileType {
+	case "whl":
+		return "Wheel"
+	case "python_sdist", "sdist":
+		return sourceDistribution
+	default:
+		return ""
+	}
+}
+
 func driftPaths(files []cleaveFile, version string) map[string]*cleaveFile {
 	paths := make(map[string]*cleaveFile, len(files))
 	for i := range files {
@@ -404,7 +424,49 @@ func driftPaths(files []cleaveFile, version string) map[string]*cleaveFile {
 		}
 		paths[name] = file
 	}
+	if pythonArtifactKind(files) == sourceDistribution {
+		if prefix := sdistWrapper(paths, version); prefix != "" {
+			return releasePathKeys(stripDriftWrapper(paths, prefix, ""), version)
+		}
+	}
 	return releasePathKeys(paths, version)
+}
+
+// A Python source distribution wraps its tree in <name>-<version>/.
+// Wheel packages can contain the same source paths directly. Only unwrap a
+// single versioned root shared by every member of a detected sdist.
+func sdistWrapper(paths map[string]*cleaveFile, version string) string {
+	if version == "" {
+		return ""
+	}
+	var prefix string
+	for name := range paths {
+		if name == "" {
+			continue
+		}
+		if prefix == "" {
+			root, rest, ok := strings.Cut(name, "/")
+			if !ok || rest == "" || strings.Contains(root, "!!") || !strings.HasSuffix(root, "-"+version) {
+				return ""
+			}
+			prefix = root + "/"
+		}
+		if !strings.HasPrefix(name, prefix) || name == prefix {
+			return ""
+		}
+	}
+	return prefix
+}
+
+func stripDriftWrapper(paths map[string]*cleaveFile, prefix, replacement string) map[string]*cleaveFile {
+	normalized := make(map[string]*cleaveFile, len(paths))
+	for name, value := range paths {
+		if name != "" {
+			name = replacement + name[len(prefix):]
+		}
+		normalized[name] = value
+	}
+	return normalized
 }
 
 // A Go module ZIP places every member under <module path>@<version>/.
@@ -438,17 +500,10 @@ func releasePathKeys(paths map[string]*cleaveFile, version string) map[string]*c
 	}
 	if wrapper := moduleWrapper(paths, version); wrapper != "" {
 		prefix := strings.TrimSuffix(wrapper, version+"/") + "/"
-		paired := make(map[string]*cleaveFile, len(paths))
-		for name, value := range paths {
-			if name != "" {
-				name = prefix + name[len(wrapper):]
-			}
-			paired[name] = value
-		}
-		return paired
+		return stripDriftWrapper(paths, wrapper, prefix)
 	}
-	// Source distribution roots and wheel metadata directories can
-	// coexist with unversioned entries. Only copy when a key changes.
+	// Versioned directories such as wheel metadata can coexist with
+	// unversioned entries. Only copy when a key changes.
 	var paired map[string]*cleaveFile
 	for name, value := range paths {
 		root, _, ok := strings.Cut(name, "/")

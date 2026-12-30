@@ -62,13 +62,21 @@ func TestDriftRecordedComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := body.String()
-	for _, want := range []string{"/" + digest, `?tab=drift" aria-current="page"`, "Recorded context diff", "&#39;&lt;script&gt;&#39;", `class="region file-card"`, `class="code chroma diff"`, `class="line hit added"`, "lines 10–12"} {
+	for _, want := range []string{"/" + digest, `?tab=drift" aria-current="page"`, "Recorded context diff", "&#39;&lt;script&gt;&#39;", `class="region file-card"`, `class="code chroma diff"`, `class="line hit added"`, `<span class="sr-only">added </span><span aria-hidden="true">+</span>`, "lines 10–12"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("rendered page missing %q", want)
 		}
 	}
 	if strings.Contains(page, "show('<script>');") {
 		t.Error("source ran through the template without escaping")
+	}
+	data.Drift = nil
+	body.Reset()
+	if err := resultTemplateForTest(t).Execute(&body, data); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.String(), ".drift-findings li") || !strings.Contains(body.String(), ".diff .line.hit { background: var(--wash)") {
+		t.Error("Evidence must include Drift styles for an in-page tab switch")
 	}
 
 	after.Ctx[0].Line = new(int64(50))
@@ -146,7 +154,7 @@ func TestDriftBinary(t *testing.T) {
 	copy(after.Ctx[0].Data[16*9:], "hello")
 	v := driftView{DifferentTraits: true, driftRecord: &driftRecord{}}
 	v.compare([]driftPair{{name: "lib.so", old: &before, new: &after}})
-	if len(v.FileViews[0].Windows[0].Changes) != 0 {
+	if len(v.FileViews[0].Windows[0].DriftFindings) != 0 {
 		t.Fatal("trait versions differ")
 	}
 	w := v.FileViews[0].Windows[0]
@@ -241,7 +249,7 @@ func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
 		t.Fatalf("wanted the member, got %+v", v.FileViews)
 	}
 	w := v.FileViews[0].Windows[0]
-	if !strings.HasPrefix(w.Range, "After · ") || len(w.Changes) != 1 || w.Changes[0].Kind != "added" || w.Blocks[0].Diff || w.Blocks[0].Rows[2].Loc != "101" || w.Blocks[0].Rows[2].Crit != "notable" {
+	if !strings.HasPrefix(w.Range, "After · ") || len(w.DriftFindings) != 1 || w.DriftFindings[0].Kind != "added" || w.Blocks[0].Diff || w.Blocks[0].Rows[2].Loc != "101" || w.Blocks[0].Rows[2].Crit != "notable" {
 		t.Fatalf("expected actual matching line without claiming a two-sided diff: %+v", w)
 	}
 }
@@ -368,6 +376,35 @@ func TestDriftFileCounts(t *testing.T) {
 	}
 }
 
+func TestDriftPairsWheelAndSourceTree(t *testing.T) {
+	before := []cleaveFile{
+		{FileType: "whl", SHA256: "archive-old"},
+		{Path: "old.whl!!app/__main__.py", SHA256: "unchanged"},
+		{Path: "old.whl!!app/server.py", SHA256: "before"},
+	}
+	after := []cleaveFile{
+		{FileType: "python_sdist", SHA256: "archive-new"},
+		{Path: "new.tar.gz!!app-1.1/app/__main__.py", SHA256: "unchanged"},
+		{Path: "new.tar.gz!!app-1.1/app/server.py", SHA256: "after"},
+		{Path: "new.tar.gz!!app-1.1/setup.py", SHA256: "added"},
+	}
+	var view driftView
+	pairs := view.changedDriftFiles(before, after, "1.0", "1.1")
+	for _, p := range pairs {
+		if p.name == "app/server.py" && (p.old != &before[2] || p.new != &after[2]) {
+			t.Fatal("server was treated as two different files")
+		}
+	}
+	if view.Changed != 2 || view.Total != 3 {
+		t.Fatalf("changed=%d total=%d, want 2 of 3", view.Changed, view.Total)
+	}
+	// A second root makes it unsafe to strip the first directory.
+	after = append(after, cleaveFile{Path: "new.tar.gz!!other/server.py"})
+	if got := driftPaths(after, "1.1"); got["app/server.py"] != nil {
+		t.Fatal("stripped a directory from a multi-root archive")
+	}
+}
+
 func TestDriftSummary(t *testing.T) {
 	base := hexDigest("base")
 	v := &driftView{driftRecord: recordedDrift(map[string]store.Opinion{
@@ -388,7 +425,7 @@ func TestDriftSummary(t *testing.T) {
 	old.Metrics = json.RawMessage(`{"text":{"lines":1200,"same":7},"other":0,"absent":5}`)
 	now.Metrics = json.RawMessage(`{"text":{"lines":900,"same":7},"other":3}`)
 	v.compare([]driftPair{{name: "index.js", old: old, new: now}, {name: "lib.js", old: side("before"), new: side("after")}})
-	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].Changes) != 2 || v.Files[0].Added != 1 || v.Files[0].Removed != 1 {
+	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].DriftFindings) != 2 || v.Files[0].Added != 1 || v.Files[0].Removed != 1 {
 		t.Fatalf("wrong evidence or repeated edit: %+v", v.Files)
 	}
 	if len(v.Samples) != 3 || len(v.Samples[0].Rows) != 2 || len(v.Samples[2].Rows) != 2 || len(v.Metrics) != 2 {
@@ -532,7 +569,7 @@ func TestDriftShowsOtherEditsAlongsideMatch(t *testing.T) {
 	after.Findings = []finding{{ID: "example", Desc: "New behavior", Crit: 4, Spans: [][2]int64{{105, 3}}}}
 	v := driftView{driftRecord: &driftRecord{}}
 	v.compare([]driftPair{{name: "app.js", old: before, new: after}})
-	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].Changes) != 1 || len(v.FileViews[1].Windows[0].Changes) != 0 {
+	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].DriftFindings) != 1 || len(v.FileViews[1].Windows[0].DriftFindings) != 0 {
 		t.Fatalf("expected the supported finding first and a separate unlabelled edit: %+v", v.FileViews)
 	}
 	if len(v.Files) != 1 || v.Files[0].Added != 2 || v.Files[0].Removed != 2 {
@@ -616,7 +653,9 @@ func TestDriftAddedContextAcrossRules(t *testing.T) {
 		t.Fatalf("regions=%d files=%d changed=%d different=%v", len(v.Regions), len(v.Files), v.Changed, v.DifferentTraits)
 	}
 	settings := v.Regions[0].Windows[0]
-	if settings.Title != "Settings override" || settings.Crit != "hostile" || len(settings.Changes) != 0 || settings.Blocks[0].Diff || settings.Blocks[0].Rows[1].Crit != "hostile" || settings.Blocks[0].Rows[2].Crit != "hostile" {
+	if settings.FileChange != "added" || len(settings.DriftFindings) != 1 ||
+		settings.DriftFindings[0] != (driftHeading{Crit: "hostile", Desc: "Settings override", ID: "objectives/config::override"}) ||
+		settings.Blocks[0].Diff || settings.Blocks[0].Rows[1].Crit != "hostile" || settings.Blocks[0].Rows[2].Crit != "hostile" {
 		t.Fatalf("unexpected added-file evidence: %+v", settings)
 	}
 	if v.Regions[1].Path != "package/index.js" || !v.Regions[2].Windows[0].Blocks[0].Diff {
@@ -627,13 +666,16 @@ func TestDriftAddedContextAcrossRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := body.String()
-	for _, want := range []string{"Added · 268 B · lines 1–4", "Settings override", "Script finding", "&lt;script&gt;", "package/LICENSE"} {
+	for _, want := range []string{"Added · 268 B · lines 1–4", "Settings override", "Script finding", "&lt;script&gt;", "package/LICENSE", `class="code chroma file-change added"`, `class="drift-findings"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Count(page, "package/.claude/settings.local.json") != 1 || strings.Contains(page, "license text") || strings.Contains(page, "<script>") || strings.Contains(page, "drift-traits") {
-		t.Fatal("duplicated path, unsupported trait delta, or spurious source")
+	if strings.Count(page, "package/.claude/settings.local.json") != 1 || strings.Contains(page, "license text") || strings.Contains(page, "<script>") {
+		t.Fatal("duplicated path or spurious source")
+	}
+	if strings.Index(page, "Settings override") >= strings.Index(page, `class="code chroma file-change added"`) {
+		t.Fatal("findings should precede the supporting source")
 	}
 }
 
@@ -669,7 +711,8 @@ func TestDriftAddedFilesShareBudget(t *testing.T) {
 	if len(v.Regions) != maxEvidenceBlocks || v.Regions[len(v.Regions)-1].Path != "modified.js" {
 		t.Fatalf("did not reserve space for paired edit: %+v", v.Files)
 	}
-	if len(v.Regions[0].Windows[0].Changes) != 1 || len(v.Regions[1].Windows[0].Changes) != 0 {
+	first, second := v.Regions[0].Windows[0].DriftFindings, v.Regions[1].Windows[0].DriftFindings
+	if len(first) != 1 || first[0].Kind != "added" || len(second) != 1 || second[0].Kind != "" {
 		t.Fatal("a shared behavior should only be counted once")
 	}
 	v = driftView{}
@@ -678,7 +721,7 @@ func TestDriftAddedFilesShareBudget(t *testing.T) {
 		t.Fatalf("unexpected fallback: %+v", v.Files)
 	}
 	w := v.Regions[0].Windows[0]
-	if w.Range != "Added · lines 1–7" || w.Blocks[0].Rows[5].Gap != 2 || w.Title != "" || len(w.Changes) > 0 {
+	if w.Range != "Added · lines 1–7" || w.Blocks[0].Rows[5].Gap != 2 || w.Title != "" || len(w.DriftFindings) > 0 {
 		t.Fatalf("misleading fallback: %+v", w)
 	}
 }

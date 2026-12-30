@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// A signed heading describes a change in the findings. Signs in the gutter
-// are reserved for edits we can compare against the other scan.
+// A signed heading describes a change in the findings. Gutter signs mark
+// observed edits or excerpts from a file known to be added or removed.
 type driftMatch struct {
 	pair *driftPair
 	file *cleaveFile
@@ -52,10 +52,9 @@ func (p *driftPair) addedFile() bool {
 	return p.old == nil && p.new != nil && !p.auxiliary
 }
 
-func (p *driftPair) addedRange(block contextBlock) string {
-	label := "Added"
-	if p.new.Size > 0 {
-		label += " · " + commaInt(p.new.Size) + " B"
+func driftFileRange(label string, size int64, block contextBlock) string {
+	if size > 0 {
+		label += " · " + commaInt(size) + " B"
 	}
 	return label + " · " + windowRange(block)
 }
@@ -79,8 +78,8 @@ func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int)
 		if i, ok := shown[h]; ok {
 			// A replacement can remove one trait and add another.
 			w := &views[i].Windows[0]
-			if len(w.Changes) < driftDetailLimit {
-				w.Changes = append(w.Changes, m.heading())
+			if len(w.DriftFindings) < driftDetailLimit {
+				w.DriftFindings = append(w.DriftFindings, m.heading())
 			}
 			seen[m.f.ID] = true
 			continue
@@ -113,14 +112,19 @@ func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int)
 		}
 		if addition {
 			covered[m.pair] = true
-			w.Range = m.pair.addedRange(w.Blocks[0])
+			w.FileChange = "added"
+			w.Range = driftFileRange("Added", m.file.Size, w.Blocks[0])
+		} else if m.pair.new == nil && !m.pair.auxiliary {
+			w.FileChange = "removed"
+			w.Range = driftFileRange("Removed", m.file.Size, w.Blocks[0])
 		}
+		heading := m.heading()
 		if addition && (seen[m.f.ID] || !slices.Contains(m.pair.gained, m.f)) {
-			w.Title, w.Crit = m.heading().Desc, critIntToString(m.f.Crit)
+			heading.Kind = ""
 		} else {
-			w.Changes = []driftHeading{m.heading()}
 			seen[m.f.ID] = true
 		}
+		w.DriftFindings = []driftHeading{heading}
 		views = append(views, fileView{Path: m.pair.name, Filename: name, Windows: []fileWindow{w}})
 	}
 	return views, shown
@@ -247,7 +251,7 @@ func addedPreviews(pairs []driftPair, views []fileView, limit int) []fileView {
 			if !ok || len(block.Rows) == 0 {
 				continue
 			}
-			w := fileWindow{Range: p.addedRange(block), Blocks: []contextBlock{foldContext(block)}}
+			w := fileWindow{FileChange: "added", Range: driftFileRange("Added", f.Size, block), Blocks: []contextBlock{foldContext(block)}}
 			out = append(out, fileView{Path: p.name, Filename: name, Windows: []fileWindow{w}})
 			if len(out) == limit {
 				return out
