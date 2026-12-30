@@ -8,15 +8,11 @@ function centerRelease() {
 new ResizeObserver(centerRelease).observe(versions);
 document.fonts.ready.then(centerRelease);
 
-const detailsToggle = document.querySelector(".file-toggle");
-const fileInfo = document.getElementById("file-info");
-function showDetails(visible) {
-  fileInfo.hidden = !visible;
-  detailsToggle.setAttribute("aria-expanded", String(visible));
+function signal(element, label, value) {
+  const number = document.createElement("b");
+  number.textContent = value;
+  element.replaceChildren(`${label} `, number);
 }
-showDetails(false);
-detailsToggle.hidden = false;
-detailsToggle.addEventListener("click", () => showDetails(fileInfo.hidden));
 
 function showRates(rates) {
   for (const wire of versions.querySelectorAll(".wire")) {
@@ -26,24 +22,36 @@ function showRates(rates) {
         pair.to === wire.nextElementSibling.dataset.sha
     );
     if (!match) continue;
-    const path = wire.querySelector("path");
-    path.removeAttribute("stroke-dasharray");
-    path.setAttribute("stroke-width", String(1.15 + 5.25 * Math.sqrt(match.rate)));
-    const percent = match.rate * 100;
-    const label = percent > 0 && percent < 0.1 ? "<0.1%" : `≈${percent.toFixed(1)}%`;
-    const change = `${label} weighted behavior change`;
-    wire.title =
-      wire.title.replace("Behavior change unavailable", change) +
-      (match.differentRules ? " · Different rule versions" : "");
-    wire.setAttribute("aria-label", `Compare ${wire.title}`);
-    if (wire.hasAttribute("aria-current")) {
-      const rate = document.createElement("p");
-      rate.className = "drift-rate";
-      rate.textContent = change;
-      rate.title =
-        "Each behavior family counts once per package. Highest severity wins, then confidence.";
-      document.getElementById("drift-heading")?.after(rate);
+    const detailed = wire.classList.contains("detailed");
+    const info = [wire.title];
+    if (match.elapsed) {
+      info.push(`${match.elapsed} between releases`);
+      if (detailed) wire.querySelector(".elapsed").textContent = match.elapsed;
     }
+    if (!match.unavailable && Number.isFinite(match.rate)) {
+      const percent = match.rate * 100;
+      const label = percent > 0 && percent < 0.1 ? "<0.1%" : `${Number(percent.toFixed(1))}%`;
+      const behavior = (match.direction || "") + label;
+      info.push(
+        `Weighted behavior change ${behavior}`,
+        "Direction follows net trait family weight"
+      );
+      if (match.differentRules) info.push("Different rule versions");
+      if (detailed) signal(wire.querySelector(".behavior"), "Behaviors", behavior);
+    }
+    if (Number.isFinite(match.risk) && match.risk !== 0) {
+      const percent = Math.abs(match.risk) * 100;
+      const direction = match.risk > 0 ? "↑" : "↓";
+      const label = `${direction + (percent > 9999 ? ">9999" : Number(percent.toFixed(1)))}%`;
+      info.push(`Relative change in package ML probability ${direction}${percent.toFixed(1)}%`);
+      if (detailed) {
+        const risk = wire.querySelector(".risk");
+        risk.classList.add(match.risk > 0 ? "rise" : "fall");
+        signal(risk, "Risk", label);
+      }
+    }
+    wire.title = info.join(" · ");
+    wire.setAttribute("aria-label", `Compare ${wire.title}`);
   }
 }
 
@@ -54,7 +62,7 @@ if (versions.dataset.estimates) {
     .then((response) => (response.ok ? response.json() : []))
     .then(showRates)
     .catch(() => {
-      // The dashed connectors and their comparison links work without rates.
+      // Comparison links still work without optional measurements.
     });
 }
 

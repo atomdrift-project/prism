@@ -5167,6 +5167,7 @@ type ProvenanceRow struct {
 // ProvenanceGroup is a titled cluster of provenance rows. A group with no
 // surviving rows is omitted so the tab never shows a bare heading.
 type ProvenanceGroup struct {
+	Date  string
 	Title string
 	Rows  []ProvenanceRow
 }
@@ -5376,6 +5377,11 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 		purlNote = "Theoretical PURL: we have no record that this file was published."
 	}
 
+	labeler := ""
+	switch res.Label {
+	case hopper.ReviewBad, hopper.ReviewGood, hopper.ReviewDualUse:
+		labeler = res.LabelSource
+	}
 	sourceURL := browsableURL(res.SourceURL, sha256Hex)
 	groups := []ProvenanceGroup{
 		{Title: "Identity", Rows: []ProvenanceRow{
@@ -5414,7 +5420,7 @@ func provenanceGroups(sha256Hex, filename string, res *storedResult) []Provenanc
 			{Label: "Last analyzed", Value: ts(res.AnalyzedAt)},
 			{Label: "Last updated", Value: ts(res.UpdatedAt)},
 			{Label: "Label", Value: res.Label},
-			{Label: "Labelled by", Value: res.LabelSource},
+			{Label: "Labelled by", Value: labeler},
 			{Label: "Traits", Value: res.TraitsVersion, Mono: true},
 		}},
 		{Title: res.FeedFacts.Title, Rows: res.FeedFacts.Rows},

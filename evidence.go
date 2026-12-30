@@ -8,6 +8,7 @@ package main
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // minNotableCrit is the floor for a finding worth naming on the page.
@@ -49,6 +50,21 @@ func resultBadges(top []topTrait, files []cleaveFile) []topTrait {
 // the URL and label, and the rest add nothing a reader needs.
 var railHidden = map[string]bool{"Domain": true, "URL": true, "First analyzed": true, "Last updated": true, "Label": true}
 
+// Newer Scan cache stamps carry the trait fingerprint after "-r".
+// Keep the full stamp in the tooltip and preserve short legacy revisions.
+func shortTraits(stamp string) string {
+	if _, tail, ok := strings.Cut(stamp, "-r"); ok {
+		fingerprint, _, _ := strings.Cut(tail, "-")
+		if len(fingerprint) == 16 && strings.Trim(fingerprint, "0123456789abcdef") == "" {
+			return fingerprint[:6]
+		}
+	}
+	if len(stamp) >= 6 && strings.Trim(stamp, "0123456789abcdefABCDEF") == "" {
+		return stamp[:6]
+	}
+	return stamp
+}
+
 // shortProvenance is the rail's record: the Package and Provenance groups,
 // without the identity the header shows or the rows in railHidden, and with
 // the file's size, when known, closing the Provenance block. The PURL loses its
@@ -66,6 +82,10 @@ func shortProvenance(groups []ProvenanceGroup, size string) []ProvenanceGroup {
 		for _, r := range g.Rows {
 			if railHidden[r.Label] {
 				continue
+			}
+			if r.Label == "Traits" && len(r.Value) > 6 {
+				r.Title = r.Value
+				r.Value = shortTraits(r.Value)
 			}
 			if r.Label == "PURL" {
 				r.Label, r.Value = "", strings.TrimPrefix(r.Value, "pkg:")
@@ -185,4 +205,83 @@ func foldContext(block contextBlock) contextBlock {
 	}
 	flush()
 	return out
+}
+
+// releaseProvenance keeps the package header and the rail complementary.
+// Preserve registry links, publication warnings and source attribution.
+func releaseProvenance(data *resultData, res *storedResult) []ProvenanceGroup {
+	prov := ProvenanceGroup{Title: "Provenance"}
+	file := ProvenanceGroup{Title: "File"}
+	reg := ProvenanceGroup{Title: "Registry record"}
+	if data.Filename != "" {
+		file.Rows = append(file.Rows, ProvenanceRow{Label: "Name", Value: data.Filename, Mono: true})
+	}
+	if data.SizeBytes > 0 {
+		file.Rows = append(file.Rows, ProvenanceRow{Label: "Size", Value: commaInt(data.SizeBytes) + " B"})
+	}
+	if t := res.Registry.PublishedAt; t > 0 {
+		file.Rows = append(file.Rows, ProvenanceRow{Label: "Published", Value: time.Unix(int64(t), 0).UTC().Format(provenanceTime)})
+	}
+	for _, group := range data.ShortProv {
+		for _, r := range group.Rows {
+			switch group.Title {
+			case "Package":
+				switch r.Label {
+				case "Versions", "Published":
+				case "":
+					r.Value = data.PURL
+					file.Rows = append(file.Rows, r)
+				default:
+					reg.Rows = append(reg.Rows, r)
+				}
+			case "Provenance":
+				if r.Label != "Size" {
+					prov.Rows = append(prov.Rows, r)
+				}
+			default:
+				continue
+			}
+		}
+	}
+	if data.SourceURL != "" {
+		file.Rows = append(file.Rows, ProvenanceRow{Label: "URL", Value: data.SourceURL, Href: data.SourceURL, External: true, Mono: true})
+	}
+	return slices.DeleteFunc([]ProvenanceGroup{prov, file, reg}, func(g ProvenanceGroup) bool { return len(g.Rows) == 0 })
+}
+
+// Compact groups timestamps only when every visible event falls on the same UTC day.
+// Discovery can update Initial detection after the page has been prepared.
+func (g ProvenanceGroup) Compact() ProvenanceGroup {
+	if g.Title != "Provenance" {
+		return g
+	}
+	date := ""
+	for _, r := range g.Rows {
+		if r.Label != "First seen" && r.Label != "Initial detection" && r.Label != "Last analyzed" {
+			continue
+		}
+		t, err := time.Parse(provenanceTime, r.Value)
+		if err != nil {
+			return g
+		}
+		d := t.Format("2 Jan 2006")
+		if date != "" && date != d {
+			return g
+		}
+		date = d
+	}
+	if date == "" {
+		return g
+	}
+	g.Date = date + " · UTC"
+	g.Rows = slices.Clone(g.Rows)
+	for i, r := range g.Rows {
+		if t, err := time.Parse(provenanceTime, r.Value); err == nil {
+			g.Rows[i].Value = t.Format("15:04")
+			if r.Title == "" {
+				g.Rows[i].Title = r.Value
+			}
+		}
+	}
+	return g
 }

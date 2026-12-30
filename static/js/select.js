@@ -13,3 +13,24 @@ for (const link of document.querySelectorAll("a.whole")) {
     if (ev.detail > 0 && Math.hypot(ev.clientX - x, ev.clientY - y) > 4) ev.preventDefault();
   });
 }
+
+const copySHA = document.querySelector(".copy-sha");
+if (copySHA) {
+  copySHA.hidden = false;
+  const hash = copySHA.previousElementSibling;
+  const feedback = copySHA.nextElementSibling;
+  let timer;
+  copySHA.addEventListener("click", async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(hash.textContent);
+      feedback.textContent = "Copied";
+    } catch {
+      window.getSelection().selectAllChildren(hash);
+      feedback.textContent = "Hash selected";
+    }
+    timer = setTimeout(() => {
+      feedback.textContent = "";
+    }, 1500);
+  });
+}

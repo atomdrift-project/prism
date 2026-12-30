@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,10 +18,14 @@ import (
 )
 
 type releaseRate struct {
-	From           string  `json:"from"`
-	To             string  `json:"to"`
-	Rate           float64 `json:"rate"`
-	DifferentRules bool    `json:"differentRules"`
+	From           string   `json:"from"`
+	To             string   `json:"to"`
+	Risk           *float64 `json:"risk,omitempty"`
+	Direction      string   `json:"direction,omitempty"`
+	Elapsed        string   `json:"elapsed,omitempty"`
+	Rate           float64  `json:"rate"`
+	DifferentRules bool     `json:"differentRules"`
+	Unavailable    bool     `json:"unavailable,omitempty"`
 }
 
 type rateTrait struct {
@@ -77,25 +82,41 @@ func packageBehaviors(ids []int64, reports map[int64][]rateTrait) behaviorFamili
 
 // Apply Cleave's trait rate of change to each family's strongest finding
 // once per package. A change in confidence alone contributes no change weight.
-func behaviorChange(before, after behaviorFamilies) float64 {
+func behaviorChange(before, after behaviorFamilies) (rate float64, direction string) {
+	var net float64
 	var oldWeight, newWeight, change float64
 	for id, old := range before {
 		oldWeight += old.weight()
 		if next := after[id]; next.Crit != old.Crit {
-			change += math.Abs(next.weight() - old.weight())
+			delta := next.weight() - old.weight()
+			change += math.Abs(delta)
+			net += delta
 		}
 	}
 	for id, next := range after {
 		newWeight += next.weight()
 		if _, exists := before[id]; !exists {
 			change += next.weight()
+			net += next.weight()
 		}
 	}
 	total := max(oldWeight, newWeight)
 	if total == 0 {
-		return 0
+		return 0, ""
 	}
-	return min(1, change/total)
+	// Magnitude counts both gains and losses. A balanced replacement
+	// still changes behavior even though the net weight stays level.
+	switch {
+	case net > 1e-9:
+		direction = "↑"
+	case net < -1e-9:
+		direction = "↓"
+	default:
+		if change > 0 {
+			direction = "↕"
+		}
+	}
+	return min(1, change/total), direction
 }
 
 // Keep the server-selected IDs briefly between the HTML response and its
@@ -206,12 +227,52 @@ func handleReleaseRates(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// A package comparison needs only sample IDs. Avoid constructing paths or
-// returning duplicate members at the same depth in the recursive query.
-func releaseMembers(ctx context.Context, pool *pgxpool.Pool, roots []int64) (members map[int64][]int64, rules map[int64]string, err error) {
+type releaseFacts struct {
+	prob         *float64
+	rules, model string
+	published    float64
+}
+
+func (a releaseFacts) compare(b releaseFacts) releaseRate {
+	r := releaseRate{DifferentRules: a.rules != b.rules}
+	if a.published > 0 && b.published > a.published {
+		d := time.Unix(int64(b.published), 0).Sub(time.Unix(int64(a.published), 0))
+		switch {
+		case d < time.Minute:
+			r.Elapsed = "<1m"
+		case d >= 48*time.Hour:
+			r.Elapsed = formatLatency(d.Truncate(time.Hour))
+		default:
+			h, m := int(d/time.Hour), int(d/time.Minute)%60
+			if h > 0 {
+				r.Elapsed = strconv.Itoa(h) + "h"
+			}
+			if m > 0 {
+				r.Elapsed = strings.TrimSpace(r.Elapsed + " " + strconv.Itoa(m) + "m")
+			}
+		}
+	}
+	// drift_ml.prob is an unsigned score for changed content. Only
+	// compare probabilities for the same whole-package model.
+	if a.model != "" && a.model == b.model && a.prob != nil && b.prob != nil && *a.prob > 0 && *a.prob <= 1 && *b.prob >= 0 && *b.prob <= 1 {
+		delta := (*b.prob - *a.prob) / *a.prob
+		if math.Abs(delta) >= .0005 && !math.IsInf(delta*100, 0) {
+			r.Risk = &delta
+		}
+	}
+	return r
+}
+
+// Read publication times and ML probabilities with the member index.
+// A comparison needs only IDs, without paths or duplicates at the same depth.
+func releaseMembers(ctx context.Context, pool *pgxpool.Pool, roots []int64) (members map[int64][]int64, facts map[int64]releaseFacts, err error) {
 	const maxMembers = 513 // root plus 512 members, with one extra row to detect overflow
 	rows, err := pool.Query(ctx, `
-		SELECT root.id, v.ruleset, ARRAY(
+		SELECT root.id, v.ruleset, coalesce(ml.summary->>'model', ml.summary->>'version', ''),
+			CASE WHEN jsonb_typeof(ml.summary->'prob') = 'number' THEN (ml.summary->>'prob')::float8 END,
+			CASE WHEN jsonb_typeof(s.provenance->'registry'->'record'->'published_at') = 'number'
+				THEN (s.provenance->'registry'->'record'->>'published_at')::float8
+				ELSE coalesce(extract(epoch from s.published_at)::float8, 0) END, ARRAY(
 			WITH RECURSIVE tree(id, depth) AS (
 				SELECT root.id, 0
 				UNION
@@ -222,26 +283,28 @@ func releaseMembers(ctx context.Context, pool *pgxpool.Pool, roots []int64) (mem
 			) SELECT id FROM tree LIMIT $2
 		)
 		FROM unnest($1::bigint[]) root(id)
+		JOIN samples s ON s.id = root.id
+		LEFT JOIN verdicts ml ON ml.sample_id = root.id AND ml.scanner_id = 3 AND ml.outcome = 'ok'
 		JOIN verdicts v ON v.sample_id = root.id AND v.scanner_id = 1`, roots, maxMembers+1)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	members = make(map[int64][]int64, len(roots))
-	rules = make(map[int64]string, len(roots))
+	facts = make(map[int64]releaseFacts, len(roots))
 	for rows.Next() {
 		var root int64
-		var rule string
+		var f releaseFacts
 		var ids []int64
-		if err := rows.Scan(&root, &rule, &ids); err != nil {
+		if err := rows.Scan(&root, &f.rules, &f.model, &f.prob, &f.published, &ids); err != nil {
 			return nil, nil, err
 		}
+		facts[root] = f
 		if len(ids) <= maxMembers {
 			members[root] = ids
-			rules[root] = rule
 		}
 	}
-	return members, rules, rows.Err()
+	return members, facts, rows.Err()
 }
 
 // Read each distinct report once across the entire window, including the
@@ -251,7 +314,7 @@ func measureReleases(ctx context.Context, pool *pgxpool.Pool, window []packageRe
 	if len(roots) == 0 {
 		return rates, nil
 	}
-	members, rules, err := releaseMembers(ctx, pool, roots)
+	members, facts, err := releaseMembers(ctx, pool, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -261,24 +324,28 @@ func measureReleases(ctx context.Context, pool *pgxpool.Pool, window []packageRe
 			wanted[id] = true
 		}
 	}
-	if len(wanted) == 0 || len(wanted) > 1024 {
-		return rates, nil
-	}
-	reports, err := readTraits(ctx, pool, slices.Collect(maps.Keys(wanted)))
-	if err != nil {
-		return nil, err
-	}
 	packages := make(map[int64]behaviorFamilies, len(members))
-	for root, ids := range members {
-		packages[root] = packageBehaviors(ids, reports)
+	if len(wanted) > 0 && len(wanted) <= 1024 {
+		reports, err := readTraits(ctx, pool, slices.Collect(maps.Keys(wanted)))
+		if err != nil {
+			return nil, err
+		}
+		for root, ids := range members {
+			packages[root] = packageBehaviors(ids, reports)
+		}
 	}
 	for i := 1; i < len(window); i++ {
 		a, b := window[i-1], window[i]
 		before, after := packages[a.ID], packages[b.ID]
-		if before == nil || after == nil || slices.ContainsFunc(rates, func(r releaseRate) bool { return r.From == a.SHA256 && r.To == b.SHA256 }) {
+		if slices.ContainsFunc(rates, func(r releaseRate) bool { return r.From == a.SHA256 && r.To == b.SHA256 }) {
 			continue
 		}
-		rate := releaseRate{a.SHA256, b.SHA256, behaviorChange(before, after), rules[a.ID] != rules[b.ID]}
+		rate := facts[a.ID].compare(facts[b.ID])
+		rate.From, rate.To = a.SHA256, b.SHA256
+		rate.Unavailable = before == nil || after == nil
+		if !rate.Unavailable {
+			rate.Rate, rate.Direction = behaviorChange(before, after)
+		}
 		pairRates.SetTTL(ratePair{a.SHA256, b.SHA256}, rate, verdictTTL)
 		rates = append(rates, rate)
 	}

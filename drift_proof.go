@@ -16,7 +16,7 @@ type driftMatch struct {
 	kind string
 }
 
-func driftProofs(pairs []driftPair) []fileView {
+func driftProofs(pairs []driftPair) (views []fileView, shown map[*driftHunk]int) {
 	var candidates []driftMatch
 	add := func(p *driftPair, file *cleaveFile, changes []*finding, kind string) {
 		if file == nil || len(file.Ctx) == 0 || len(changes) == 0 {
@@ -38,9 +38,8 @@ func driftProofs(pairs []driftPair) []fileView {
 		return cmp.Or(strings.Compare(a.kind, b.kind), compareDriftFindings(a.f, b.f))
 	})
 
-	var views []fileView
 	seen := make(map[string]bool)
-	shown := make(map[*driftHunk]int)
+	shown = make(map[*driftHunk]int)
 	for _, m := range candidates {
 		if seen[m.f.ID] {
 			continue
@@ -75,13 +74,17 @@ func driftProofs(pairs []driftPair) []fileView {
 			if !ok {
 				continue
 			}
-			w = fileWindow{Range: windowRange(block), Blocks: []contextBlock{block}}
+			side := "After"
+			if m.kind == "removed" {
+				side = "Before"
+			}
+			w = fileWindow{Range: side + " · " + windowRange(block), Blocks: []contextBlock{block}}
 		}
 		w.Changes = []driftHeading{m.heading()}
 		views = append(views, fileView{Path: m.pair.name, Filename: name, Windows: []fileWindow{w}})
 		seen[m.f.ID] = true
 	}
-	return views
+	return views, shown
 }
 
 type driftHeading struct {

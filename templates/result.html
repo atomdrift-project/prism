@@ -58,15 +58,10 @@
 {{define "changeMark"}}<span class="change-mark{{if .}} {{.}}{{end}}">{{if .}}<span class="sr-only">{{.}} </span><span aria-hidden="true">{{if eq . "added"}}+{{else}}−{{end}}</span>{{end}}</span>{{end}}
 {{define "fileIDs"}}
                 <div class="ids" id="file-info">
-                    {{with .Ribbon}}
-                    {{range .Package}}
-                    <div class="id-line"><span class="k">{{or .Label "PURL"}}</span><span class="v">{{if .Href}}<a href="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{if .Label}}{{.Value}}{{else}}{{$.PURL}}{{end}}</a>{{else}}{{if .Label}}{{.Value}}{{else}}{{$.PURL}}{{end}}{{end}}{{if not .Label}} · <a href="{{$.Ribbon.All}}">All versions</a>{{end}}</span></div>
-                    {{with .Note}}<p class="prov-note">{{.}}</p>{{end}}
-                    {{end}}
-                    {{end}}
-                    <div class="id-line"><span class="k">SHA-256</span><span class="v">{{.SHA256}}</span></div>
+                    {{if not .Ribbon}}
                     {{if .ShowFilename}}<div class="id-line"><span class="k">File</span><span class="v">{{.Filename}}</span></div>{{end}}
                     {{if .SourceURL}}<div class="id-line"><span class="k">URL</span><a class="v" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer">{{.SourceURL}}</a></div>{{end}}
+                    {{end}}
                     {{with .DriftTarget}}<div class="id-line"><span class="k">Drift</span><a class="v" href="/{{.SHA256}}?tab=drift" title="View the comparison with {{.Version}}">Baseline for {{.Version}} <span aria-hidden="true">→</span></a></div>{{end}}
                     {{if .MaleculeSVG}}<div class="id-line formula"><span class="k">Malecule</span>{{if .ShapeURL}}<a class="v" href="{{.ShapeURL}}" title="Files with this shape">{{.Formula}}</a>{{else}}<span class="v">{{.Formula}}</span>{{end}}</div>{{end}}
                     {{if or .DetectedBy .MoreSources}}
@@ -80,109 +75,79 @@
                     {{end}}
                 </div>
 {{end}}
-{{define "driftVersions"}}
-<div class="drift-versions">
-    <a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>
-    {{with .CurrentLabel}}→ <b>{{.}}</b>{{end}}
-    {{with .Release}}<span>{{.}}</span>{{end}}
-</div>
-{{end}}
-{{define "driftRail"}}
-<div class="rail-block">
-    <h2 class="rail-title">Release</h2>
-    {{template "driftVersions" .}}
-    <div class="prov">
-        {{with .Registry}}<div><span class="k">Registry</span><span class="v mono">{{.}}</span></div>{{end}}
-        {{with .Filename}}<div><span class="k">File</span><span class="v mono" title="{{.}}">{{.}}</span></div>{{end}}
-    </div>
-</div>
-{{if .Total}}
-<nav class="rail-block drift-links" aria-label="Changed files">
-    <h2 class="rail-title">Changed files <small>{{.Changed}} of {{.Total}}</small></h2>
-    {{range .Files}}
-    {{if .Anchor}}<a href="#{{.Anchor}}" title="{{.Path}} · counts in displayed edits">
-        <span class="crit-dot {{.Crit}}" aria-hidden="true"></span>
-        <code>{{.Path}}</code>
-        {{if or .Added .Removed}}<small>{{template "driftCounts" .}}</small>{{end}}
-    </a>{{else}}<div><code title="{{.Path}}">{{.Path}}</code><small>{{.State}}</small></div>{{end}}
-    {{end}}
-</nav>
-{{end}}
-{{if or .Samples .Metrics}}
-<nav class="rail-block drift-links" aria-label="Other changes">
-    <h2 class="rail-title">Other changes</h2>
-    {{range .Samples}}<a href="#{{.ID}}">{{.Title}} <small>{{template "driftCounts" .}}</small> →</a>{{end}}
-    {{if .Metrics}}<a href="#drift-metrics">Changed metrics <small>{{len .Metrics}} shown</small> →</a>{{end}}
-</nav>
-{{end}}
-{{end}}
 {{define "driftCounts"}}{{if .Added}}<span class="added">+{{.Added}}</span>{{end}} {{if .Removed}}<span class="removed">−{{.Removed}}</span>{{end}}{{end}}
-{{define "driftOpinion"}}
-{{if .Class}}<strong class="{{.Class}}">{{.Class}}</strong>{{with .Reason}} · {{.}}{{end}}{{else}}No judgment recorded.{{end}}
-{{end}}
-{{define "driftScope"}}
-{{if .Anchor}}<a class="scope" href="#{{.Anchor}}" title="{{.Path}}">{{.Path}}</a>{{else}}<span class="scope" title="{{.Path}}">{{.Path}}</span>{{end}}
+{{define "driftOpinion"}}<strong class="{{.Class}}">{{.Class}}</strong>{{with .Reason}} · {{.}}{{end}}{{end}}
+{{define "driftPath"}}
+{{if .Anchor}}<a class="drift-path" href="#{{.Anchor}}">{{.Path}}</a>{{else}}<code class="drift-path">{{.Path}}</code>{{end}}
 {{end}}
 {{define "driftBody"}}
 <section class="drift-view evidence" aria-labelledby="drift-heading">
-    <div class="drift-mobile">{{template "driftVersions" .}}{{if .Total}}<small>{{.Changed}} of {{.Total}} files changed</small>{{end}}</div>
     <div class="drift-summary">
-        <h2 id="drift-heading">{{or .Headline "Release comparison"}}</h2>
-        {{if or .Heuristic.Class .LLM.Class .ML.Class}}
-        <div><b>Heuristics</b><span>{{template "driftOpinion" .Heuristic}}</span></div>
-        <div><b>LLM</b><span>{{template "driftOpinion" .LLM}}</span></div>
-        <div><b>ML</b><span>{{template "driftOpinion" .ML}}</span></div>
+        <h2 id="drift-heading" class="drift-title"{{if .DifferentTraits}} title="Different trait versions"{{end}}>
+            {{if .Total}}{{.Changed}} of {{.Total}} {{if eq .Total 1}}file{{else}}files{{end}} changed{{else}}Change{{end}}
+            {{if .Heuristic.Class}}<small>Drift heuristics &nbsp; {{template "driftOpinion" .Heuristic}}</small>{{end}}
+        </h2>
+        {{if and (not .InRibbon) .BaselineLabel}}
+        <p><a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>{{with .CurrentLabel}} → {{.}}{{end}}</p>
         {{end}}
+        {{if .LLM.Class}}<div><b>LLM</b><span>{{template "driftOpinion" .LLM}}</span></div>{{end}}
+        {{if .ML.Class}}<div><b>ML</b><span>{{template "driftOpinion" .ML}}</span></div>{{end}}
+        {{with .Status}}<p class="note">{{.}}</p>{{end}}
+        {{with .Limits}}<p class="drift-limits">{{.}}</p>{{end}}
     </div>
-    {{with .Status}}<p class="note">{{.}}</p>{{end}}
-    {{if .DifferentTraits}}<p class="note">Different trait versions. Individual trait changes are unavailable.</p>{{end}}
-    {{if .Incomplete}}<p class="note">The archive index is incomplete. Counts and changes cover recorded paths only.</p>
-    {{else if .Partial}}<p class="note">Showing evidence and measurements for a subset of the changed files.</p>{{end}}
-    {{if .FileViews}}
-    <h2 class="drift-title">{{if .HasTraits}}Changes by risk{{else}}Recorded changes{{end}}{{if .HasTraits}}<button hidden id="drift-expand" type="button">Show all traits</button>{{end}}</h2>
-    {{range $file := .FileViews}}{{range .Windows}}
-    <details class="region file-card" id="{{$file.Anchor}}"{{if or .Changes (not $.HasTraits)}} open{{end}}>
-        <summary class="region-head">
-            {{if .Changes}}
-            {{with index .Changes 0}}
-            {{template "changeMark" .Kind}}<span class="crit-dot {{.Crit}}" aria-hidden="true"></span>
-            <span class="region-title" title="{{.ID}}"><span class="sr-only">{{.Crit}}: </span>{{.Desc}}</span>
-            {{end}}
-            {{else}}<span class="region-title" title="{{$file.Path}}">{{$file.Filename}}</span>{{end}}
-            <span class="region-loc" title="{{$file.Path}}">{{if .Changes}}{{$file.Filename}}{{if .Range}} · {{end}}{{end}}{{.Range}}</span>
-        </summary>
+    {{range $file := .Regions}}{{range .Windows}}
+    <section class="region file-card" id="{{$file.Anchor}}">
+        <header class="region-head">
+            <h3 class="region-title"><a href="#{{$file.Anchor}}">{{$file.Path}}</a></h3>
+            <span class="region-loc" title="{{.Range}}">{{if $file.Excerpt}}<span class="sr-only">Edits shown </span>{{template "driftCounts" $file}}{{else}}{{.Range}}{{end}}</span>
+        </header>
         {{template "regionBlocks" .}}
-        {{if .Changes}}
-        <details class="drift-traits">
-            <summary>{{len .Changes}} trait {{if eq (len .Changes) 1}}change{{else}}changes{{end}}</summary>
-            {{range .Changes}}
-            <div>{{template "changeMark" .Kind}}<strong class="{{.Crit}}">{{.Crit}}</strong><span>{{.Desc}}<code>{{.ID}}</code></span></div>
-            {{end}}
-        </details>
+        {{with $file.Excerpt}}<small class="drift-limits">{{.}}</small>{{end}}
+        {{with .Changes}}
+        <div class="drift-traits">
+            {{range .}}<div>{{template "changeMark" .Kind}}<strong class="{{.Crit}}">{{.Crit}}</strong><span>{{.Desc}}{{if ne .Desc .ID}}<code>{{.ID}}</code>{{end}}</span></div>{{end}}
+        </div>
         {{end}}
-    </details>
+    </section>
     {{end}}{{end}}
-    {{end}}
-    {{if .Samples}}
-    <div class="drift-samples">
-        {{range .Samples}}
-        <section id="{{.ID}}">
-            <h2 class="drift-title">{{.Title}}<small>{{template "driftCounts" .}}</small></h2>
-            {{range .Rows}}<div>{{template "changeMark" .Kind}}<code>{{.Value}}</code>{{template "driftScope" .}}</div>{{end}}
-        </section>
+    {{with .FileGroups}}
+    <section class="drift-files" aria-label="Changed files without source context">
+        {{range .}}
+        {{if .Prefix}}<p class="drift-source"><code class="drift-path">{{.Prefix}}</code>{{with .State}}<small>{{.}}</small>{{end}}</p>{{end}}
+        {{range .Files}}
+        <div>{{template "driftPath" .}}
+            <small>{{if .State}}<span class="{{.State}}">{{.State}}</span>{{end}}{{if and .State .Size}} · {{end}}{{.Size}}</small>
+        </div>
         {{end}}
-    </div>
+        {{end}}
+    </section>
+    {{end}}
+    {{if lt (len .Files) .Changed}}<p class="drift-limits">{{len .Files}} of {{.Changed}} changed files shown</p>{{end}}
+    {{range .Samples}}
+    <section id="{{.ID}}" class="drift-sample">
+        <h2 class="drift-title">{{.Title}}<small>{{template "driftCounts" .}}{{if lt (len .Rows) .Count}} · {{len .Rows}} shown{{end}}</small></h2>
+        {{$path := ""}}
+        {{range .Rows}}
+        {{if ne .Path $path}}{{$path = .Path}}<div class="drift-source">{{template "driftPath" .}}</div>{{end}}
+        <div class="drift-symbol">{{template "changeMark" .Kind}}<code>{{.Value}}</code></div>
+        {{end}}
+    </section>
     {{end}}
     {{if .Metrics}}
     <section id="drift-metrics">
-        <h2 class="drift-title">Changed metrics<small>Largest changes</small></h2>
+        <h2 class="drift-title">Changed metrics</h2>
         <table aria-label="Changed metrics">
-            <thead><tr><th scope="col">Metric</th><th scope="col">Scope</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
-            <tbody>{{range .Metrics}}
-            <tr><th scope="row" title="{{.Key}}">{{.Label}}</th>
-                <td>{{if gt .Copies 1}}{{.Copies}} files{{else}}{{template "driftScope" .}}{{end}}</td>
-                <td>{{.Value .Before}}</td><td>{{.Value .After}}</td><td class="{{if gt .After .Before}}added{{else}}removed{{end}}">{{.Change}}</td>
-            </tr>{{end}}</tbody>
+            <thead><tr><th scope="col">Metric</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+            {{range .MetricGroups}}
+            <tbody>
+            <tr><th class="drift-source" colspan="4" scope="rowgroup">{{if .Path}}{{template "driftPath" .}}{{else}}Multiple files{{end}}</th></tr>
+            {{range .Rows}}
+            <tr><th scope="row"><span title="{{.Key}}">{{.Label}}</span>{{with .Related}}<small class="related">{{range $i, $m := .}}{{if $i}} · {{end}}<span title="{{$m.Key}}">{{$m.Label}}</span>{{end}}</small>{{end}}{{if gt .Copies 1}} <small>· {{.Copies}} files</small>{{end}}</th>
+                <td>{{.Value .Before}}</td><td>{{.Value .After}}</td><td>{{.Change}}</td>
+            </tr>
+            {{end}}
+            </tbody>
+            {{end}}
         </table>
     </section>
     {{end}}
@@ -236,7 +201,7 @@
         .detail-tabs a:hover, .detail-tabs a[aria-current] { color: var(--ink); border-color: var(--ink); }
         {{template "chromestyle" .}}
         .shell { flex: 1; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; padding: 28px 24px 48px; max-width: var(--width); margin: 0 auto; }
-        .rail { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; gap: 28px; }
+        .rail { min-width: 0; align-self: start; display: flex; flex-direction: column; gap: 28px; }
         .rail-block { display: flex; flex-direction: column; }
         /* Rail headings are the section headings of every other page, a size down. */
         .rail-title { margin: 0; padding-bottom: 7px; border-bottom: 1px solid var(--ink); font-family: var(--display); font-size: 16px; font-weight: 700; letter-spacing: -0.1px; color: var(--ink); }
@@ -265,7 +230,23 @@
         main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
         .head { display: flex; flex-direction: column; gap: 12px; }
         .meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-        .scan-credit { margin: -6px 0 0; font-size: 12px; color: var(--ink-light); }
+        .scan-credit { grid-column: 2; grid-row: 1; text-align: right; margin: 5px 0 0; font-size: 12px; color: var(--ink-light); }
+        .shell:has(.scan-credit) { grid-template-rows: auto 1fr; row-gap: 18px; }
+        .shell:has(.scan-credit) main { grid-row: 1 / 3; }
+        .rail-title small { float: right; font: 400 12px/2 Inter, sans-serif; color: var(--ink-light); }
+        .badges-slot:not(:has(.badges)) { display: none; }
+        @media (min-width: 961px) { .rail .ids:not(:has(.references, .id-line:not(.formula))) { display: none; } }
+        .rail .prov .v { white-space: normal; overflow-wrap: anywhere; }
+        .rail .id-line, .rail .prov div:has(.k + a.mono) { flex-direction: column; gap: 2px; }
+        .rail .prov a.mono { text-align: left; }
+        .identity { display: grid; gap: 6px; overflow-wrap: anywhere; }
+        .identity > * { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: baseline; max-width: none; }
+        .identity .source { color: var(--ink-light); font: 500 11.5px/1.5 Inter, sans-serif; }
+        .digest > div { display: flex; align-items: center; gap: 6px; position: relative; min-width: 0; }
+        .digest .v { font: 12px/1.5 var(--mono); word-break: break-all; user-select: all; }
+        .copy-sha { border: 0; padding: 5px; line-height: 0; cursor: pointer; color: var(--ink-light); background: none; }
+        .copy-sha:hover { color: var(--blue); }
+        .digest [role=status] { position: absolute; right: 0; bottom: 100%; background: var(--paper); font-size: 12px; }
         .scan-credit a { text-decoration: underline; text-underline-offset: 2px; }
         .scan-credit a:hover { color: var(--ink); }
         .verdict { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--display); font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; color: #fff; background: var(--ink-light); cursor: default; }
@@ -349,32 +330,82 @@
         .pkg-title, .steps { display: flex; align-items: center; gap: 12px; }
         .pkg-title h1 { min-width: 0; overflow-wrap: anywhere; }
         .pkg-title small { font: 13px var(--mono); color: var(--ink-light); letter-spacing: 0; vertical-align: middle; }
-        .steps { margin-left: auto; white-space: nowrap; font-size: 13px; gap: 4px; color: var(--ink-soft); }
+        .steps { margin-left: auto; white-space: nowrap; font-size: 13px; gap: 14px; flex-wrap: wrap; justify-content: end; color: var(--ink-soft); }
         .steps a { color: var(--blue); }
-        .steps a:hover, .file-toggle:hover { text-decoration: underline; }
-        .steps .step { display: grid; place-items: center; width: 28px; height: 32px; font-size: 20px; color: var(--ink-soft); }
-        .steps .step[aria-disabled] { opacity: .35; }
-        .steps a.step:hover { color: var(--blue); text-decoration: none; background: var(--mist); border-radius: 4px; }
-        .pillbar { position: sticky; top: 0; z-index: 8; overflow: clip; background: var(--paper); padding: 9px 0; margin: -9px 0; min-width: 0; }
-        .versions { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; padding: 3px 0; gap: 0; }
-        .versions .pill { flex: none; min-height: 32px; white-space: nowrap; font-size: 12px; }
-        .versions .crit.hostile { border-radius: 1px; transform: rotate(45deg) scale(.9); }
-        .versions .mate { border-color: var(--ink); color: var(--ink); }
-        .wire { display: flex; flex: 1 0 34px; min-width: 0; position: relative; align-items: center; height: 32px; color: #acafb2; }
-        .wire svg { display: block; width: 100%; height: 26px; overflow: visible; }
-        .wire path { vector-effect: non-scaling-stroke; }
-        .wire.rise { color: var(--hostile); }
-        .wire.fall { color: var(--benign); }
-        .wire:hover, .wire:focus-visible { background: var(--mist); border-radius: 5px; }
-        .wire[aria-current]::after { content: ""; position: absolute; bottom: -2px; height: 2px; background: var(--ink); left: 3px; right: 3px; }
-        .detail-tabs { align-items: center; }
-        .file-toggle { font: inherit; font-size: 12px; color: var(--blue); background: none; border: none; margin-left: auto; cursor: pointer; }
-        .ids[hidden] { display: none; }
-        .ids .v { overflow-wrap: anywhere; }
-        .ids .v a { color: var(--blue); }
+        .steps a:hover { text-decoration: underline; }
+        .versions {
+            --span: 114px; --short: 18px; --space: 5px; --pad: 10px;
+            display: flex; align-items: center; gap: var(--space); white-space: nowrap;
+            min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px 0;
+            font: 500 12px/1.4 var(--mono);
+        }
+        .versions .pill {
+            flex: none; padding: 6px var(--pad); border-radius: 24px; letter-spacing: -.2px;
+            color: var(--ink-soft); background: var(--mist); max-width: 60%; overflow: hidden; text-overflow: ellipsis;
+        }
+        .versions .benign { color: #106639; background: #e5f7ea; --ring: #188451; }
+        .versions .suspicious { color: #725100; background: #fff3bc; --ring: #ad7d00; }
+        .versions .hostile { color: #ad1037; background: #ffedf1; --ring: #c11340; }
+        .versions .dual-use { color: var(--dual-use); background: #f3e8ff; }
+        .versions .pill[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ring,currentColor); font-weight: 600; }
+        .versions a:hover, .versions a:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+        .wire {
+            --line: #abb2bd; flex: none; width: var(--short); height: 54px; position: relative;
+            display: flex; align-items: center; justify-content: center; color: var(--ink-light);
+            font: 400 11.5px/1.3 Inter, sans-serif; font-variant-numeric: tabular-nums;
+        }
+        .wire.detailed { width: var(--span); }
+        .wire[aria-current] { --line: #778294; }
+        .wire::before { content: ""; position: absolute; inset-inline: 0; height: 1px; background: var(--line); }
+        .wire::after { content: ""; position: absolute; right: 1px; width: 5px; height: 5px; border: solid var(--line); border-width: 1px 1px 0 0; transform: rotate(45deg); }
+        .wire .elapsed:not(:empty) { position: relative; padding: 0 6px; background: var(--paper); font-weight: 500; }
+        .wire .risk, .wire .behavior { position: absolute; }
+        .wire .risk { bottom: calc(50% + 10px); }
+        .wire .behavior { top: calc(50% + 10px); }
+        .wire .rise b { color: var(--hostile); }
+        .wire .fall b { color: var(--benign); }
+        .versions + .detail-tabs { margin-top: -8px; }
         #evidence .region + .region { margin-top: 0; }
-        .drift-rate { margin: 0; color: var(--ink-soft); font-size: 13px; }
-        #evidence .region, .drift-view details, .drift-view section { scroll-margin-top: 64px; }
+        #evidence .region { scroll-margin-top: 16px; }
+        @media (max-width: 1060px) {
+            .versions { --span: 100px; --short: 12px; --pad: 7px; --space: 3px; font-size: 11px; }
+            .wire { font-size: 11px; }
+        }
+        @media (max-width: 600px) {
+            .versions { --span: 80px; --short: 10px; --pad: 5px; --space: 2px; font-size: 10.5px; }
+            .versions .pill { padding-block: 4px; }
+            .wire { font-size: 10px; }
+            .wire .elapsed:not(:empty) { padding: 0 2px; }
+            .wire .risk { bottom: calc(50% + 14px); }
+            .wire .behavior { top: calc(50% + 14px); }
+            .wire::after { width: 4px; height: 4px; }
+        }
+        @media (max-width: 490px) {
+            .versions { --span: 61px; --short: 8px; --pad: 4px; font-size: 10px; }
+            .wire { height: 72px; }
+            .wire .elapsed:not(:empty) { position: absolute; bottom: calc(50% + 14px); }
+            .wire .risk:not(:empty) + .elapsed { bottom: calc(50% + 28px); }
+        }
+        @media (max-width: 427px) {
+            .versions { --span: 53px; --pad: 3.5px; font-size: 9.5px; }
+            .versions .pill { letter-spacing: -.36px; }
+        }
+        @media (max-width: 389px) {
+            .versions { --span: 44px; --short: 7px; --pad: 3px; }
+            .wire { font-size: 9.5px; }
+            .wire .behavior { display: flex; align-items: center; flex-direction: column; line-height: 1.16; }
+        }
+        @media (max-width: 365px) {
+            .versions { --span: 39px; --short: 6px; --pad: 2.5px; --space: 1.25px; font-size: 9px; }
+            .versions .pill { letter-spacing: -.45px; }
+            .wire { font-size: 9px; }
+        }
+        @media (max-width: 340px) {
+            .versions { --pad: 1.5px; --space: 1px; }
+        }
+        .versions:has(.pill:nth-child(3):last-child) { --span: 114px; --pad: 8px; font-size: 12px; }
+        .versions:has(.pill:nth-child(3):last-child) .wire { font-size: 11.5px; }
+        .versions:has(.pill:nth-child(3):last-child) .behavior { display: block; }
         {{end}}
         .crit { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-light); }
         .crit.benign { background: var(--benign); }
@@ -417,75 +448,60 @@
         .hex .ascii { color: var(--ink-light); white-space: pre; }
         .note { margin: 0; font-size: 13px; color: var(--ink-mid); }
         {{if .Drift}}
-        .rail { max-height: calc(100vh - 48px); overflow-y: auto; }
         .drift-view { overflow-wrap: anywhere; min-width: 0; }
-        .drift-view :is(section, details) { scroll-margin-top: 16px; }
-        .drift-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 13px var(--mono); padding: 10px 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
-        .drift-versions a { color: var(--blue); }
-        .drift-versions a:hover, a.scope:hover { text-decoration: underline; color: var(--blue); }
-        .drift-versions span:not(.sr-only) { margin-left: auto; padding: 3px 6px; border-radius: 4px; background: var(--mist); font: 500 12px Inter, sans-serif; }
-        .drift-mobile { display: none; }
-        .drift-summary h2 { margin: 2px 0 10px; padding: 0; border: none; font-size: 24px; line-height: 1.25; }
-        .drift-summary div { display: grid; grid-template-columns: 92px 1fr; margin-top: 5px; font-size: 14px; color: var(--ink-mid); }
-        .drift-summary b { font-size: 13px; font-weight: 500; color: var(--ink-soft); }
-        .drift-view strong { display: inline-block; font-weight: 600; text-transform: capitalize; }
+        .drift-view section { scroll-margin-top: 16px; }
+        .drift-title { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 0; font-size: 18px; }
+        .drift-title small, .drift-files small { margin-left: auto; color: var(--ink-soft); font: 400 13px/1.5 Inter, sans-serif; letter-spacing: normal; font-variant-numeric: tabular-nums; }
+        .drift-title small { text-align: right; }
+        #drift-heading { flex-wrap: wrap; border: none; font: 600 15px/1.5 Inter, sans-serif; }
+        .drift-view .region-title a { font: 600 13px/1.5 var(--mono); color: var(--ink); }
+        .drift-view .region-loc span { color: var(--change); }
+        .drift-files .Added { color: var(--benign); }
+        .drift-files .Removed { color: var(--hostile); }
+        .drift-summary > div { display: grid; grid-template-columns: 92px 1fr; margin-top: 6px; color: var(--ink-mid); }
+        .drift-summary b { font-weight: 500; color: var(--ink-soft); }
+        .drift-summary p { margin: 6px 0 0; }
+        .drift-limits { color: var(--ink-soft); font-size: 12px; }
+        .drift-view strong { display: inline-block; font-weight: 600; }
+        .drift-view strong::first-letter { text-transform: uppercase; }
         .drift-view strong.hostile { color: var(--hostile); }
         .drift-view strong.suspicious { color: var(--suspicious); }
         .drift-view strong.benign { color: var(--benign); }
         .drift-view strong.notable { color: var(--notable); }
-        .drift-links h2, .drift-links a, .drift-links > div, .drift-title, .drift-samples section > div { display: flex; gap: 8px; align-items: center; }
-        .drift-links a, .drift-links > div, .drift-samples section > div { border-bottom: 1px solid var(--rule-soft); padding: 9px 0; font-size: 13px; }
-        .drift-links a:hover, .drift-view summary:hover { color: var(--blue); }
-        .drift-links code, .drift-samples code { font: 12px/1.6 var(--mono); }
-        .drift-links code, .scope { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; unicode-bidi: isolate; text-align: left; }
-        .drift-links small, .drift-title small, .drift-title button { flex: none; margin-left: auto; font: 400 12px Inter, sans-serif; color: var(--ink-soft); letter-spacing: normal; }
-        .drift-links small span, .drift-title small span, #drift-metrics td:last-child { color: var(--change); font-variant-numeric: tabular-nums; }
-        .drift-title { font-size: 18px; margin-top: 6px; }
-        .drift-title button { padding: 3px; border: none; background: none; color: var(--blue); cursor: pointer; }
-        .drift-title button:hover { text-decoration: underline; }
-        .drift-view .region { display: block; }
+        .drift-view a { color: var(--blue); }
+        .drift-view a:hover { text-decoration: underline; }
         .drift-view .region:target::before { background: var(--toxic-muted); }
-        .drift-view .code { margin-top: 9px; }
-        .drift-view .region-title { font-family: Inter, sans-serif; font-weight: 600; color: inherit; }
-        .drift-view .region-loc { white-space: normal; max-width: 45%; color: var(--ink-soft); }
-        .drift-view summary { cursor: pointer; }
-        .drift-view .region-head { align-items: center; list-style: none; }
-        .drift-view .region-head::-webkit-details-marker { display: none; }
-        .drift-view .region-head::after { content: ""; flex: none; width: 6px; height: 6px; margin-right: 4px; border: solid var(--ink-soft); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
-        .drift-view [open] > .region-head::after { transform: rotate(45deg); }
-        .drift-traits { margin-top: 6px; font-size: 13px; }
-        .drift-traits summary { width: fit-content; color: var(--ink-soft); padding: 3px 0; }
-        .drift-traits > div { display: grid; grid-template-columns: 18px 80px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--rule-soft); }
+        .drift-view .region-loc { color: var(--ink-soft); }
+        .drift-view .line:not(.gap) .src { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .drift-view .hex .line .src { white-space: pre; }
+        .drift-traits > div { display: grid; align-items: start; grid-template-columns: 18px 80px 1fr; gap: 8px; padding: 4px 0; font-size: 13px; }
         .drift-traits code { display: block; color: var(--ink-soft); font: 11.5px/1.5 var(--mono); }
-        .drift-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; }
-        .scope { display: block; color: var(--ink-soft); font: 11.5px/1.6 var(--mono); }
-        .drift-samples .scope { margin-left: auto; flex: none; max-width: 43%; }
+        .drift-path, .drift-symbol code { font: 12.5px/1.55 var(--mono); }
+        .drift-files > div, .drift-symbol { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule-soft); }
+        .drift-files small { flex: none; }
+        .drift-files .drift-source { display: flex; gap: 10px; align-items: center; background: var(--mist); padding: 7px 8px; }
+        .drift-files .drift-source small { font-weight: 500; }
+        .drift-files > div { padding-inline: 8px; }
+        .drift-title small span { color: var(--change); }
+        .drift-source { padding: 10px 0 4px; margin: 0; color: var(--ink-soft); }
+        .drift-symbol { display: inline-flex; max-width: 100%; gap: 6px; padding: 4px 0; margin-right: 14px; border: 0; vertical-align: top; }
+        .drift-symbol code { white-space: pre-wrap; }
         #drift-metrics table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
-        #drift-metrics :is(th, td) { padding: 8px 4px; border-bottom: 1px solid var(--rule); font-weight: 400; }
+        #drift-metrics :is(th, td) { padding: 8px 6px; border-bottom: 1px solid var(--rule); font-weight: 400; }
+        #drift-metrics .related { display: block; font-size: 12px; color: var(--ink-soft); }
         #drift-metrics thead th { font-weight: 500; color: var(--ink-soft); font-size: 12px; }
-        #drift-metrics tr > :first-child { text-align: left; width: 30%; }
-        #drift-metrics tr > :nth-child(2) { text-align: left; width: 25%; }
+        #drift-metrics tr > :first-child { text-align: left; width: 46%; padding-left: 0; }
+        #drift-metrics .drift-source { background: var(--mist); padding: 5px 8px; }
+        #drift-metrics .drift-path { color: var(--ink-soft); }
         #drift-metrics tbody tr:hover { background: var(--cream); }
-        @media (max-width: 960px) {
-            .shell { grid-template-columns: minmax(0, 1fr); }
-            .rail { display: none; }
-            .drift-mobile { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; font-size: 14px; }
-            .drift-versions { border: none; padding: 0; }
-            .drift-summary h2 { font-size: 21px; }
-            .drift-view .region-loc { order: 1; }
-        }
         @media (max-width: 600px) {
-            .drift-view .region-title { font-size: 14px; }
-            .drift-summary div { display: block; font-size: 13px; }
-            .drift-summary b { margin-right: 8px; }
             .drift-title { font-size: 16px; }
-            .drift-traits > div { grid-template-columns: 18px 1fr; }
+            .drift-summary > div { grid-template-columns: 76px 1fr; font-size: 13px; }
+            .drift-view .region-title { font-size: 14px; }
+            .drift-traits > div { grid-template-columns: 18px 1fr; gap: 3px 8px; }
             .drift-traits > div > span:last-child { grid-column: 2; }
-            #drift-metrics :is(thead,tbody,table) { display: block; }
-            #drift-metrics tr { display: grid; align-items: center; grid-template-columns: 36% 21% 21% 22%; border-bottom: 1px solid var(--rule); padding: 7px 0; }
-            #drift-metrics :is(th, td):nth-child(n) { border: 0; padding: 0 1px; width: auto; font-size: 12px; min-width: 0; }
-            #drift-metrics thead th:nth-child(2) { display: none; }
-            #drift-metrics td:nth-child(2) { grid-area: 2 / 1 / 3 / 5; }
+            #drift-metrics :is(th, td) { padding: 7px 2px; font-size: 12px; }
+            #drift-metrics tr > :first-child { width: 34%; }
         }
         {{end}}
         .change-mark { flex: none; width: 18px; text-align: center; font: bold 14px/18px var(--mono); user-select: none; }
@@ -568,7 +584,12 @@
         @media (max-width: 960px) {
             body { font-size: 15px; }
             .shell { grid-template-columns: 1fr; gap: 20px; padding: 16px 18px 28px; }
-            .rail { position: static; }
+            .shell:has(.scan-credit) { display: flex; flex-direction: column; }
+            .scan-credit { order: -1; margin: 0 0 -10px; font-size: 11px; }
+            .identity > * { grid-template-columns: 56px minmax(0,1fr); }
+            .digest .v { font-size: 11px; }
+            .steps { gap: 4px 10px; font-size: 12px; }
+            .rail .ids:not(:has(.id-line)) { display: none; }
             /* No drawing on a phone: the formula reads as text under the URL.
                Download and rescan stay, since a zoomed desktop lands here too. */
             .compound { display: none; }
@@ -584,12 +605,12 @@
             .region { padding-left: 12px; }
             .region-head { flex-wrap: wrap; gap: 4px 10px; }
             .region-head .region-title { flex: 1 1 0; min-width: 0; }
+            .drift-view .region-loc { width: auto; margin-left: auto; }
             .region-loc { margin-left: 0; width: 100%; font-size: 11px; }
             .code { overflow-x: auto; }
             .line { grid-template-columns: 36px minmax(0, 1fr); gap: 8px; padding: 2px 8px; font-size: 12px; }
             .hex .line { grid-template-columns: 60px minmax(0, 1fr); }
             .hex .ascii { display: none; }
-            .drift-view .region-loc { max-width: none; }
             .diff .line { grid-template-columns: 4ch 4ch 18px minmax(0, 1fr); gap: 6px; }
             .diff.hex .line { grid-template-columns: 64px 18px minmax(41ch, 1fr); min-width: calc(41ch + 110px); }
         }
@@ -683,40 +704,26 @@
                     </span>
                     {{end}}
                 </div>
-                <p class="scan-credit">Powered by <a href="https://atomdrift.org/scan/">Atomdrift Scan</a></p>
                 {{with .Ribbon}}
                 <div class="pkg-title">
                     <h1>{{.Name}} <small>{{.Ecosystem}}</small></h1>
                     <nav class="steps" aria-label="Version navigation">
-                        {{with .Latest}}<a href="{{.}}">Latest →</a>{{else}}<span>Latest</span>{{end}}
-                        {{with .Prev}}<a class="step" href="{{.}}" rel="prev" aria-label="Previous release" aria-keyshortcuts="ArrowLeft">‹</a>{{else}}<span class="step" aria-disabled="true">‹</span>{{end}}
-                        {{with .Next}}<a class="step" href="{{.}}" rel="next" aria-label="Next release" aria-keyshortcuts="ArrowRight">›</a>{{else}}<span class="step" aria-disabled="true">›</span>{{end}}
+                        {{with .Prev}}<a hidden href="{{.}}" rel="prev" aria-label="Previous release" aria-keyshortcuts="ArrowLeft"></a>{{end}}
+                        {{with .Next}}<a hidden href="{{.}}" rel="next" aria-label="Next release" aria-keyshortcuts="ArrowRight"></a>{{end}}
+                        {{with .Latest}}<a href="{{.}}">Latest →</a>{{end}}
+                        {{with .All}}<a href="{{.}}">All versions ↗</a>{{end}}
                     </nav>
                 </div>
-            </div>
-            <div class="pillbar">
-                <nav class="release-pills versions" aria-label="Releases, oldest to newest" {{if .Rates}}data-estimates="{{.Rates}}"{{else}}data-rates="/file/{{$.SHA256}}/rates"{{end}}>
-                    {{range .Pills}}
-                    {{if .CompareURL}}
-                    <a class="wire {{.Direction}}" href="{{.CompareURL}}" title="{{.Description}} · Behavior change unavailable" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
-                        <svg viewBox="0 -13 48 26" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
-                            <path stroke-dasharray="3 3" d="{{if .Direction}}M0 0C15 0 16 -13.5 29 -13.5C37 -13.5 40 -9 48 -9{{else}}M0 0H48{{end}}"{{if eq .Direction "fall"}} transform="scale(1 -1)"{{end}}/>
-                        </svg>
-                    </a>
-                    {{end}}
-                    <a class="pill{{if .Compared}} mate{{end}}" href="{{.URL}}" data-sha="{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} title="{{.Version}} · {{.Crit}}">{{template "crit" .Crit}}{{.Version}}</a>
-                    {{end}}
-                </nav>
-            </div>
-            <div class="head">
                 {{else}}<h1>{{.Headline}}</h1>{{end}}
                 <p class="action-note" id="action-note"></p>
-                {{if not .Drift}}
-                {{with .Summary}}<p class="summary">{{.}}</p>{{end}}
-                {{with .RegistryDesc}}<p class="registry-desc">“{{.}}”</p>{{end}}
-                {{template "depbadges" .}}
-                {{if .MembersTraits}}{{.MembersTraits}}{{else}}{{template "findingsbody" .}}{{end}}
-                {{end}}
+                <div class="identity">
+                    {{with .Summary}}<p class="summary"><span class="source">{{if $.ReviewDescription}}Review{{else}}LLM{{end}}</span><span>{{.}}</span></p>{{end}}
+                    {{with .RegistryDesc}}<p class="registry-desc"><span class="source" aria-label="Registry description">{{if $.Ribbon}}{{$.Ribbon.Ecosystem}}{{else}}Registry{{end}}</span><span>“{{.}}”</span></p>{{end}}
+                    <div class="digest"><span class="source">SHA-256</span><div><span class="v">{{.SHA256}}</span>
+                        <button hidden type="button" class="copy-sha" aria-label="Copy SHA-256" title="Copy SHA-256"><svg viewBox="0 0 20 20" width="15" height="15" stroke="currentColor" fill="none" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V4q0-1 1-1h9v1"/></svg></button>
+                        <span role="status"></span>
+                    </div></div>
+                </div>
                 {{if .ReleaseFiles}}
                 <nav class="release-files" aria-label="Files in this release">
                     <span class="k">Files</span>
@@ -728,16 +735,28 @@
                 {{end}}
                 {{if not .Ribbon}}{{template "fileIDs" .}}{{end}}
             </div>
+            {{with .Ribbon}}
+            <nav class="versions" aria-label="Releases, oldest to newest" {{if .Rates}}data-estimates="{{.Rates}}"{{else}}data-rates="/file/{{$.SHA256}}/rates"{{end}}>
+                {{range .Pills}}
+                {{if .CompareURL}}
+                <a class="wire{{if .Detailed}} detailed{{end}}" href="{{.CompareURL}}" title="{{.Description}}" aria-label="Compare {{.Description}}"{{if .SelectedPair}} aria-current="true"{{end}}>
+                    {{if .Detailed}}<span class="risk"></span><span class="elapsed"></span><span class="behavior"></span>{{end}}
+                </a>
+                {{end}}
+                <a class="pill {{.Crit}}" href="{{.URL}}" data-sha="{{.SHA256}}"{{if .Active}} aria-current="page"{{end}} aria-label="Version {{.Version}}, {{.Crit}}" title="{{.Version}} · {{.Crit}}">{{.Version}}</a>
+                {{end}}
+            </nav>
+            {{end}}
             {{if .HasDrift}}
             <nav class="detail-tabs" aria-label="Analysis views">
                 <a href="/{{.SHA256}}"{{if not .Drift}} aria-current="page"{{end}}>Evidence</a>
                 <a href="/{{.SHA256}}?tab=drift"{{if .Drift}} aria-current="page"{{end}}>Drift</a>
-                {{if .Ribbon}}<button class="file-toggle" type="button" aria-expanded="true" aria-controls="file-info" hidden>File details</button>{{end}}
             </nav>
-            {{if .Ribbon}}{{template "fileIDs" .}}{{end}}
             {{end}}
             {{if .Drift}}{{template "driftBody" .Drift}}{{else}}
-            {{if not .Ribbon}}<h2>Evidence</h2>{{end}}
+            {{template "depbadges" .}}
+            {{if .MembersTraits}}{{.MembersTraits}}{{else}}{{template "findingsbody" .}}{{end}}
+            {{if not .HasDrift}}<h2>Evidence</h2>{{end}}
             <div class="evidence" id="evidence">
                 {{if .DeferredMembers}}<div class="evidence-pending" id="members-loading" role="status"><span class="sr-only">Loading archive evidence.</span><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div><div class="skel-region"><span class="skel-head"></span><span class="skel-code"></span></div></div>{{end}}
                 {{if .MembersHTML}}{{.MembersHTML}}{{else}}{{template "contentBody" .}}{{end}}
@@ -745,8 +764,8 @@
             </div>
             {{end}}
         </main>
+        <p class="scan-credit">Powered by <a href="https://atomdrift.org/scan/">Atomdrift Scan</a></p>
         <aside class="rail">
-            {{with .Drift}}{{template "driftRail" .}}{{else}}
             {{if .MaleculeSVG}}
             <div class="compound">
                 {{.MaleculeSVG}}
@@ -757,20 +776,20 @@
                 {{with .ShapeURL}}<a href="{{.}}">Same shape ›</a>{{end}}
             </div>
             {{end}}
-            {{range .ShortProv}}
+            {{range .ShortProv}}{{with .Compact}}
             <div class="rail-block">
-                <h2 class="rail-title">{{.Title}}</h2>
+                <h2 class="rail-title">{{.Title}}{{with .Date}}<small>{{.}}</small>{{end}}</h2>
                 <div class="prov">
                     {{range .Rows}}<div>{{if not .Label}}{{if .Href}}<a class="whole" href="{{.Href}}" title="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}} draggable="false">{{.Value}}</a>{{else}}<span class="whole">{{.Value}}</span>{{end}}{{else}}<span class="k">{{.Label}}</span>{{if .Href}}<a class="v{{if .Mono}} mono{{end}}" href="{{.Href}}" title="{{if .Title}}{{.Title}}{{else}}{{.Value}}{{end}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Value}}</a>{{else}}<span class="v{{if .Mono}} mono{{end}}" title="{{if .Title}}{{.Title}}{{else}}{{.Value}}{{end}}">{{.Value}}</span>{{end}}{{end}}</div>{{with .Note}}<p class="prov-note">{{.}}</p>{{end}}{{end}}
                 </div>
             </div>
-            {{end}}
+            {{end}}{{end}}
+            {{if .Ribbon}}{{template "fileIDs" .}}{{end}}
             {{if .Parents}}
             <div class="rail-block">
                 <h2 class="rail-title">Found inside</h2>
                 <div class="parents">{{range .Parents}}<a href="/{{.SHA256}}" title="{{.Path}}">{{.Filename}}</a>{{end}}</div>
             </div>
-            {{end}}
             {{end}}
         </aside>
     </div>
@@ -786,31 +805,6 @@
             </div>
         </form>
     </dialog>
-    {{end}}
-    {{if .Drift}}
-    <script nonce="{{.Nonce}}">
-    (() => {
-        const toggle = document.getElementById("drift-expand");
-        const traits = Array.from(document.querySelectorAll(".drift-traits"));
-        if (toggle) {
-            const expanded = () => traits.every(t => t.open && t.parentElement.open);
-            const update = () => { toggle.textContent = expanded() ? "Hide all traits" : "Show all traits"; };
-            toggle.hidden = false;
-            toggle.onclick = () => {
-                const show = !expanded();
-                for (const t of traits) {
-                    if (show) t.parentElement.open = true;
-                    t.open = show;
-                }
-            };
-            document.querySelector(".drift-view").addEventListener("toggle", update, true);
-        }
-        document.addEventListener("click", e => {
-            const link = e.target.closest('a[href^="#drift-file-"]');
-            if (link) document.getElementById(link.hash.slice(1)).open = true;
-        });
-    })();
-    </script>
     {{end}}
     {{if .Ribbon}}<script nonce="{{.Nonce}}" src="/static/js/ribbon.js?v={{.BuildCommit}}"></script>{{end}}
     <script nonce="{{.Nonce}}" src="/static/js/menu.js?v={{.BuildCommit}}"></script>

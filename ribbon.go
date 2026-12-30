@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const ribbonSize = 7
+const ribbonSize = 5
 
 // Optional navigation shares one deadline across all batches.
 const releaseLookupTimeout = 250 * time.Millisecond
@@ -29,16 +29,15 @@ type packageRelease struct {
 }
 
 type releasePill struct {
-	Version, SHA256, Crit                   string
-	URL, CompareURL, Direction, Description string
-	ID                                      int64
-	Active, Compared, SelectedPair          bool
+	Version, SHA256, Crit          string
+	URL, CompareURL, Description   string
+	ID                             int64
+	Active, Detailed, SelectedPair bool
 }
 
 type releaseRibbon struct {
 	Name, Ecosystem, Latest, Prev, Next, All, Rates string
 	Pills                                           []releasePill
-	Package                                         []ProvenanceRow
 }
 
 // The samples_release index orders version strings lexically. Read only
@@ -293,29 +292,21 @@ func releaseURL(sha string, drift bool) string {
 
 func (p *releasePill) connect(prev packageRelease) {
 	p.CompareURL = releaseURL(p.SHA256, true) + "&from=" + prev.SHA256
-	a, b := critOrder(prev.Crit), critOrder(p.Crit)
-	var risk string
-	switch {
-	case a == 0 || b == 0:
-		risk = "Unknown risk"
-	case b > a:
-		p.Direction, risk = "rise", "Risk increased"
-	case b < a:
-		p.Direction, risk = "fall", "Risk decreased"
-	default:
-		risk = "Same verdict"
-	}
-	p.Description = prev.Version + " → " + p.Version + " · " + risk
+	p.Description = prev.Version + " → " + p.Version + " · " + prev.Crit + " → " + p.Crit
 }
 
 func newRibbon(base string, releases, window []packageRelease, at int, drift bool) *releaseRibbon {
 	eco, name, _, _ := purlCoords(base)
 	bar := &releaseRibbon{Name: name, Ecosystem: eco, All: allVersionsURL(base)}
+	// Show both neighbors of the open release, or the nearest two
+	// comparisons at either end of the window.
+	start := max(1, min(at, len(window)-2))
 	var previous packageRelease
 	for i, r := range window {
 		pill := releasePill{ID: r.ID, Version: r.Version, SHA256: r.SHA256, Crit: r.Crit, URL: releaseURL(r.SHA256, drift), Active: i == at}
 		if i > 0 {
 			pill.connect(previous)
+			pill.Detailed = i == start || i == start+1
 			if i == at+1 {
 				pill.CompareURL = releaseURL(window[at].SHA256, true) + "&to=" + r.SHA256
 			}
@@ -404,7 +395,6 @@ func (bar *releaseRibbon) compare(ctx context.Context, res *storedResult, at int
 				baselineCache.SetTTL(bar.Pills[at+1].ID, after.Drift.Baseline, verdictTTL)
 			}
 			after.Drift = compareFrom(after.Drift, active)
-			bar.Pills[at+1].Compared = true
 			bar.Pills[at+1].SelectedPair = true
 			return compareDrift(ctx, &after, res)
 		}
@@ -416,7 +406,6 @@ func (bar *releaseRibbon) compare(ctx context.Context, res *storedResult, at int
 		}
 		if current.Drift.Baseline == prev.SHA256 {
 			bar.Pills[at].SelectedPair = true
-			prev.Compared = true
 		}
 	}
 	return loadDrift(ctx, &current)
@@ -456,15 +445,10 @@ func prepareRibbon(r *http.Request, res *storedResult, data *resultData, release
 	drift := q.Get("tab") == "drift"
 	data.Ribbon = newRibbon(res.PURLBase, releases, window, at, drift)
 	data.Ribbon.Rates = prepareRates(data.SHA256, window, at)
-	data.ShortProv = slices.DeleteFunc(data.ShortProv, func(g ProvenanceGroup) bool {
-		if g.Title != "Package" {
-			return false
-		}
-		data.Ribbon.Package = slices.DeleteFunc(g.Rows, func(row ProvenanceRow) bool { return row.Label == "Versions" })
-		return true
-	})
+	data.ShortProv = releaseProvenance(data, res)
 	data.HasDrift = true
 	if drift {
 		data.Drift = data.Ribbon.compare(r.Context(), res, at, q.Get("from"), q.Get("to"))
+		data.Drift.InRibbon = slices.ContainsFunc(data.Ribbon.Pills, func(p releasePill) bool { return p.SelectedPair })
 	}
 }

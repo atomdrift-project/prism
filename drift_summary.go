@@ -12,57 +12,119 @@ import (
 
 const driftDetailLimit = 10
 
-// Only classify plain numeric releases. Never infer a patch from a digest,
-// a filename, or a distributor's version suffix.
-func driftRelease(before, after string) string {
-	if before == "" || after == "" {
+func (v *driftView) Limits() string {
+	var notes []string
+	if !v.hasEvidence() {
 		return ""
 	}
-	if before == after {
-		return "Same version"
+	if len(v.FileViews) == 0 && v.Changed > 0 {
+		notes = append(notes, "No source diff")
 	}
-	parse := func(s string) []uint64 {
-		var numbers []uint64
-		s, _, _ = strings.Cut(strings.TrimLeft(s, "vV="), "+")
-		for part := range strings.SplitSeq(s, ".") {
-			n, err := strconv.ParseUint(part, 10, 64)
-			if err != nil {
-				return nil
-			}
-			numbers = append(numbers, n)
-		}
-		return numbers
+	if v.Incomplete {
+		notes = append(notes, "Incomplete index (recorded paths only)")
+	} else if v.Partial {
+		notes = append(notes, "Partial coverage")
 	}
-	a, b := parse(before), parse(after)
-	if len(a) == 0 || len(b) == 0 {
-		return ""
-	}
-	for i := range max(len(a), len(b)) {
-		var old, now uint64
-		if i < len(a) {
-			old = a[i]
-		}
-		if i < len(b) {
-			now = b[i]
-		}
-		if now == old {
-			continue
-		}
-		if now < old {
-			return "Downgrade"
-		}
-		label := [...]string{"Major", "Minor", "Patch"}[min(i, 2)]
-		if now-old > 1 {
-			label += " +" + strconv.FormatUint(now-old, 10)
-		}
-		return label
-	}
-	return "Same version"
+	return strings.Join(notes, " · ")
 }
 
 type driftFileLink struct {
-	Path, Anchor, Crit, State string
+	Path, Anchor, State, Size string
 	Added, Removed            int
+}
+
+func signedBytes(n int64) string {
+	if n > 0 {
+		return "+" + commaInt(n) + " B"
+	}
+	return strings.Replace(commaInt(n), "-", "−", 1) + " B"
+}
+
+// The context is a selection of recorded edits. Compare displayed bytes
+// with the file delta only for a single region of paired text lines.
+type driftRegion struct {
+	*fileView
+
+	Excerpt        string
+	Added, Removed int
+}
+
+func (r *driftRegion) describe(link *driftFileLink, literals *driftSample) {
+	var bytes int64
+	for _, w := range r.Windows {
+		for _, block := range w.Blocks {
+			for j := range block.Rows {
+				d := block.Rows[j].Drift
+				if d == nil {
+					continue
+				}
+				switch d.Kind {
+				case "added":
+					r.Added++
+					bytes += int64(len(d.Text))
+				case "removed":
+					r.Removed++
+					bytes -= int64(len(d.Text))
+				default:
+					continue
+				}
+			}
+			if block.Diff && !block.Hex {
+				literals.compare(*link, quotedStrings(block, "removed"), quotedStrings(block, "added"))
+			}
+		}
+	}
+	if r.Added+r.Removed == 0 {
+		return
+	}
+	link.Added += r.Added
+	link.Removed += r.Removed
+	r.Excerpt = "Partial diff"
+	if r.Added == r.Removed && len(r.Windows) == 1 && len(r.Windows[0].Blocks) == 1 && !r.Windows[0].Blocks[0].Hex {
+		r.Excerpt += " · Shown edit " + signedBytes(bytes)
+	}
+}
+
+type driftFileGroup struct {
+	Prefix, State string
+	Files         []driftFileLink
+}
+
+// Factor out shared directories within each run of the same file status.
+// Don't clean the original paths or reorder the ranked files.
+func (v *driftView) FileGroups() []driftFileGroup {
+	var groups []driftFileGroup
+	// Files with recorded regions already have a path and edit counts.
+	files := slices.DeleteFunc(slices.Clone(v.Files), func(f driftFileLink) bool { return f.Anchor != "" })
+	for len(files) > 0 {
+		n := 1
+		for n < len(files) && files[n].State == files[0].State {
+			n++
+		}
+		group := driftFileGroup{Files: slices.Clone(files[:n])}
+		if n > 1 {
+			prefix := files[0].Path
+			for _, file := range files[1:n] {
+				i := 0
+				for i < len(prefix) && i < len(file.Path) && file.Path[i] == prefix[i] {
+					i++
+				}
+				prefix = prefix[:i]
+			}
+			group.Prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
+			if group.Prefix != "" {
+				group.State = files[0].State
+				for i := range group.Files {
+					f := &group.Files[i]
+					f.Path = strings.TrimPrefix(f.Path, group.Prefix)
+					f.State = ""
+				}
+			}
+		}
+		groups = append(groups, group)
+		files = files[n:]
+	}
+	return groups
 }
 
 type driftExample struct {
@@ -75,7 +137,9 @@ type driftSample struct {
 	Added, Removed int
 }
 
-// Use signed rows only for a two-sided diff. The file navigator's counts
+func (s *driftSample) Count() int { return s.Added + s.Removed }
+
+// Use signed rows only for a two-sided diff. The file counts
 // describe the displayed windows, never the unseen rest of a member.
 func (v *driftView) describe(pairs []driftPair) {
 	imports := driftSample{ID: "drift-imports", Title: "Imported symbols"}
@@ -90,36 +154,10 @@ func (v *driftView) describe(pairs []driftPair) {
 			index[file.Path] = n
 			v.Files = append(v.Files, driftFileLink{Path: file.Path, Anchor: "drift-file-" + strconv.Itoa(i)})
 		}
-		link := &v.Files[n]
-		v.FileViews[i].Anchor = "drift-file-" + strconv.Itoa(i)
-		for _, w := range file.Windows {
-			if len(w.Changes) > 0 {
-				v.HasTraits = true
-				if v.Headline == "" && w.Changes[0].Kind == "added" {
-					v.Headline = w.Changes[0].Desc
-				}
-				link.Crit = cmp.Or(link.Crit, w.Changes[0].Crit)
-			}
-			for _, block := range w.Blocks {
-				for j := range block.Rows {
-					row := &block.Rows[j]
-					if row.Drift == nil {
-						continue
-					}
-					switch row.Drift.Kind {
-					case "added":
-						link.Added++
-					case "removed":
-						link.Removed++
-					default:
-						continue
-					}
-				}
-				if block.Diff && !block.Hex {
-					literals.compare(*link, quotedStrings(block, "removed"), quotedStrings(block, "added"))
-				}
-			}
-		}
+		file.Anchor = "drift-file-" + strconv.Itoa(i)
+		region := driftRegion{fileView: file}
+		region.describe(&v.Files[n], &literals)
+		v.Regions = append(v.Regions, region)
 	}
 	for i := range pairs {
 		p := &pairs[i]
@@ -130,8 +168,14 @@ func (v *driftView) describe(pairs []driftPair) {
 			switch {
 			case p.old == nil:
 				link.State = "Added"
+				if p.new.Size > 0 {
+					link.Size = commaInt(p.new.Size) + " B"
+				}
 			case p.new == nil:
 				link.State = "Removed"
+				if p.old.Size > 0 {
+					link.Size = commaInt(p.old.Size) + " B"
+				}
 			default:
 				link.State = "Changed"
 			}
@@ -144,8 +188,22 @@ func (v *driftView) describe(pairs []driftPair) {
 		imports.compare(link, old.Imports, now.Imports)
 		exports.compare(link, exportNames(old), exportNames(now))
 		if p.old != nil && p.new != nil {
+			if link.Anchor != "" && p.old.Size > 0 && p.new.Size > 0 {
+				for j := range v.Regions {
+					region := &v.Regions[j]
+					if region.Path == link.Path && region.Excerpt != "" {
+						region.Excerpt += " · File total " + signedBytes(p.new.Size-p.old.Size)
+						break
+					}
+				}
+			}
 			v.addMetrics(link, p.old, p.new)
 		}
+	}
+	// A manifest edit that just echoes the two release labels is already
+	// visible in the source diff and the history.
+	if literals.Count() == 2 && len(literals.Rows) == 2 && literals.Rows[0].Value == v.CurrentLabel && literals.Rows[1].Value == v.BaselineLabel {
+		literals.Rows = nil
 	}
 	for _, s := range []driftSample{imports, exports, literals} {
 		if len(s.Rows) > 0 {
@@ -219,8 +277,77 @@ type driftMetric struct {
 	Copies              int
 }
 
+type driftMetricGroup struct {
+	Path, Anchor string
+	Rows         []driftMetricRow
+}
+
+type driftMetricRow struct {
+	*driftMetric
+
+	Related []driftMetric
+}
+
+func (m driftMetric) archiveCount() bool {
+	return strings.HasPrefix(m.Key, "archive.") && (strings.HasSuffix(m.Key, "_count") || strings.Contains(m.Key, ".method_counts."))
+}
+
+// ZIP counts often move together. Keep each label and print the shared
+// values once, only when the path and both measurements agree.
+func (g *driftMetricGroup) add(m driftMetric) {
+	if m.Copies == 1 && m.archiveCount() {
+		for i := range g.Rows {
+			row := &g.Rows[i]
+			if row.archiveCount() && row.Before == m.Before && row.After == m.After {
+				row.Related = append(row.Related, m)
+				return
+			}
+		}
+	}
+	g.Rows = append(g.Rows, driftMetricRow{driftMetric: &m})
+}
+
+// Keep the highest-ranked file first. A delta shared by multiple files
+// must not inherit the path of the first copy.
+func (v *driftView) MetricGroups() []driftMetricGroup {
+	var groups []driftMetricGroup
+	byPath := make(map[string]int)
+	for _, m := range v.Metrics {
+		path, anchor := m.Path, m.Anchor
+		if m.Copies > 1 {
+			path, anchor = "", ""
+		}
+		i, found := byPath[path]
+		if !found {
+			i = len(groups)
+			byPath[path] = i
+			groups = append(groups, driftMetricGroup{Path: path, Anchor: anchor})
+		}
+		groups[i].add(m)
+	}
+	return groups
+}
+
 func (m driftMetric) Label() string {
 	switch m.Key {
+	case "archive.script_count":
+		return "Scripts"
+	case "archive.hidden_file_count":
+		return "Hidden files"
+	case "archive.file_count":
+		return "Files"
+	case "archive.member_count":
+		return "Archive members"
+	case "archive.compression.method_counts.deflate":
+		return "Deflated entries"
+	case "archive.format.regular_count":
+		return "Regular files"
+	case "archive.local_header_signature_count":
+		return "Local header signatures"
+	case "archive.timing.mtime_dominant_count":
+		return "Entries with the most common timestamp"
+	case "archive.timing.sentinel_mtime_count":
+		return "Entries with sentinel timestamps"
 	case "text.lines":
 		return "Source lines"
 	case "file.size":

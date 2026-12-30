@@ -118,15 +118,15 @@ func lookupDriftTarget(ctx context.Context, sha, purl string, log *slog.Logger) 
 type driftView struct {
 	*driftRecord
 
-	BaselineLabel, CurrentLabel                     string
-	Release, Registry, Filename                     string
-	Status, Headline                                string
-	FileViews                                       []fileView
-	Files                                           []driftFileLink
-	Samples                                         []driftSample
-	Metrics                                         []driftMetric
-	Changed, Total                                  int
-	DifferentTraits, Partial, HasTraits, Incomplete bool
+	BaselineLabel, CurrentLabel                    string
+	Status                                         string
+	Regions                                        []driftRegion
+	FileViews                                      []fileView
+	Files                                          []driftFileLink
+	Samples                                        []driftSample
+	Metrics                                        []driftMetric
+	Changed, Total                                 int
+	InRibbon, DifferentTraits, Partial, Incomplete bool
 }
 
 type driftRow struct {
@@ -204,7 +204,6 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 func newDriftView(current *storedResult) *driftView {
 	return &driftView{
 		driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version,
-		Registry: current.Ecosystem, Filename: current.Filename,
 	}
 }
 
@@ -216,7 +215,6 @@ func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
 		view.BaselineLabel = base.Filename
 	}
 	view.DifferentTraits = base.TraitsVersion != "" && current.TraitsVersion != "" && base.TraitsVersion != current.TraitsVersion
-	view.Release = driftRelease(base.Version, current.Version)
 	before, after := driftReportOf(base), driftReportOf(current)
 	baselineFiles, currentFiles := before.Files, after.Files
 	view.Incomplete = before.Omitted > 0 || after.Omitted > 0
@@ -327,36 +325,41 @@ func (v *driftView) compare(pairs []driftPair) {
 		}
 	}
 	slices.SortStableFunc(pairs, compareDriftPairs)
-	v.FileViews = driftProofs(pairs)
-	// Reserve the first slots for span-backed findings. Other files may
-	// still contain literal edits. Never attach an unrelated trait to them.
-	seen := make(map[string]bool)
-	for i := range v.FileViews {
-		seen[v.FileViews[i].Path] = true
-	}
+	// A finding can cover just one of several edits in a file. Reserve
+	// space for the strongest matches, then show other recorded hunks.
+	var shown map[*driftHunk]int
+	v.FileViews, shown = driftProofs(pairs)
 	left := maxEvidenceBlocks - len(v.FileViews)
 	for i := range pairs {
 		p := &pairs[i]
-		if len(p.hunks) > 0 && left > 0 && !seen[p.name] {
-			count := min(left, driftRegionLimit, len(p.hunks))
-			v.FileViews = append(v.FileViews, p.fileView(count))
-			left -= count
+		if left == 0 {
+			break
+		}
+		var edits []driftHunk
+		for j := range p.hunks {
+			if _, ok := shown[&p.hunks[j]]; !ok {
+				edits = append(edits, p.hunks[j])
+				if len(edits) == min(left, driftRegionLimit) {
+					break
+				}
+			}
+		}
+		if len(edits) > 0 {
+			v.FileViews = append(v.FileViews, p.fileView(edits))
+			left -= len(edits)
 		}
 	}
 	v.describe(pairs)
-	if len(v.FileViews) == 0 && v.Status == "" {
-		v.Status = "No recorded context for these changes."
-	}
 }
 
-func (p *driftPair) fileView(count int) fileView {
+func (p *driftPair) fileView(edits []driftHunk) fileView {
 	view := fileView{Path: p.name, Filename: extractBasename(p.name)}
 	// Unlabelled edits in one file share its heading. A single range
 	// would imply we had also compared the gaps between blocks.
 	var w fileWindow
-	for _, h := range p.hunks[:count] {
+	for _, h := range edits {
 		block := driftWindow(h.rows, view.Filename, isBinaryType(p.new.FileType))
-		if count == 1 {
+		if len(edits) == 1 {
 			w.Range = block.Range
 		}
 		w.Blocks = append(w.Blocks, block.Blocks...)

@@ -101,3 +101,31 @@ func TestRegionsAreDistinct(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseProvenance(t *testing.T) {
+	for stamp, want := range map[string]string{"abcdef0123456789": "abcdef", "123ab": "123ab", "3.4.2-c9-r2f458612cd05031b-b296729780255": "2f4586"} {
+		if got := shortTraits(stamp); got != want {
+			t.Errorf("%s: got %s", stamp, got)
+		}
+	}
+	res := storedResult{LabelSource: "forager", TraitsVersion: "abcdef123456789"}
+	rows := shortProvenance(provenanceGroups(testSHARow, "app", &res), "")
+	for _, g := range rows {
+		for _, r := range g.Rows {
+			if r.Label == "Labelled by" || r.Label == "Traits" && (r.Title != res.TraitsVersion || r.Value != "abcdef") {
+				t.Errorf("bad provenance row %+v", r)
+			}
+		}
+	}
+	group := ProvenanceGroup{Title: "Provenance", Rows: []ProvenanceRow{
+		{Label: "First seen", Value: "2 Jan 2026 01:02 UTC"},
+		{Label: "Last analyzed", Value: "2 Jan 2026 03:04 UTC"},
+	}}
+	if g := group.Compact(); g.Date != "2 Jan 2026 · UTC" || g.Rows[0].Value != "01:02" || g.Rows[1].Value != "03:04" {
+		t.Errorf("same-day events %+v", g)
+	}
+	group.Rows[1].Value = "3 Jan 2026 03:04 UTC"
+	if g := group.Compact(); g.Date != "" || g.Rows[0].Value != "2 Jan 2026 01:02 UTC" {
+		t.Errorf("different days %+v", g)
+	}
+}

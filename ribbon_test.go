@@ -29,9 +29,9 @@ func TestReleaseWindow(t *testing.T) {
 	for _, tc := range []struct {
 		version, first string
 		at             int
-	}{{"1.1", "1.1", 0}, {"1.5", "1.2", 3}, {"1.10", "1.4", 6}} {
+	}{{"1.1", "1.1", 0}, {"1.5", "1.3", 2}, {"1.10", "1.6", 4}} {
 		window, at := releaseWindow(releases, packageRelease{Version: tc.version, SHA256: hexDigest("a"), Crit: "benign"})
-		if len(window) != 7 || at != tc.at || window[0].Version != tc.first || window[at].SHA256 != hexDigest("a") {
+		if len(window) != 5 || at != tc.at || window[0].Version != tc.first || window[at].SHA256 != hexDigest("a") {
 			t.Fatalf("window for %s: %+v at %d", tc.version, window, at)
 		}
 	}
@@ -55,8 +55,8 @@ func TestRibbonNavigation(t *testing.T) {
 	if bar.Name != "@scope/tool" || bar.All != "/npm/@scope/tool?versions=all" || bar.Prev != "/"+window[0].SHA256+"?tab=drift" || bar.Next != bar.Pills[2].URL || bar.Latest != bar.Pills[3].URL {
 		t.Fatalf("links %+v", bar)
 	}
-	if bar.Pills[1].Direction != "rise" || bar.Pills[2].Direction != "fall" || bar.Pills[3].Direction != "" {
-		t.Fatal("incorrect risk direction")
+	if !bar.Pills[1].Detailed || !bar.Pills[2].Detailed || bar.Pills[3].Detailed {
+		t.Fatal("incorrect comparison positions")
 	}
 	if bar.Pills[2].CompareURL != bar.Pills[1].URL+"&to="+window[2].SHA256 || bar.Pills[1].CompareURL != bar.Pills[1].URL+"&from="+window[0].SHA256 {
 		t.Fatal("adjacent comparison changed the selected file")
@@ -66,7 +66,7 @@ func TestRibbonNavigation(t *testing.T) {
 	if err := resultTemplateForTest(t).Execute(&buf, data); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"48 -9", `transform="scale(1 -1)"`, "M0 0H48", ">Download</a>", ">Evidence</a>", ">Drift</a>", "File details", "/static/js/ribbon.js"} {
+	for _, want := range []string{`class="pill hostile"`, `class="pill benign"`, `class="elapsed"`, ">Download</a>", ">Evidence</a>", ">Drift</a>", "Copy SHA-256", "/static/js/ribbon.js"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("missing %q", want)
 		}
@@ -84,19 +84,19 @@ func TestAdjacentJudgments(t *testing.T) {
 }
 
 func TestReleaseBehaviorChange(t *testing.T) {
-	if behaviorChange(nil, nil) != 0 {
+	if rate, direction := behaviorChange(nil, nil); rate != 0 || direction != "" {
 		t.Fatal("empty comparison")
 	}
 	before, after := behaviorFamilies{}, behaviorFamilies{}
 	before.add([]rateTrait{{"objectives/promoted::a", 3, 1}, {"objectives/same", 5, 1}, {"objectives/removed", 4, .5}})
 	after.add([]rateTrait{{"objectives/promoted::b", 4, 1}, {"objectives/same", 5, .5}, {"objectives/new", 3, .5}})
 	// Confidence changes on their own add no change weight.
-	if got, want := behaviorChange(before, after), (39+20+.5)/141; math.Abs(got-want) > 1e-6 {
-		t.Errorf("rate = %v, want %v", got, want)
+	if got, dir := behaviorChange(before, after); math.Abs(got-(39+20+.5)/141) > 1e-6 || dir != "↑" {
+		t.Errorf("rate = %v %v", dir, got)
 	}
 	before.add([]rateTrait{{"objectives/old", 5, 1}})
 	after.add([]rateTrait{{"objectives/other", 5, 1}})
-	if behaviorChange(before, after) != 1 {
+	if rate, _ := behaviorChange(before, after); rate != 1 {
 		t.Fatal("unbounded rate")
 	}
 }
@@ -117,7 +117,7 @@ func TestReleaseBehaviorFamilies(t *testing.T) {
 	}
 	before := packageBehaviors([]int64{1, 3}, reports)
 	after := packageBehaviors([]int64{1, 2, 3}, reports)
-	if len(before) != 1 || len(after) != 2 || after[http+"download"].Crit != 3 || after[http+"upload"].Crit != 3 || behaviorChange(before, after) != .5 {
+	if rate, _ := behaviorChange(before, after); len(before) != 1 || len(after) != 2 || after[http+"download"].Crit != 3 || after[http+"upload"].Crit != 3 || rate != .5 {
 		t.Fatalf("unexpected families: %v vs %v", before, after)
 	}
 	if packageBehaviors([]int64{1, 4}, reports) != nil {
@@ -134,11 +134,11 @@ func TestReleaseStrongestBehavior(t *testing.T) {
 	}
 	before := packageBehaviors([]int64{1, 2}, reports)
 	after := packageBehaviors([]int64{2, 1, 1}, reports)
-	if len(before) != 1 || before[family] != reports[2][0] || after[family] != reports[2][0] || behaviorChange(before, after) != 0 {
+	if rate, _ := behaviorChange(before, after); len(before) != 1 || before[family] != reports[2][0] || after[family] != reports[2][0] || rate != 0 {
 		t.Fatalf("inconsistent strongest behavior: %v vs %v", before, after)
 	}
 	after.add(reports[3])
-	if got := behaviorChange(before, after); got != 1.0/31 {
+	if got, _ := behaviorChange(before, after); got != 1.0/31 {
 		t.Fatalf("one added behavior against 30 stable weight: got %v", got)
 	}
 }
@@ -340,5 +340,82 @@ func TestGoModuleReleaseRate(t *testing.T) {
 	}
 	if n, sql := queries.read(); n != 2 {
 		t.Fatalf("measuring the ribbon used %d queries: %v", n, sql)
+	}
+}
+
+func TestReleaseDeltas(t *testing.T) {
+	start := releaseFacts{published: 100, model: "v1", prob: new(.25)}
+	for _, tc := range []struct {
+		seconds float64
+		want    string
+	}{
+		{0, ""},
+		{-60, ""},
+		{30, "<1m"},
+		{3600, "1h"},
+		{31*3600 + 45*60 + 59, "31h 45m"},
+		{48 * 3600, "2d"},
+		{54*86400 - 1, "53d 23h"},
+	} {
+		end := start
+		end.published += tc.seconds
+		if r := start.compare(end); r.Elapsed != tc.want || r.Risk != nil {
+			t.Errorf("after %.0fs got %+v", tc.seconds, r)
+		}
+	}
+	end := releaseFacts{model: "v1", prob: new(.5)}
+	up, down := start.compare(end), end.compare(start)
+	if up.Risk == nil || *up.Risk != 1 || down.Risk == nil || *down.Risk != -.5 {
+		t.Fatalf("relative risk for comparable models: %+v %+v", up, down)
+	}
+	for _, a := range []releaseFacts{{}, {model: "v2", prob: new(.3)}, {model: "v1", prob: new(0.0)}, {model: "v1", prob: new(.50001)}} {
+		if a.compare(end).Risk != nil {
+			t.Errorf("unexpected risk from %+v", a)
+		}
+	}
+	one, other := behaviorFamilies{"a": {Crit: 3, Conf: 1}}, behaviorFamilies{"b": {Crit: 3, Conf: 1}}
+	if rate, dir := behaviorChange(one, other); rate != 1 || dir != "↕" {
+		t.Errorf("balanced replacement: %s %f", dir, rate)
+	}
+	if rate, dir := behaviorChange(one, nil); rate != 1 || dir != "↓" {
+		t.Errorf("removal: %s %f", dir, rate)
+	}
+}
+
+func TestReleaseHeader(t *testing.T) {
+	var releases []packageRelease
+	for i, crit := range []string{"benign", "benign", "suspicious", "hostile", "hostile"} {
+		v := fmt.Sprintf("2.0.%d", i)
+		releases = append(releases, packageRelease{Version: v, SHA256: hexDigest(v), Crit: crit})
+	}
+	data := resultData{SHA256: releases[4].SHA256, HasDrift: true, RegistryDesc: "Example description", Summary: "Interpretation"}
+	var first string
+	for _, drift := range []bool{false, true} {
+		data.Ribbon = newRibbon("pkg:npm/demo", releases, releases, 4, drift)
+		if drift {
+			data.Drift = &driftView{driftRecord: &driftRecord{}, InRibbon: true}
+		}
+		var b bytes.Buffer
+		if err := resultTemplateForTest(t).Execute(&b, data); err != nil {
+			t.Fatal(err)
+		}
+		page := b.String()
+		header, _, ok := strings.Cut(page, `<nav class="detail-tabs"`)
+		if !ok || strings.Index(header, "Example description") >= strings.Index(header, `class="digest"`) || strings.Index(header, `class="digest"`) >= strings.Index(header, `class="versions"`) {
+			t.Fatal("missing shared header or misplaced digest")
+		}
+		_, history, _ := strings.Cut(header, `<nav class="versions"`)
+		if strings.Count(history, `class="pill `) != 5 || strings.Count(history, `class="wire detailed"`) != 2 || strings.Count(history, `aria-current="page"`) != 1 || strings.Contains(history, `class="crit`) || strings.Contains(page, "File details") {
+			t.Fatal("unexpected release controls")
+		}
+		if !strings.Contains(history, `class="pill suspicious"`) || !strings.Contains(history, `class="pill benign"`) || !strings.Contains(history, `class="pill hostile"`) {
+			t.Fatal("release colors missing")
+		}
+		identity, _, _ := strings.Cut(header, `<nav class="versions"`)
+		_, identity, _ = strings.Cut(identity, `<div class="identity">`)
+		if drift && identity != first {
+			t.Fatal("different summaries on Evidence and Drift")
+		}
+		first = identity
 	}
 }

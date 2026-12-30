@@ -103,7 +103,7 @@ func TestDriftRanksBeforeLimiting(t *testing.T) {
 	v := driftView{driftRecord: &driftRecord{}}
 	v.compare(pairs)
 	var body bytes.Buffer
-	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", &v); err != nil {
 		t.Fatal(err)
 	}
 	page := body.String()
@@ -156,7 +156,7 @@ func TestDriftBinary(t *testing.T) {
 		t.Fatalf("binary context not folded or formatted: %+v", w)
 	}
 	var body bytes.Buffer
-	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", &v); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`class="code hex diff"`, `class="line hit added"`, `class="line hit removed"`, `class="ascii">hello`, "Different trait versions"} {
@@ -200,7 +200,7 @@ func TestDriftLabelsBothSidesOfReplacement(t *testing.T) {
 	v := driftView{driftRecord: &driftRecord{}}
 	v.compare([]driftPair{{name: "app.js", old: side("a", "Old behavior", "old()"), new: side("b", "New behavior", "now()")}})
 	var body bytes.Buffer
-	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", &v); err != nil {
 		t.Fatal(err)
 	}
 	page := body.String()
@@ -209,7 +209,7 @@ func TestDriftLabelsBothSidesOfReplacement(t *testing.T) {
 			t.Errorf("missing %q in %s", want, page)
 		}
 	}
-	if !strings.Contains(page, `id="drift-file-0" open`) || !strings.Contains(page, "2 trait changes") || strings.Contains(page, "badges") || strings.Count(page, "Recorded context diff") != 1 {
+	if !strings.Contains(page, `id="drift-file-0"`) || strings.Contains(page, "<details") || strings.Count(page, "New behavior") != 1 || strings.Count(page, "Old behavior") != 1 || strings.Contains(page, "badges") || strings.Count(page, "Recorded context diff") != 1 {
 		t.Error("expected one visible diff with its own signed headings")
 	}
 }
@@ -241,7 +241,7 @@ func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
 		t.Fatalf("wanted the member, got %+v", v.FileViews)
 	}
 	w := v.FileViews[0].Windows[0]
-	if len(w.Changes) != 1 || w.Changes[0].Kind != "added" || w.Blocks[0].Diff || w.Blocks[0].Rows[2].Loc != "101" || w.Blocks[0].Rows[2].Crit != "notable" {
+	if !strings.HasPrefix(w.Range, "After · ") || len(w.Changes) != 1 || w.Changes[0].Kind != "added" || w.Blocks[0].Diff || w.Blocks[0].Rows[2].Loc != "101" || w.Blocks[0].Rows[2].Crit != "notable" {
 		t.Fatalf("expected actual matching line without claiming a two-sided diff: %+v", w)
 	}
 }
@@ -335,20 +335,7 @@ func TestJudgeMarksOnFiles(t *testing.T) {
 	render("thread", falloutRow{feedRow: r, Members: []feedRow{r, s}})
 }
 
-func TestDriftReleaseAndFileCounts(t *testing.T) {
-	for _, tc := range []struct{ before, after, want string }{
-		{"v1.2.3", "1.2.4", "Patch"},
-		{"1.2", "1.5.0", "Minor +3"},
-		{"1.9.9", "2.0", "Major"},
-		{"1.0", "1.0.0+build", "Same version"},
-		{"2", "1", "Downgrade"},
-		{"1.2-1", "1.2-2", ""},
-		{"", "2.3.4", ""},
-	} {
-		if got := driftRelease(tc.before, tc.after); got != tc.want {
-			t.Errorf("%s to %s: got %q, want %q", tc.before, tc.after, got, tc.want)
-		}
-	}
+func TestDriftFileCounts(t *testing.T) {
 	before := []cleaveFile{
 		{SHA256: "old"},
 		{Path: "a!!x-1.0.dist-info/METADATA", SHA256: "a"},
@@ -386,7 +373,7 @@ func TestDriftSummary(t *testing.T) {
 	v := &driftView{driftRecord: recordedDrift(map[string]store.Opinion{
 		"drift_heuristic": {Outcome: "ok", Class: "suspicious", Summary: json.RawMessage(`{"base":"` + base + `","patch":"one","reason":"<unsafe>"}`)},
 		"drift_llm":       {Outcome: "ok", Class: "hostile", Summary: json.RawMessage(`{"base":"` + base + `","patch":"other","reason":"stale"}`)},
-	}), Total: 2, Changed: 2, BaselineLabel: "1.2.0", CurrentLabel: "1.2.1", Release: "Patch"}
+	}), Total: 2, Changed: 2, BaselineLabel: "1.2.0", CurrentLabel: "1.2.1"}
 	side := func(line string) *cleaveFile {
 		return &cleaveFile{FileType: "javascript", Ctx: []contextWindow{{Line: new(int64(10)), Data: []byte("top\n" + line + "\nend")}}}
 	}
@@ -416,15 +403,15 @@ func TestDriftSummary(t *testing.T) {
 	}
 	page := buf.String()
 	for _, want := range []string{
-		"Changes by risk", "Patch", "Show all traits", "2 trait changes", "New destination", "Another trait",
-		"No judgment recorded.", "&lt;unsafe&gt;", "&lt;export&gt;", "Strings in recorded edits",
-		"1,200", "↓ 25%", "Source lines", `href="#drift-file-0"`, `id="drift-file-1"`, `href="#drift-metrics"`,
+		`id="drift-heading" class="drift-title"`, "2 of 2 files changed", `<aside class="rail"`, "New destination", "Another trait",
+		"Drift heuristics", "&lt;unsafe&gt;", "&lt;export&gt;", "Strings in recorded edits",
+		"1,200", "↓ 25%", "Source lines", `href="#drift-file-0"`, `id="drift-file-1"`, `id="drift-metrics"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	for _, unsupported := range []string{"<unsafe>", "<export>", "stale", "unchanged", "Text · same", "Absent"} {
+	for _, unsupported := range []string{"Patch", "No judgment recorded.", ">Scope<", "Show all traits", "drift-expand", "File details", "<unsafe>", "<export>", "stale", "unchanged", "Text · same", "Absent"} {
 		if strings.Contains(page, unsupported) {
 			t.Errorf("unexpected %q", unsupported)
 		}
@@ -531,5 +518,77 @@ func TestReleasePathKeys(t *testing.T) {
 		if got := releasePathKeys(maps.Clone(paths), "v1.0.0"); !maps.Equal(got, paths) {
 			t.Errorf("unexpected rewrite of %v: %v", names, got)
 		}
+	}
+}
+
+func TestDriftShowsOtherEditsAlongsideMatch(t *testing.T) {
+	side := func(first, last string) *cleaveFile {
+		return &cleaveFile{FileType: "javascript", Ctx: []contextWindow{
+			{Offset: 100, Line: new(int64(10)), Data: []byte("same\n" + first + "\nend")},
+			{Offset: 900, Line: new(int64(90)), Data: []byte("top\n" + last + "\nbottom")},
+		}}
+	}
+	before, after := side("old()", "alpha()"), side("now()", "beta()")
+	after.Findings = []finding{{ID: "example", Desc: "New behavior", Crit: 4, Spans: [][2]int64{{105, 3}}}}
+	v := driftView{driftRecord: &driftRecord{}}
+	v.compare([]driftPair{{name: "app.js", old: before, new: after}})
+	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].Changes) != 1 || len(v.FileViews[1].Windows[0].Changes) != 0 {
+		t.Fatalf("expected the supported finding first and a separate unlabelled edit: %+v", v.FileViews)
+	}
+	if len(v.Files) != 1 || v.Files[0].Added != 2 || v.Files[0].Removed != 2 {
+		t.Fatalf("expected the two distinct edits to count once: %+v", v.Files)
+	}
+	var body bytes.Buffer
+	if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", &v); err != nil {
+		t.Fatal(err)
+	}
+	page := body.String()
+	if strings.Count(page, "Recorded context diff") != 2 || strings.Count(page, "New behavior") != 1 || !strings.Contains(page, "beta") || strings.Contains(page, "<details") {
+		t.Errorf("both edits should be visible without repeating the finding: %s", page)
+	}
+}
+
+func TestDriftGroupedMeasurementsAndVerdicts(t *testing.T) {
+	v := driftView{
+		driftRecord: &driftRecord{Heuristic: driftOpinion{Class: "benign"}},
+		InRibbon:    true, Partial: true, Changed: 3,
+		Metrics: []driftMetric{
+			{Key: "text.lines", Path: "one.js", Copies: 1, Before: 2, After: 4},
+			{Key: "file.size", Path: "two.js", Copies: 1, Before: 3, After: 5},
+			{Key: "imports.count", Path: "one.js", Copies: 1, Before: 3, After: 4},
+			{Key: "exports.count", Path: "hidden.js", Copies: 2, Before: 9, After: 10},
+		},
+	}
+	var buf bytes.Buffer
+	if err := resultTemplateForTest(t).ExecuteTemplate(&buf, "driftBody", &v); err != nil {
+		t.Fatal(err)
+	}
+	page := buf.String()
+	for _, want := range []string{"Drift heuristics", ">benign<", "Partial coverage", "No source diff", "2 files", "two.js", "Before", "After"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Count(page, "one.js") != 1 || strings.Contains(page, "hidden.js") || strings.Contains(page, ">Scope<") {
+		t.Errorf("misleading measurement scope: %s", page)
+	}
+}
+
+func TestDriftGroupsPreservePathsAndMeasurements(t *testing.T) {
+	v := driftView{
+		Files: []driftFileLink{{Path: "module@v2/src/main.go", State: "Added"}, {Path: "module@v2/test/case.go", State: "Added"}, {Path: "module@v1/src/main.go", State: "Removed"}, {Path: "README"}},
+		Metrics: []driftMetric{
+			{Key: "archive.file_count", Path: "pkg.zip", Before: 93, After: 96, Copies: 1},
+			{Key: "archive.member_count", Path: "pkg.zip", Before: 93, After: 96, Copies: 1},
+			{Key: "file.size", Path: "pkg.zip", Before: 93, After: 96, Copies: 1},
+		},
+	}
+	groups := v.FileGroups()
+	if len(groups) != 3 || groups[0].State != "Added" || groups[0].Prefix != "module@v2/" || groups[0].Files[1].Path != "test/case.go" || groups[1].Files[0].Path != "module@v1/src/main.go" || v.Files[1].Path != "module@v2/test/case.go" {
+		t.Errorf("path grouping lost a version or mutated the input: %+v", groups)
+	}
+	rows := v.MetricGroups()[0].Rows
+	if len(rows) != 2 || len(rows[0].Related) != 1 || rows[0].Related[0].Key != "archive.member_count" || rows[1].Key != "file.size" {
+		t.Errorf("archive counts should share values but remain distinct from bytes: %+v", rows)
 	}
 }
