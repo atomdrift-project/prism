@@ -101,18 +101,22 @@
             </section>
             <section id="virustotal">
                 <h2>Can this replace VirusTotal?</h2>
-                <p>Yes, for file scans and hash lookups. VirusTotal combines results from many antivirus engines. Our antivirus results come only from open-source scanners, including <a href="https://atomdrift.org/scan/">Atomdrift Scan</a> and ClamAV. We also monitor package registries and open-source projects for new releases and index their file hashes.</p>
+                <p>Yes, for scans and hash lookups. While we have more hash coverage than VirusTotal, our scan results only come from open-source scanners, including <a href="https://atomdrift.org/scan/">Atomdrift Scan</a> and <a href="https://www.clamav.net/">ClamAV</a>.</p>
             </section>
             <section id="malwarebazaar">
-                <h2>Can this replace MalwareBazaar?</h2>
+                <h2>Does this compete with MalwareBazaar?</h2>
                 <div>
-                    <p>Not at all. Security researchers use <a href="https://bazaar.abuse.ch/">MalwareBazaar</a> to share confirmed malware. We automatically index benign files too. One of our goals is to build a public database of known-good hashes.</p>
-                    <p>We’re grateful to <a href="https://abuse.ch/">abuse.ch</a> and its community for sharing their malware collection with the public. We couldn’t have launched without it.</p>
+                    <p>No. <a href="https://bazaar.abuse.ch/">MalwareBazaar</a> shares confirmed malware. We include a bit of everything. We're huge fans and users of <a href="https://abuse.ch/">abuse.ch</a>, so you should definitely check them out.</a></p>
                 </div>
             </section>
             <section id="support">
                 <h2>Funding</h2>
-                <p><a href="https://console.atomdrift.com/plans">Paid plans</a> fund scanning. Subscribers get higher API limits and early access to new rules. <a href="https://isotope13.io/">isotope¹³</a> provides commercial support. {{if .Links.Sponsor}}<a href="{{.Links.Sponsor}}">Sponsor the project</a>.{{else}}<a href="https://console.atomdrift.com/me/plan">Sponsorships</a> start at $2 a month.{{end}}{{with .Links.Donate}} You can also <a href="{{.}}">donate</a>.{{end}}</p>
+                <p>
+                    We're still figuring out how to operate this service without running out of money.
+                </p>
+                <p>
+                    Diehard Atomdrift fans can {{if .Links.Sponsor}}<a href="{{.Links.Sponsor}}">sponsor the Atomdrift Project</a>{{else}}<a href="https://console.atomdrift.com/me/plan">sponsor the Atomdrift Project</a> for $2/month (or more!){{end}}. <a href="https://isotope13.io/">isotope¹³</a> offers commercial support plans that fund the bulk of our expenses.{{with .Links.Donate}} You can also <a href="{{.}}">donate</a>.{{end}}
+                </p>
             </section>
         </div>
         <p class="contact">Questions? Email <span id="contact-email">openhash at atomdrift dot org</span>.<br>
