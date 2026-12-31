@@ -34,6 +34,7 @@ type driftOpinion struct {
 type driftRecord struct {
 	Baseline  string
 	Ruleset   string
+	Traits    driftOpinion
 	Heuristic driftOpinion
 	LLM       driftOpinion
 	ML        driftOpinion
@@ -55,13 +56,13 @@ func recordedDrift(opinions map[string]store.Opinion) *driftRecord {
 		}
 		return driftOpinion{}
 	}
-	rules, llm, ml := read("drift_heuristic"), read("drift_llm"), read("drift_ml")
-	comparison := rules
-	if comparison.Base == "" {
-		comparison = llm
-	}
-	if comparison.Base == "" {
-		comparison = ml
+	heuristic, llm, ml, traits := read("drift_heuristic"), read("drift_llm"), read("drift_ml"), read("drift_traits")
+	var comparison driftOpinion
+	for _, vote := range []driftOpinion{heuristic, llm, ml, traits} {
+		if vote.Base != "" {
+			comparison = vote
+			break
+		}
 	}
 	if comparison.Base == "" {
 		return nil
@@ -74,7 +75,7 @@ func recordedDrift(opinions map[string]store.Opinion) *driftRecord {
 	}
 	return &driftRecord{
 		Baseline: comparison.Base, Ruleset: comparison.Ruleset,
-		Heuristic: rules, LLM: matching(llm), ML: matching(ml),
+		Traits: matching(traits), Heuristic: heuristic, LLM: matching(llm), ML: matching(ml),
 	}
 }
 

@@ -20,6 +20,8 @@ github.com/atomdrift-project/hopper v0.0.0-20261224031319-927392ba9512 h1:q+4p9U
 github.com/atomdrift-project/hopper v0.0.0-20261224031319-927392ba9512/go.mod h1:ynrLc0Rz8yCC2fXxjpxX2jwWuNwQ2I9UtiX2+IuzjCw=
 github.com/atomdrift-project/hopper v0.0.0-20261227131840-9c16e13cfe36 h1:psDXJDeow7/GOKlb6RIfJ7hDq/QNFnlzFQqf+6A6JJ8=
 github.com/atomdrift-project/hopper v0.0.0-20261227131840-9c16e13cfe36/go.mod h1:ynrLc0Rz8yCC2fXxjpxX2jwWuNwQ2I9UtiX2+IuzjCw=
+github.com/atomdrift-project/hopper v0.0.0-20261231144500-627bc758afac h1:gVxREEkt3zoSC1Qc/UerGTuVuSWCYuSLyFUiVS3waDE=
+github.com/atomdrift-project/hopper v0.0.0-20261231144500-627bc758afac/go.mod h1:5k8X9NPIvDhtrCbHxUBF0Ba/QHYMJcpjnqL9NJf+aHA=
 github.com/atomdrift-project/obs v0.0.0-20261128163008-9a9ede8ec81c h1:vfKX0f54RaoNk+5+aTO2D3vfMPdm1RSTEQiZnuzDxVQ=
 github.com/atomdrift-project/obs v0.0.0-20261128163008-9a9ede8ec81c/go.mod h1:9k/ifvPZ6fqp+qG/02fKMxCnA5C1SbUytmygMFHomBw=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
@@ -30,6 +32,8 @@ github.com/bodgit/sevenzip v1.6.5 h1:7H7BxgmeX0j6UX42lH+KXQ92WgMQJ49DoocFdfHbCng
 github.com/bodgit/sevenzip v1.6.5/go.mod h1:GhuB6Lq1xCpP1sps+horjZ8lgiKPJcy2zUX3prla9wc=
 github.com/bodgit/sevenzip v1.6.7 h1:aKLdiIZBYlEDTJOCB9yinwVfCoub2BpeJVIqUdUAQNA=
 github.com/bodgit/sevenzip v1.6.7/go.mod h1:V6zP3wyvMoe5rEIkZ2EW1SHB4lx2EgyzZ6zRYxzEYpI=
+github.com/bodgit/sevenzip v1.6.9 h1:W56PjxW5We0nHjbApLRGHBAONms6oTrZVY4lVupLTRg=
+github.com/bodgit/sevenzip v1.6.9/go.mod h1:V6zP3wyvMoe5rEIkZ2EW1SHB4lx2EgyzZ6zRYxzEYpI=
 github.com/bodgit/windows v1.0.1 h1:tF7K6KOluPYygXa3Z2594zxlkbKPAOvqr97etrGNIz4=
 github.com/bodgit/windows v1.0.1/go.mod h1:a6JLwrB4KrTR5hBpp8FI9/9W9jJfeQ2h4XDXU74ZCdM=
 github.com/cenkalti/backoff/v7 v7.0.3 h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
@@ -38,6 +42,8 @@ github.com/cenkalti/backoff/v7 v7.1.0 h1:eqtaQ8cYSj5ciA+AOsvDMZxv1mZCV6Wym647QsF
 github.com/cenkalti/backoff/v7 v7.1.0/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/cenkalti/backoff/v7 v7.1.4 h1:hlCGWVHZ0UmpGeVIOTjni4N+0yWdHJ0pAZ6infjLz2U=
 github.com/cenkalti/backoff/v7 v7.1.4/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
+github.com/cenkalti/backoff/v7 v7.1.5 h1:hAo3Gz+YMtklWHFpMR8onWM60gobDU0k4IhSyrXiFf8=
+github.com/cenkalti/backoff/v7 v7.1.5/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/codeGROOVE-dev/fido v1.11.1-0.20260923181850-2fcd14cd89d4 h1:yMbeyhZJGDnZNkqI6h/fWRBbAvNxfG+FcRs/mBgbRV4=
@@ -118,6 +124,8 @@ github.com/prometheus/procfs v0.23.0 h1:ad+S6FTkzwaMgacKLM5h6bNKExS+DMH0YiUwXItH
 github.com/prometheus/procfs v0.23.0/go.mod h1:3AVXO0FqLafyYFU/V/IQRZlC8Rgqz8Dm/x6pKLK+RIk=
 github.com/puzpuzpuz/xsync/v4 v4.5.2 h1:VmAwXXAcQf7lm2JE1y8ErGxHAIiiMmrLkvogKaTpflc=
 github.com/puzpuzpuz/xsync/v4 v4.5.2/go.mod h1:VJDmTCJMBt8igNxnkQd86r+8KUeN1quSfNKu5bLYFQo=
+github.com/puzpuzpuz/xsync/v4 v4.6.0 h1:8IFB0EpEd/V508yp4VlFTLgClbTPKNx+lHKm1ezQq9M=
+github.com/puzpuzpuz/xsync/v4 v4.6.0/go.mod h1:VJDmTCJMBt8igNxnkQd86r+8KUeN1quSfNKu5bLYFQo=
 github.com/spf13/afero v1.16.1 h1:3J6xR0LbGJ/XS0gcwrRzUK5vLGQFbt6PmO/VeWtx3jQ=
 github.com/spf13/afero v1.16.1/go.mod h1:0S9JUKNk8IUgcjRxCWaBZ//MdQXBtIrpRlWFRhSM0/o=
 github.com/stangelandcl/ppmd v0.1.1 h1:c25QazhlWUn5nmR1QOzafKhQxBicAr7GGCKER2aJ8H8=

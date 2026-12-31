@@ -122,6 +122,7 @@ func TestResultJudgeBoard(t *testing.T) {
 	files[0]["floor"] = map[string]any{"class": "suspicious"}
 	files[0]["ml"] = map[string]any{"class": "benign"}
 	files[0]["llm"] = map[string]any{"outcome": "error", "class": "hostile"}
+	files[0]["drift_traits"] = map[string]any{"base": hexDigest("old"), "class": "suspicious"}
 	files[0]["drift_heuristic"] = map[string]any{"base": hexDigest("old"), "class": "hostile"}
 	files[0]["drift_llm"] = map[string]any{"base": hexDigest("old"), "class": "suspicious"}
 	files[0]["drift_ml"] = map[string]any{"base": hexDigest("old"), "class": "benign"}
@@ -143,13 +144,14 @@ func TestResultJudgeBoard(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := buf.String()
-		if strings.Count(page, `class="judge`) != 8 { // the board and its seven boxes
-			t.Fatalf("%s: expected a single board with seven judges", tab)
+		if strings.Count(page, `class="judge`) != 9 { // the board and its eight boxes
+			t.Fatalf("%s: expected a single board with eight judges", tab)
 		}
 		for _, want := range []string{
 			`aria-label="Heuristics · suspicious">H</span>`,
 			`aria-label="Machine learning · benign">M</span>`,
 			`class="judge" role="img" tabindex="0" aria-label="LLM · no judgment">L</span>`,
+			`aria-label="Drift Traits · suspicious">DT</span>`,
 			`aria-label="Drift Heuristics · hostile">DH</span>`,
 			`aria-label="Drift LLM · suspicious">DL</span>`,
 			`aria-label="Drift ML · benign">DM</span>`,
@@ -163,16 +165,17 @@ func TestResultJudgeBoard(t *testing.T) {
 		}
 	}
 	// A missing vote is distinct from a missing comparison.
-	res.Drift.LLM, res.Drift.ML = driftOpinion{}, driftOpinion{}
+	res.Drift.Traits, res.Drift.LLM, res.Drift.ML = driftOpinion{}, driftOpinion{}, driftOpinion{}
 	data = prepareResultData(res.Filename, sha, &res)
 	var partial bytes.Buffer
 	if err := tmpl.Execute(&partial, data); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(partial.String(), `aria-label="Drift LLM · no judgment">DL</span>`) ||
+	if !strings.Contains(partial.String(), `aria-label="Drift Traits · no judgment">DT</span>`) ||
+		!strings.Contains(partial.String(), `aria-label="Drift LLM · no judgment">DL</span>`) ||
 		!strings.Contains(partial.String(), `aria-label="Drift ML · no judgment">DM</span>`) ||
 		!strings.Contains(partial.String(), `aria-label="Drift Heuristics · hostile">DH</span>`) {
-		t.Error("a heuristic-only comparison should keep all three Drift slots")
+		t.Error("a heuristic-only comparison should keep all four Drift slots")
 	}
 
 	res.Drift.Baseline = sha

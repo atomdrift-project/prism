@@ -13,7 +13,7 @@
                     <div class="thread">
                         <div class="row{{if .Fresh}} is-fresh{{end}}">
                             <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Newest </span>{{.AnalyzedDate}}</span>
-                            <span class="row-name">{{template "rowlink" .}}{{template "firstseen" .}}{{template "sighted" .}}<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-{{.SHA256}}" title="{{.ChipTitle}}">{{.Chip}}</button></span>
+                            <span class="row-name">{{template "rowlink" .}}{{template "firstseen" .}}{{template "sighted" .}}{{template "judgemarks" .JudgeMarks}}<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-{{.SHA256}}" title="{{.ChipTitle}}">{{.Chip}}</button></span>
                             <span class="row-side"><span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span><span class="row-eco">{{template "rowbadge" .}}</span></span>
                         </div>
                         <div class="thread-body" id="members-{{.SHA256}}">
@@ -23,7 +23,7 @@
                                     <span class="row-when" title="{{$seen}}"><span class="sr-only">Seen {{$m.AnalyzedDate}}</span>{{if and $g.Name (eq $i 0)}}<span aria-hidden="true">{{$g.Date}}</span>{{end}}</span>
                                     <span class="member-name">{{if and $g.Name (eq $i 0)}}{{if $g.Linked}}<a class="file-link" href="/{{$m.SHA256}}" title="{{$g.Title}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$g.Name}}</span></a>{{else}}<span class="member-pkg" title="{{$g.Title}}">{{$g.Name}}</span>{{end}}{{end}}</span>
                                     <span class="member-ver">{{if $m.Label}}<a class="file-link is-ver" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}"{{with $m.SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{$m.Label}}</a>{{end}}</span>
-                                    <span class="member-mark">{{template "filemark" $m}}{{if not $m.Artifacts}}{{template "judgemarks" $m.JudgeMarks}}{{end}}</span>
+                                    <span class="member-mark">{{template "filemark" $m}}{{template "judgemarks" $m.JudgeMarks}}</span>
                                     <span class="member-hashes">{{if $m.Artifacts}}{{range $m.Artifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha" href="/{{.SHA256}}" title="{{.Filename}}">{{.SHA256}}</a></span>{{template "judgemarks" .JudgeMarks}}</span>{{end}}{{else if or $m.Label $g.Linked}}{{template "plainhash" $m.SHA256}}{{else}}<span class="hash-value"><a class="file-sha" href="/{{$m.SHA256}}" title="{{$m.Headline}}, seen {{$seen}}">{{$m.SHA256}}</a></span>{{end}}</span>
                                 </li>
                                 {{- end}}{{end}}

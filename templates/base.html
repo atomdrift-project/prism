@@ -274,13 +274,19 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .sighted.heat-6 { height: 17px; padding: 0 5px; border-radius: 4px; background: var(--hostile); color: #ffffff; }
         .sighted.heat-6 rect { fill: currentColor; }
         .heat-count { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: -0.3px; }
-        .judge-marks { display: inline-flex; align-items: center; flex: none; gap: 3px; font-size: 13px; line-height: 1; color: var(--hostile); }
-        .judge-marks { cursor: help; }
-        .judge-marks:focus-visible:not(.dismissed)::after {
-            content: attr(aria-label); position: fixed; inset: auto auto 12px 12px; z-index: 50;
-            box-sizing: border-box; padding: 8px 12px; border-radius: 6px; max-width: calc(100vw - 24px);
-            background: var(--ink); color: white; font: 13px/1.4 Inter, sans-serif; white-space: normal;
+        /* One arrow when any drift judge says hostile; its card says what each said.
+           The card is fixed so no clipped row can cut it off, and sits in the
+           corner where a browser cannot anchor it to the arrow. */
+        .judge-marks { display: inline-flex; align-items: center; flex: none; color: var(--hostile); cursor: help; anchor-name: --judges; anchor-scope: --judges; }
+        .judge-card { display: none; position: fixed; inset: auto auto 12px 12px; z-index: 50; box-sizing: border-box; grid-template-columns: auto auto; gap: 3px 16px; width: max-content; max-width: calc(100vw - 24px); padding: 9px 12px; border-radius: 6px; background: var(--ink); color: white; font: 500 12px/1.4 var(--sans); white-space: nowrap; pointer-events: none; }
+        .judge-marks:not(.dismissed):is(:hover, :focus-visible) > .judge-card { display: grid; }
+        @supports (position-area: top) {
+            .judge-card { inset: auto; margin: 6px; position-anchor: --judges; position-area: top span-right; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
         }
+        .judge-card > span:nth-child(even) { color: #a1a1aa; text-align: right; }
+        .judge-card > .hostile:nth-child(even) { color: #fda4af; font-weight: 700; }
+        .judge-card > .suspicious:nth-child(even) { color: #fcd34d; }
+        .judge-card > .benign:nth-child(even) { color: #86efac; }
         .row-hash:has(.judge-marks) { align-items: center; gap: 5px; }
         .row-hashes { grid-area: h; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
         .row-hash { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; }
@@ -403,10 +409,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "rowmark"}}{{template "filemark" .}}{{template "sighted" .}}{{end}}
 {{define "filemark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{end}}{{end}}
 {{- /* Keep the existing hostile markers, with the three votes on the file they judge. */ -}}
-{{define "judgemarks"}}{{if or .Arrow .Crystal}}<span class="judge-marks" role="img" tabindex="0" aria-label="{{.Label}}" title="{{.Label}}">
-    {{- if .Arrow}}<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V2m-5 5 5-5 5 5"/></svg>{{end -}}
-    {{- if .Crystal}}<span aria-hidden="true">🔮</span>{{end -}}
-</span>{{end}}{{end}}
+{{define "judgemarks"}}{{if .Hostile}}<span class="judge-marks" role="img" tabindex="0" aria-label="{{.Label}}"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V2m-5 5 5-5 5 5"/></svg><span class="judge-card" aria-hidden="true">{{range .Votes}}<span>{{.Name}}</span><span class="{{.Vote}}">{{.Vote}}</span>{{end}}</span></span>{{end}}{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}
@@ -445,7 +448,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "listrow"}}
                     <li class="row{{if .Fresh}} is-fresh{{end}}">
                         <span class="row-when" title="{{.AnalyzedAt.UTC.Format "2006-01-02 15:04 UTC"}}"><span class="sr-only">Seen </span>{{.AnalyzedDate}}</span>
-                        <span class="row-name">{{template "rowname" .}}{{if not .Artifacts}}{{template "judgemarks" .JudgeMarks}}{{end}}</span>
+                        <span class="row-name">{{template "rowname" .}}{{template "judgemarks" .JudgeMarks}}</span>
                         <span class="row-side"><span class="row-desc"{{with .Reason}} title="{{.}}"{{end}}>{{template "rowdesc" .}}</span><span class="row-eco">{{template "rowbadge" .}}</span></span>
                         {{- template "rowhashes" .}}
                     </li>

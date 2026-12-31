@@ -1509,6 +1509,7 @@ func newThread(members []feedRow, heat func(*feedRow) float64) falloutRow {
 		if m.ClamAVHostile {
 			ex.ClamAVHostile = true
 		}
+		ex.JudgeMarks = ex.JudgeMarks.worst(m.JudgeMarks)
 		for _, a := range m.Accusers {
 			if !slices.Contains(ex.Accusers, a) {
 				ex.Accusers = append(ex.Accusers, a)

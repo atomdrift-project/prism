@@ -52,19 +52,20 @@ type fullFile struct {
 		Children []int    `json:"children"`
 		Paths    []string `json:"paths"`
 	} `json:"contents"`
-	SHA256     string          `json:"sha256"`
-	Type       string          `json:"type"`
-	Report     string          `json:"report"` // sha256 of its report line
-	Verdict    json.RawMessage `json:"verdict"`
-	ML         json.RawMessage `json:"ml"`
-	Floor      json.RawMessage `json:"floor"`
-	LLM        json.RawMessage `json:"llm"`
-	DriftRules json.RawMessage `json:"drift_heuristic"`
-	DriftLLM   json.RawMessage `json:"drift_llm"`
-	DriftML    json.RawMessage `json:"drift_ml"`
-	Ident      json.RawMessage `json:"ident"`
-	report     []byte          // the report line; nil without one
-	Size       int64           `json:"size"`
+	SHA256         string          `json:"sha256"`
+	Type           string          `json:"type"`
+	Report         string          `json:"report"` // sha256 of its report line
+	Verdict        json.RawMessage `json:"verdict"`
+	ML             json.RawMessage `json:"ml"`
+	Floor          json.RawMessage `json:"floor"`
+	LLM            json.RawMessage `json:"llm"`
+	DriftTraits    json.RawMessage `json:"drift_traits"`
+	DriftHeuristic json.RawMessage `json:"drift_heuristic"`
+	DriftLLM       json.RawMessage `json:"drift_llm"`
+	DriftML        json.RawMessage `json:"drift_ml"`
+	Ident          json.RawMessage `json:"ident"`
+	report         []byte          // the report line; nil without one
+	Size           int64           `json:"size"`
 }
 
 // parseFullResult splits a full result into its header and files, each file
@@ -136,7 +137,8 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 		"floor":           f.Floor,
 		"llm":             f.LLM,
 		"clamav":          f.Scanners.ClamAV,
-		"drift_heuristic": f.DriftRules,
+		"drift_traits":    f.DriftTraits,
+		"drift_heuristic": f.DriftHeuristic,
 		"drift_llm":       f.DriftLLM,
 		"drift_ml":        f.DriftML,
 	} {
@@ -163,7 +165,7 @@ func fullOpinions(f *fullFile, at time.Time, stamp fullStamp) map[string]store.O
 			}
 		}
 		ruleset := stamp.Ruleset
-		if name == "clamav" || name == "drift_heuristic" || name == "drift_llm" || name == "drift_ml" {
+		if name == "clamav" || strings.HasPrefix(name, "drift_") {
 			ruleset = cmp.Or(o.Ruleset, ruleset)
 		}
 		ops[name] = store.Opinion{

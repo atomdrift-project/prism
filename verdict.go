@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/atomdrift-project/hopper"
@@ -70,6 +72,7 @@ func (j *sampleJudgments) board(drift *driftRecord, review *hopper.LookupReview)
 	}
 	if drift != nil {
 		board = append(board,
+			judge{Code: "DT", Name: "Drift Traits", Class: drift.Traits.Class},
 			judge{Code: "DH", Name: "Drift Heuristics", Class: drift.Heuristic.Class},
 			judge{Code: "DL", Name: "Drift LLM", Class: drift.LLM.Class},
 			judge{Code: "DM", Name: "Drift ML", Class: drift.ML.Class},
@@ -109,35 +112,63 @@ func (v driftVote) String() string {
 	return driftVoteLabels[v]
 }
 
-// Keep the comparison votes on the individual file when a list folds releases.
+// judgeMarks is what each drift judge said of a file, or the gravest each said
+// of any file a listing row folds.
 type judgeMarks struct {
+	Traits    driftVote
 	Heuristic driftVote
 	LLM       driftVote
 	ML        driftVote
 }
 
-func (m judgeMarks) Arrow() bool {
-	return m.Heuristic == driftHostile || m.ML == driftHostile
+type judgeVote struct {
+	Name string
+	Vote driftVote
 }
 
-func (m judgeMarks) Crystal() bool {
-	return m.LLM == driftHostile
+// Votes lists every drift judge, in the order of the result page's board.
+func (m judgeMarks) Votes() []judgeVote {
+	return []judgeVote{
+		{"Drift Traits", m.Traits},
+		{"Drift Heuristics", m.Heuristic},
+		{"Drift LLM", m.LLM},
+		{"Drift ML", m.ML},
+	}
+}
+
+// Hostile reports whether any drift judge voted hostile, which marks the row.
+func (m judgeMarks) Hostile() bool {
+	return slices.ContainsFunc(m.Votes(), func(v judgeVote) bool { return v.Vote == driftHostile })
 }
 
 func (m judgeMarks) Label() string {
-	return "Drift Heuristics · " + m.Heuristic.String() +
-		" | Drift LLM · " + m.LLM.String() +
-		" | Drift ML · " + m.ML.String()
+	votes := m.Votes()
+	parts := make([]string, len(votes))
+	for i, v := range votes {
+		parts[i] = v.Name + " · " + v.Vote.String()
+	}
+	return strings.Join(parts, " | ")
+}
+
+// worst keeps each judge's graver vote, for a row that folds several files.
+func (m judgeMarks) worst(o judgeMarks) judgeMarks {
+	return judgeMarks{
+		Traits:    max(m.Traits, o.Traits),
+		Heuristic: max(m.Heuristic, o.Heuristic),
+		LLM:       max(m.LLM, o.LLM),
+		ML:        max(m.ML, o.ML),
+	}
 }
 
 func hostileJudges(sha string, opinions map[string]store.Opinion) judgeMarks {
 	if d := recordedDrift(opinions); d != nil && d.Baseline != sha {
 		marks := judgeMarks{
+			Traits:    driftVoteOf(d.Traits.Class),
 			Heuristic: driftVoteOf(d.Heuristic.Class),
 			LLM:       driftVoteOf(d.LLM.Class),
 			ML:        driftVoteOf(d.ML.Class),
 		}
-		if marks.Arrow() || marks.Crystal() {
+		if marks.Hostile() {
 			return marks
 		}
 	}

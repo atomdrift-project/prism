@@ -93,7 +93,7 @@ func openHopperStore(ctx context.Context, dsn, schema string) (*store.Store, *pg
 }
 
 // Limit the reverse lookup to this package via samples_name. Prefer the
-// heuristic's base, then the LLM's, then ML's, as recordedDrift does.
+// heuristic's base, then the LLM's, ML's and the traits', as recordedDrift does.
 // The newest comparison wins if multiple releases used the same baseline.
 func catalogDriftTargets(ctx context.Context, pool *pgxpool.Pool, name string) (driftTargets, error) {
 	rows, err := pool.Query(ctx, `
@@ -102,7 +102,7 @@ func catalogDriftTargets(ctx context.Context, pool *pgxpool.Pool, name string) (
 		JOIN LATERAL (
 			SELECT v.summary->>'base' AS base, v.formed_at
 			FROM verdicts v JOIN scanners sc ON sc.id = v.scanner_id
-			WHERE v.sample_id = s.id AND sc.name IN ('drift_heuristic', 'drift_llm', 'drift_ml')
+			WHERE v.sample_id = s.id AND sc.name IN ('drift_heuristic', 'drift_llm', 'drift_ml', 'drift_traits')
 				AND v.outcome = 'ok' AND v.class IS NOT NULL AND v.summary->>'base' IS NOT NULL
 			ORDER BY sc.name LIMIT 1
 		) d ON true
@@ -278,7 +278,7 @@ func assignedOpinionClass(atom store.Opinion, level *int) (int, bool) {
 		return 0, false
 	}
 	switch provenance.By {
-	case "floor", "llm", "drift_heuristic", "drift_llm", "clamav", "package_context", "uplink":
+	case "floor", "llm", "drift_traits", "drift_heuristic", "drift_llm", "drift_ml", "clamav", "package_context", "uplink":
 		return classIndex(atom.Class), true
 	default:
 		return 0, false

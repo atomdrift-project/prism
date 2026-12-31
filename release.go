@@ -142,6 +142,7 @@ func foldReleaseGroup(group []feedRow) feedRow {
 		if r.ClamAVHostile {
 			rep.ClamAVHostile = true
 		}
+		rep.JudgeMarks = rep.JudgeMarks.worst(r.JudgeMarks)
 		if !r.SightedAt.IsZero() && (rep.SightedAt.IsZero() || r.SightedAt.Before(rep.SightedAt)) {
 			rep.SightedAt = r.SightedAt
 		}

@@ -89,6 +89,7 @@
     <div class="drift-summary">
         <h2 id="drift-heading" class="drift-title"{{if .DifferentTraits}} title="Different trait versions"{{end}}>
             {{if .Total}}{{.Changed}} of {{.Total}} {{if eq .Total 1}}file{{else}}files{{end}} changed{{else}}Change{{end}}
+            {{if .Traits.Class}}<small>Drift traits &nbsp; {{template "driftOpinion" .Traits}}</small>{{end}}
             {{if .Heuristic.Class}}<small>Drift heuristics &nbsp; {{template "driftOpinion" .Heuristic}}</small>{{end}}
         </h2>
         {{if and (not .InRibbon) .BaselineLabel}}

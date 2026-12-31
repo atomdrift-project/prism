@@ -238,12 +238,15 @@ filterForm?.addEventListener("submit", (event) => {
   location.assign(url);
 });
 
-// Keep the focused judgment icon in place when its explanation is dismissed.
+// Escape hides the card on a hovered or focused drift mark until it is left.
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !event.target.matches(".judge-marks")) return;
-  const mark = event.target;
-  mark.classList.add("dismissed");
-  mark.addEventListener("blur", () => mark.classList.remove("dismissed"), { once: true });
+  if (event.key !== "Escape") return;
+  for (const mark of document.querySelectorAll(".judge-marks:is(:hover, :focus)")) {
+    mark.classList.add("dismissed");
+    for (const leave of ["blur", "mouseleave"]) {
+      mark.addEventListener(leave, () => mark.classList.remove("dismissed"), { once: true });
+    }
+  }
 });
 
 document.addEventListener("click", (event) => {
