@@ -26,12 +26,12 @@
         {{if .Evidence}}
         <ul>
         {{range .Evidence}}
-            <li>{{if .Source}}{{.Source}}{{else}}Threat intelligence{{end}}{{with .Claim}} · {{.}}{{end}}{{with .Note}} · {{.}}{{end}}
+            <li>{{.Label}}{{with .Claim}} · {{.}}{{end}}{{with .Note}} · {{.}}{{end}}
             {{with .Reference}}
                 · {{.Dataset}} {{.Release}}
                 <ul>
                 {{range .Identities}}
-                    <li>{{.FileName}}{{with .Product}} · {{.}}{{end}}{{with .ProductVersion}} {{.}}{{end}}{{with .Publisher}} · {{.}}{{end}}{{with .OperatingSystem}} · {{.}}{{end}}{{with .OSVersion}} {{.}}{{end}}{{with .Size}} · {{.}} bytes{{end}}</li>
+                    <li>{{if .DownloadURL}}<a href="{{.DownloadURL}}">{{.FileName}}</a>{{else}}{{.FileName}}{{end}}{{with .Product}} · {{.}}{{end}}{{with .ProductVersion}} {{.}}{{end}}{{with .Publisher}} · {{.}}{{end}}{{with .OperatingSystem}} · {{.}}{{end}}{{with .OSVersion}} {{.}}{{end}}{{with .Architecture}} · {{.}}{{end}}{{with .Size}} · {{.}} bytes{{end}}</li>
                 {{end}}
                 </ul>
             {{end}}

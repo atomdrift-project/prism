@@ -96,20 +96,17 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 		atom = f.Opinions["atomscan"] // it states the policy the level is read at
 	}
 	details, lookupErr := hashReferenceLookup(r.Context(), sha)
-	if errors.Is(err, hopper.ErrNotFound) {
-		if lookupErr == nil {
-			rec, err = &details.LookupRecord, nil
-		} else if !errors.Is(lookupErr, hopper.ErrNotFound) {
-			err = lookupErr
-		}
+	switch {
+	case lookupErr == nil && (errors.Is(err, hopper.ErrNotFound) || err != nil && details.catalogVerdict()):
+		rec, err = &details.LookupRecord, nil
+	case errors.Is(err, hopper.ErrNotFound) && !errors.Is(lookupErr, hopper.ErrNotFound):
+		err = lookupErr
+	default:
+		// Keep the original lookup result.
 	}
 	a := answerAtPolicy(sha, rec, err, atom, policy)
 	if details != nil {
-		a.Evidence = details.Evidence
-		a.EvidenceTruncated = details.EvidenceTruncated
-		if a.Severity == "unknown" && f == nil && details.VerdictSource != "" && details.Severity == "benign" {
-			a.Status, a.Severity, a.VerdictSource = "analyzed", details.Severity, details.VerdictSource
-		}
+		details.addEvidence(&a, rec == &details.LookupRecord)
 	}
 	level := slog.LevelDebug
 	if err != nil {

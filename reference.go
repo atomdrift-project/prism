@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,14 +29,15 @@ type hashReference struct {
 }
 
 type hashIdentity struct {
-	FileName        string `json:"file_name,omitempty"`
 	Size            *int64 `json:"size_bytes,omitempty"`
+	FileName        string `json:"file_name,omitempty"`
 	Product         string `json:"product,omitempty"`
 	ProductVersion  string `json:"product_version,omitempty"`
 	Publisher       string `json:"publisher,omitempty"`
 	OperatingSystem string `json:"operating_system,omitempty"`
 	OSVersion       string `json:"os_version,omitempty"`
-	Language        string `json:"language,omitempty"`
+	Architecture    string `json:"architecture,omitempty"`
+	DownloadURL     string `json:"download_url,omitempty"`
 	ApplicationType string `json:"application_type,omitempty"`
 }
 
@@ -90,11 +90,44 @@ func hashReferenceLookup(ctx context.Context, sha string) (*hashReferenceReply, 
 		return nil, hopper.ErrNotFound
 	}
 	for i, evidence := range reply.Evidence {
-		if evidence.Reference == nil && evidence.Source != "clamav-db" {
+		if ref := evidence.Reference; ref != nil {
+			if len(ref.Identities) > 1 {
+				ref.Identities = ref.Identities[:1]
+				ref.Truncated = true
+			}
+		} else if evidence.Source != "clamav-db" {
 			reply.Evidence[i] = hashEvidence{Claim: evidence.Claim, Basis: evidence.Basis}
 		}
 	}
 	return &reply, nil
+}
+
+func (reply *hashReferenceReply) catalogVerdict() bool {
+	return reply.State == "reference" && reply.Severity == "benign" && reply.VerdictSource != "" &&
+		reply.FiresAt == nil && reply.EngineVersion == nil && reply.Reviewed == nil && !weakSighting(&reply.LookupRecord)
+}
+
+func (reply *hashReferenceReply) addEvidence(answer *lookupAnswer, useCatalogVerdict bool) {
+	answer.Evidence = reply.Evidence
+	answer.EvidenceTruncated = reply.EvidenceTruncated
+	if useCatalogVerdict && answer.Status == "unanalyzed" && reply.catalogVerdict() {
+		answer.Status, answer.Severity, answer.VerdictSource = "analyzed", reply.Severity, reply.VerdictSource
+	}
+}
+
+func (e hashEvidence) Label() string {
+	switch e.Source {
+	case "nsrl":
+		return "NSRL"
+	case "openbsd":
+		return "OpenBSD"
+	case "clamav-db":
+		return "ClamAV"
+	case "":
+		return "Threat intelligence"
+	default:
+		return e.Source
+	}
 }
 
 func serveHashReference(w http.ResponseWriter, r *http.Request, sha string) bool {
@@ -103,10 +136,16 @@ func serveHashReference(w http.ResponseWriter, r *http.Request, sha string) bool
 		return false
 	}
 	answer := answerAtPolicy(sha, &details.LookupRecord, nil, store.Opinion{}, fprSelection{})
-	severity := cmp.Or(details.Severity, answer.Severity)
-	message := "Reference and sighting evidence"
-	if severity != "unknown" {
-		message += " · " + severity
+	details.addEvidence(&answer, true)
+	message := "Sighting evidence"
+	for _, evidence := range answer.Evidence {
+		if evidence.Reference != nil {
+			message = "Catalog match"
+			break
+		}
+	}
+	if answer.Severity != "unknown" {
+		message += " · " + answer.Severity
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	renderError(w, r, http.StatusOK, errorData{
