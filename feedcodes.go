@@ -9,15 +9,15 @@ import (
 )
 
 // feedCodeByName gives each sightings feed, spelled as pkgparse.SightingFeed
-// spells it, the two letters the lists show for it. They credit a feed to
-// whoever knows it without putting a vendor's name on the page. A vendor's
-// several feeds share its code.
+// spells it, the two letters used for it. A vendor's several feeds share its code.
 var feedCodeByName = map[string]string{
 	"abuse.ch":          "AB",
 	"aikido":            "AK",
 	"aikido-wordpress":  "AK",
 	"backstabbers":      "BK",
+	"bitbison":          "BB",
 	"bleepingcomputer":  "BC",
+	"circl-osint":       "CI",
 	"clamav":            "CA",
 	"compendium":        "CP",
 	"datadog":           "DD",
@@ -31,6 +31,7 @@ var feedCodeByName = map[string]string{
 	"lpm":               "LP",
 	"malext":            "MX",
 	"malshare":          "MS",
+	"malshare-manifest": "MS",
 	"malware":           "MW",
 	"malwarebazaar":     "MB",
 	"manifest":          "MF",
@@ -48,6 +49,7 @@ var feedCodeByName = map[string]string{
 	"thehackersnews":    "HN",
 	"trailofbits":       "TB",
 	"triage":            "TR",
+	"tweetfeed":         "TF",
 	"urlhaus":           "UH",
 	"virussign":         "VS",
 	"virustotal":        "VT",
@@ -60,15 +62,31 @@ var feedCodeByName = map[string]string{
 	"wormsign":          "WS",
 }
 
+// Public feeds may be credited by name. Keys use the same canonical spelling
+// as feedCodeByName; other feeds remain encoded, including unknown ones.
+var publicFeedNames = map[string]string{
+	"datadog":   "Datadog",
+	"extsentry": "ExtSentry",
+	"ghsa":      "GitHub Advisory Database",
+	"ossf":      "OSSF",
+	"tweetfeed": "TweetFeed",
+	"vsxsentry": "VSXSentry",
+	"wormsign":  "WormSign",
+}
+
 // otherFeed is the code of every feed feedCodeByName lacks. Letters made from
 // its name could be another feed's, and credit the wrong one.
 const otherFeed = "XX"
 
-// feedCodeList returns the distinct sorted two-letter codes for feeds.
+// feedCodeList returns distinct sorted display names or codes for feeds.
 func feedCodeList(feeds []string) []string {
 	codes := make([]string, 0, len(feeds))
 	for _, f := range feeds {
-		code, ok := feedCodeByName[pkgparse.SightingFeed(f)]
+		name := pkgparse.SightingFeed(f)
+		code, ok := publicFeedNames[name]
+		if !ok {
+			code, ok = feedCodeByName[name]
+		}
 		if !ok {
 			code = otherFeed
 		}
@@ -83,7 +101,7 @@ func feedCodes(feeds []string) string {
 	return strings.Join(feedCodeList(feeds), ", ")
 }
 
-// sightingCodes returns the distinct sorted vendor codes that sighted the
+// sightingCodes returns the distinct sorted feed labels that sighted the
 // sample, folding in ClamAV ("CA") when ClamAV rated the file hostile.
 //
 //nolint:gocritic // value receiver matches feedRow template methods
@@ -100,7 +118,7 @@ func (r feedRow) sightingCodes() []string {
 	return feedCodeList(raw)
 }
 
-// SightedBy lists the codes of the feeds that sighted the file: those that
+// SightedBy lists the labels of the feeds that sighted the file: those that
 // accuse it, or, when none is known to, every feed hopper files it under, plus
 // ClamAV ("CA") when ClamAV rated it hostile.
 //

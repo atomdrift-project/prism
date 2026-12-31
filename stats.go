@@ -42,8 +42,17 @@ func refreshHashStats(ctx context.Context) {
 		Total int64 `json:"total"`
 		AsOf  int64 `json:"as_of"`
 	}
-	err := hopperReferenceJSON(ctx, "/v1/stats/hashes", &count)
-	if err == nil && count.Total >= 0 && count.AsOf > 0 {
+	if st := hopperStore.Load(); st != nil {
+		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		value, err := st.KVGet(qctx, "known_hash_count")
+		cancel()
+		if err == nil && json.Unmarshal([]byte(value), &count) == nil && count.Total >= 0 && count.AsOf > 0 {
+			hashStatsLatest.Store(&indexStats{Total: count.Total, GeneratedAt: time.UnixMilli(count.AsOf).UTC()})
+			return
+		}
+	}
+	// A server running the file-based publisher still exposes its snapshot over HTTP.
+	if err := hopperReferenceJSON(ctx, "/v1/stats/hashes", &count); err == nil && count.Total >= 0 && count.AsOf > 0 {
 		hashStatsLatest.Store(&indexStats{Total: count.Total, GeneratedAt: time.UnixMilli(count.AsOf).UTC()})
 	}
 }

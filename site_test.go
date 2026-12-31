@@ -420,6 +420,9 @@ func TestHomePreviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := sb.String()
+	if strings.Contains(body, `class="hash-copy"`) {
+		t.Error("home listing includes a per-hash copy button")
+	}
 	for _, want := range []string{
 		`<h2 id="fallout-h">Fallout</h2>`,
 		`<p>Supply-chain attacks.</p>`,
@@ -431,7 +434,7 @@ func TestHomePreviews(t *testing.T) {
 		`<a class="file-link" href="/` + strings.Repeat("a", 64) + `"`,
 		// The row shows its whole hash, and the thread's count after it leads
 		// to the thread on its log.
-		`<span class="file-sha">` + strings.Repeat("a", 64) + `</span><button type="button" hidden class="hash-copy"`,
+		`<span class="file-sha">` + strings.Repeat("a", 64) + `</span>`,
 		`<a class="file-chip-more" href="/fallout#t-` + strings.Repeat("a", 64) + `" title="Versions of vscode/aibcmedia/aibc">6 versions</a>`,
 		`title="2026-12-19 04:42 UTC"`,
 		`<div class="empty">Nothing yet.</div>`,

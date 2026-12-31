@@ -793,7 +793,6 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`<button type="button" class="thread-chip" aria-expanded="true" aria-controls="members-` + testSHAHero + `" title="23 catches under 23 names that behave alike">&#43;22</button>`,
 		`<div class="thread-body" id="members-` + testSHAHero + `">`,
 		`<button type="submit" class="apply-filters">Apply</button>`,
-		`aria-label="Copy SHA-256 ` + testSHARow[:12] + `"`,
 		// It lists every catch with its whole hash. The thread's own package
 		// is not named again: its catch is a hash that links. A lookalike
 		// with no version goes by its name, which is its link, beside the
@@ -805,7 +804,7 @@ func TestFalloutTemplateRenders(t *testing.T) {
 		`<a class="file-sha" href="/` + testSHAHero + `" title="solana-web3-utils, seen 2026-08-04 10:00 UTC">` + testSHAHero + `</a>`,
 		`<span class="member-name"><a class="file-link" href="/` + testSHARow + `" title="solana-web3-utilz"><span class="nm">solana-web3-utilz</span></a></span>`,
 		`<span class="member-ver"></span>`,
-		`class="file-sha">` + testSHARow + `</span><button type="button" hidden class="hash-copy"`,
+		`class="file-sha">` + testSHARow + `</span>`,
 		`<a class="hunt" href="/firehose?mol=O%28CCa%29" title="Search every indexed file for this malecule shape">Similar files</a>`,
 		`<button type="button" class="copy-hashes" hidden>Copy 2 hashes</button>`,
 		`href="/` + testSHAHero + `"`,

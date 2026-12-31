@@ -281,35 +281,6 @@ for (const button of document.querySelectorAll("button.copy-hashes")) {
   button.hidden = false;
 }
 
-if (navigator.clipboard) {
-  for (const button of document.querySelectorAll(".hash-copy")) button.hidden = false;
-}
-
-// The copy control stays separate from the report link. Announce through the
-// upload status region; clipboard failures (permissions, http) degrade to the
-// text simply staying selectable.
-document.addEventListener("click", (ev) => {
-  const sha = ev.target.closest(".hash-copy");
-  if (!sha || !navigator.clipboard) return;
-  const text = sha.previousElementSibling.textContent.trim();
-  if (!/^[a-f0-9]{64}$/i.test(text)) return;
-  navigator.clipboard
-    .writeText(text)
-    .then(() => {
-      sha.classList.add("copied");
-      setTimeout(() => sha.classList.remove("copied"), 1200);
-      const live = document.getElementById("a11y-live");
-      if (!live) return;
-      live.textContent = "";
-      requestAnimationFrame(() => {
-        live.textContent = "SHA-256 copied.";
-      });
-    })
-    .catch(() => {
-      /* clipboard unavailable — the text stays selectable */
-    });
-});
-
 if (input && form) {
   const submitFile = (file) => {
     if (file.size > maxSize) {

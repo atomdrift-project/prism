@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atomdrift-project/hopper"
 	"github.com/atomdrift-project/hopper/pkgparse"
 	"github.com/atomdrift-project/hopper/store"
 )
@@ -13,7 +14,7 @@ import (
 // Only one vendor's own feeds share a code, and each is keyed as
 // SightingFeed spells it, or it would never be found.
 func TestFeedCodeByName(t *testing.T) {
-	shared := map[string]bool{"AK": true, "OM": true}
+	shared := map[string]bool{"AK": true, "MS": true, "OM": true}
 	byCode := map[string]string{}
 	for name, code := range feedCodeByName {
 		if got := pkgparse.SightingFeed(name); got != name {
@@ -29,6 +30,17 @@ func TestFeedCodeByName(t *testing.T) {
 	}
 }
 
+func TestMonitoredFeedsHaveLabels(t *testing.T) {
+	for source := range hopper.DefaultDiscoveryPolicy() {
+		name := pkgparse.SightingFeed(source)
+		if _, coded := feedCodeByName[name]; !coded {
+			if _, public := publicFeedNames[name]; !public {
+				t.Errorf("monitored source %q (%q) has no label", source, name)
+			}
+		}
+	}
+}
+
 func TestSightedBy(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
@@ -41,6 +53,10 @@ func TestSightedBy(t *testing.T) {
 		{name: "one vendor, one code", accusers: []string{"aikido", "aikido-wordpress"}, want: "AK"},
 		{name: "a ledger spelling", accusers: []string{"bazaar", "cyclotron:https://www.bleepingcomputer.com/feed/"}, want: "BC, MB"},
 		{name: "an unlisted feed borrows no one's code", accusers: []string{"socradar", "osm"}, want: "OM, XX"},
+		{name: "public names and aliases", accusers: []string{"WORMSIGN", "tweetfeed", "ossf-malicious-packages", "github-advisories", "datadog", "tweetfeed.live"}, want: "Datadog, GitHub Advisory Database, OSSF, TweetFeed, WormSign"},
+		{name: "recent private feed", accusers: []string{"bitbison"}, want: "BB"},
+		{name: "hash feeds share their operator", accusers: []string{"malshare", "malshare-manifest", "circl-osint"}, want: "CI, MS"},
+		{name: "public extension feeds", accusers: []string{"extsentry", "vsxsentry"}, want: "ExtSentry, VSXSentry"},
 	} {
 		if got := (feedRow{Accusers: tt.accusers, Feeds: tt.feeds}).SightedBy(); got != tt.want {
 			t.Errorf("%s: SightedBy = %q, want %q", tt.name, got, tt.want)
@@ -48,7 +64,7 @@ func TestSightedBy(t *testing.T) {
 	}
 }
 
-// The Geiger heat indicator names its feeds by code on hover only, never by name.
+// The Geiger heat indicator shows feed labels on hover only.
 func TestRowRendersSightedBy(t *testing.T) {
 	r := hostileRow(testSHAHero, "npm", "javascript", "O1(C)", "evil", time.Hour)
 	r.Corroborated, r.SightedAt = true, r.AnalyzedAt.Add(-time.Hour)
@@ -115,7 +131,7 @@ func TestSightingHeatAndClamAV(t *testing.T) {
 		{
 			name:      "6+ sources hits level 6 crimson pill",
 			row:       feedRow{Corroborated: true, Accusers: []string{"abuse.ch", "aikido", "ghsa", "osm", "osv", "socket"}, ClamAVHostile: true},
-			wantCount: 7, wantLevel: 6, wantBy: "AB, AK, CA, GH, OM, OV, SO", wantTip: "Sighted by 7 sources: AB, AK, CA, GH, OM, OV, SO",
+			wantCount: 7, wantLevel: 6, wantBy: "AB, AK, CA, GitHub Advisory Database, OM, OV, SO", wantTip: "Sighted by 7 sources: AB, AK, CA, GitHub Advisory Database, OM, OV, SO",
 		},
 		{
 			name:   "reviewed benign suppresses heat",

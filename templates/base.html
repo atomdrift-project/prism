@@ -288,13 +288,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .hash-value { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; }
         a.file-sha { color: var(--blue); display: grid; align-items: center; min-height: 24px; }
         a.file-sha:hover { text-decoration: underline; text-underline-offset: 2px; }
-        .hash-copy { flex: none; min-height: 24px; color: var(--ink-light); background: none; border: 0; padding: 4px 5px; line-height: 0; cursor: pointer; }
-        .hash-copy:hover { color: var(--blue); }
-        .hash-copy.copied { color: var(--benign); }
-        .hash-copy.copied svg { display: none; }
-        .hash-copy.copied::after { display: block; width: 15px; content: "✓"; font: 600 14px/15px var(--sans); }
         @media (pointer: coarse) {
-            .hash-copy { padding: 10px; }
             .thread .thread-chip, .field select, .apply-filters, .filter-actions label { min-height: 36px; }
             .file-link, a.file-sha, .firsts, .feed-head .link { min-height: 30px; }
         }
@@ -430,13 +424,12 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
        reads alike. rowlink is rowname without the mark. */ -}}
 {{define "rowname"}}{{template "rowlink" .}}{{template "rowmark" .}}{{end}}
 {{define "rowlink"}}{{template "crit" .Crit}}{{if .Name}}{{$n := .Lead}}<a class="file-link" href="/{{.SHA256}}" title="{{.Name}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}><span class="nm">{{$n.Head}}</span>{{with $n.Tail}}<span class="nm nm-tail">{{.}}</span>{{end}}</a>{{with .Ver}}<span class="row-ver">{{.}}</span>{{end}}{{else}}<a class="file-link" href="/{{.SHA256}}"{{with .SiblingSHAs}} data-siblings="{{.}}"{{end}}>{{.SHA256Short}}…</a>{{end}}{{end}}
-{{- /* Each hash has a copy button. Blue hashes also link to individual reports. */ -}}
+{{- /* Blue hashes link to individual reports. */ -}}
 {{define "copyicon"}}<svg viewBox="0 0 20 20" width="15" height="15" stroke="currentColor" fill="none" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V4q0-1 1-1h9v1"/></svg>{{end}}
-{{define "copyhash"}}<button type="button" hidden class="hash-copy" aria-label="Copy SHA-256 {{printf "%.12s" .}}" title="Copy SHA-256">{{template "copyicon"}}</button>{{end}}
-{{define "plainhash"}}<span class="hash-value"><span class="file-sha">{{.}}</span>{{template "copyhash" .}}</span>{{end}}
+{{define "plainhash"}}<span class="hash-value"><span class="file-sha">{{.}}</span></span>{{end}}
 {{define "rowhashes"}}
                         <span class="row-hashes">
-                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a>{{template "copyhash" $a.SHA256}}</span>{{template "judgemarks" $a.JudgeMarks}}{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
+                            {{- if .Artifacts}}{{range $i, $a := .VisibleArtifacts}}<span class="row-hash"><span class="hash-value"><a class="file-sha file-chip" href="/{{$a.SHA256}}" title="{{$a.Filename}}">{{$a.SHA256}}</a></span>{{template "judgemarks" $a.JudgeMarks}}{{if eq $i 0}}{{with $.Users}}<span class="installs">{{.}} installs</span>{{end}}{{end}}</span>{{end}}{{with .HiddenArtifacts}}<span class="row-hash">{{if $.ReleaseURL}}<a class="file-chip-more" href="{{$.ReleaseURL}}">+{{.}} more</a>{{else}}<span class="file-chip-more">+{{.}} more</span>{{end}}</span>{{end}}
                             {{- else}}<span class="row-hash">{{template "plainhash" .SHA256}}{{with .Users}}<span class="installs">{{.}} installs</span>{{end}}</span>
                             {{- end -}}
                         </span>
