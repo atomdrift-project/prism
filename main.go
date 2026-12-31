@@ -3188,11 +3188,12 @@ type errorData struct {
 	// user-controlled bytes here.
 	MessageHTML template.HTML
 	Detail      string
+	Evidence    []hashEvidence
 	Chrome      chrome // the shared header
 }
 
 func renderError(w http.ResponseWriter, r *http.Request, status int, data errorData) {
-	logger.Debug("rendering error page",
+	logger.Debug("rendering message page",
 		"status", status,
 		"title", data.Title,
 		"path", r.URL.Path,
@@ -6346,7 +6347,7 @@ func renderFeed(w http.ResponseWriter, r *http.Request, scope feedScope) {
 	// lock-free pointer read, no query on the feed path. When cold (before the
 	// first poll), the template omits the initial value and the client's
 	// /_/stats poll populates it.
-	if s, ok := cachedIndexStats(); ok {
+	if s, ok := displayedIndexStats(); ok {
 		data.Stats = &s
 	}
 	if err := uploadTemplate.Execute(w, data); err != nil {
@@ -6518,6 +6519,9 @@ func serveFile(w http.ResponseWriter, r *http.Request, viewOnly bool) {
 	lookupSpan.End()
 	lookupDur := time.Since(lookupStart)
 	if err != nil {
+		if !viewOnly && errors.Is(err, store.ErrNotFound) && serveHashReference(w, r, sha) {
+			return
+		}
 		renderFileLookupError(w, r, sha, err, reqLogger)
 		return
 	}

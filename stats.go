@@ -32,7 +32,28 @@ type indexStats struct {
 // statsLatest is the most recent snapshot, published by statsPollLoop and read
 // lock-free by the endpoint and the feed renderer. Every request just reads
 // this pointer, so a client never triggers or blocks on a query.
-var statsLatest atomic.Pointer[indexStats]
+var (
+	statsLatest     atomic.Pointer[indexStats]
+	hashStatsLatest atomic.Pointer[indexStats]
+)
+
+func refreshHashStats(ctx context.Context) {
+	var count struct {
+		Total int64 `json:"total"`
+		AsOf  int64 `json:"as_of"`
+	}
+	err := hopperReferenceJSON(ctx, "/v1/stats/hashes", &count)
+	if err == nil && count.Total >= 0 && count.AsOf > 0 {
+		hashStatsLatest.Store(&indexStats{Total: count.Total, GeneratedAt: time.UnixMilli(count.AsOf).UTC()})
+	}
+}
+
+func displayedIndexStats() (indexStats, bool) {
+	if s := hashStatsLatest.Load(); s != nil {
+		return *s, true
+	}
+	return cachedIndexStats()
+}
 
 // indexWatermark is a published total and the id it counted up to, as
 // statsCache keeps it. A restart resumes counting forward from it, so the
@@ -83,6 +104,7 @@ const (
 // never once succeeded. The loop runs for the life of ctx, so a failed read
 // simply leaves the last snapshot in place and retries at the next tick.
 func statsPollLoop(ctx context.Context) {
+	refreshHashStats(ctx)
 	refreshBaseline := func() {
 		qctx, cancel := context.WithTimeout(ctx, statsBaselineQueryTimeout)
 		defer cancel()
@@ -133,6 +155,7 @@ func statsPollLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			refreshHashStats(ctx)
 			refreshDelta()
 		}
 	}
@@ -224,7 +247,7 @@ func cachedIndexStats() (indexStats, bool) {
 func handleStats(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	snap, ok := cachedIndexStats()
+	snap, ok := displayedIndexStats()
 	if !ok {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ready": false}) //nolint:errcheck,errchkjson // JSON-safe; client tolerates and retries
 		return

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {{template "favicon"}}
     {{$name := "litmus"}}{{if isPublic}}{{$name = "OpenHash"}}{{end}}
-    {{$description := "Look up a file by SHA-256 or a package by PURL. Learn what Atomdrift scans, what uploads make public, and how to interpret a verdict."}}
+    {{$description := "Look up a file by SHA-256 or a release by PURL. See what our scanners found, how to read a verdict, and what we make public when you upload a file."}}
     <title>About {{$name}}</title>
     <link rel="canonical" href="/about" />
     <meta property="og:type" content="website" />
@@ -18,7 +18,7 @@
         {{template "fonts" .}}
         {{template "sitestyle" .}}
 
-        /* The mission statement and ruled rows follow atomdrift.org/mission/. */
+        /* The headline and ruled rows follow atomdrift.org/mission/. */
         .about { max-width: 1000px; padding-block: 34px 24px; color: var(--ink-mid); font-size: 16px; line-height: 1.62; }
         .about h1 { display: flex; align-items: center; gap: 12px; font: 11px/1.5 var(--mono); letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink-soft); }
         .about h1::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
@@ -34,6 +34,7 @@
         .topics h2 { margin: 0; padding: 20px 28px 22px 0; border-right: 1px solid var(--rule); text-align: right; color: var(--ink); font: var(--section); letter-spacing: -0.2px; }
         .topics section > :last-child { padding: 20px 0 22px 28px; }
         .topics p { max-width: 68ch; text-wrap: pretty; }
+        .topics p + p { margin-top: 10px; }
         .topics strong { color: var(--ink); font-weight: 600; }
         .topics pre { margin: 12px 0 0; padding: 12px 14px; background: var(--ink); color: var(--cream); border-radius: 8px; white-space: pre-wrap; word-break: break-all; text-wrap: balance; font: 12.5px/1.5 var(--mono); }
         .topics pre code { font: inherit; }
@@ -51,54 +52,71 @@
     {{template "topbar" .Chrome}}
     <main class="page about" id="main">
         <h1>About {{$name}}</h1>
-        <p class="mission">Our mission is to make supply-chain security <em>accessible to the open-source community</em>, regardless of platform.</p>
-        <p class="intro">{{if isPublic}}OpenHash is a public service from the <a href="https://atomdrift.org/">Atomdrift Project</a>. {{end}}We automatically scan new releases, from Arch Linux packages and npm modules to Windows installers. That helps us catch supply-chain attacks early and lets you trace a hash to a release.</p>
+        <p class="mission">Look up a file by hash to see <em>which releases included it</em> and what our scanners found.</p>
+        <p class="intro">{{if isPublic}}OpenHash is a public service from the <a href="https://atomdrift.org/">Atomdrift Project</a>. {{end}}We automatically scan new releases, from npm and Arch Linux packages to Windows installers. That helps the open-source community catch supply-chain attacks early.</p>
 
         <div class="topics">
             <section id="uploads">
                 <h2>Before you upload</h2>
-                <p><strong>Uploads are public.</strong> Other people can read the report and download the file. We use <a href="https://atomdrift.org/scan/">Atomdrift Scan</a>, our Apache 2.0–licensed scanner. For sensitive files, <a href="https://github.com/atomdrift-project/scan/blob/main/docs/privacy.md#scanning-offline">run it offline</a>.</p>
+                <p><strong>Uploads are public.</strong> Others can download your file and read the report. For sensitive files, <a href="https://github.com/atomdrift-project/scan/blob/main/docs/privacy.md#scanning-offline">run Atomdrift Scan offline</a>. It’s available under the Apache 2.0 license.</p>
             </section>
             <section id="lookup">
-                <h2>Hash lookups</h2>
+                <h2>Lookups</h2>
                 <div>
-                    <p>Search by SHA-256 to check a file without uploading it, or by <a href="/purl">package URL (PURL)</a> to check a release. This command returns JSON without an API key.</p>
+                    <p>To check a file without uploading it, search by SHA-256. To check a release, search by <a href="/purl">package URL (PURL)</a>. This command returns JSON without an API key.</p>
                     <pre><code>curl {{.Links.Example}}</code></pre>
                 </div>
             </section>
             {{if isPublic}}
             <section id="logs">
                 <h2>Request logs</h2>
-                <p>We log your IP address and the requested URL, which can include file hashes, package names and search terms. Our request logs expire within a week.</p>
+                <p>We log your IP address and the URL you request. The URL can contain file hashes, package names and search terms. Our request logs expire within a week.</p>
             </section>
             {{end}}
             <section id="verdicts">
                 <h2>Reading a report</h2>
-                <p>A hash match tells you we’ve seen the same bytes. A <strong>benign</strong> verdict means the file fell below the scanner’s alert threshold. A missing result tells you nothing about safety. Check <strong>Evidence</strong> in the report to see what triggered a finding.</p>
+                <div>
+                    <p>A hash match means we’ve seen the same bytes. Check <strong>Evidence</strong> to see what triggered a finding.</p>
+                    <p>A <strong>benign</strong> verdict can mean the file fell below the scanner’s alert threshold or a reviewer cleared it. Neither a benign verdict nor a missing result proves a file is safe.</p>
+                </div>
             </section>
             <section id="accuracy">
                 <h2>Accuracy</h2>
-                <p>Higher sensitivity catches more malware and flags more benign files. <a href="https://atomdrift.org/compare/">Compare detection and false-positive rates</a> by ecosystem and sensitivity.</p>
+                <p>Higher sensitivity catches more malware but also flags more benign files. <a href="https://atomdrift.org/compare/">Compare detection and false-positive rates</a> by ecosystem and sensitivity.</p>
             </section>
             <section id="rescans">
                 <h2>Rules &amp; rescans</h2>
-                <p>We update rules every 15 minutes. By default, files are due for a rescan after 90 days. To request one sooner, choose <strong>More actions → Rescan</strong> once 30 minutes have passed since the report’s latest analysis.</p>
+                <p>We update rules every 15 minutes. Files are due for a rescan after 90 days by default. You can request one as soon as 30 minutes after the last analysis. In the report, choose <strong>More actions → Rescan</strong>.</p>
             </section>
             <section id="appeals">
                 <h2>False positives</h2>
-                <p>Think we flagged a file by mistake? On a <strong>hostile</strong> report, open <strong>More actions</strong> (the three lines) and choose <strong>Appeal</strong> to request a review.</p>
+                <p>Think a <strong>hostile</strong> verdict is a mistake? Open the report’s <strong>More actions</strong> menu (three lines) and choose <strong>Appeal</strong> to request a review.</p>
             </section>
             <section id="automation">
                 <h2>API &amp; feeds</h2>
-                <p>Use the <a href="https://api.atomdrift.org/">Atomdrift API</a> for batch lookups, uploads, or calls that wait for analysis. See <a href="/api">API limits and Atom feeds</a> to follow new supply-chain attacks in <a href="/fallout">Fallout</a> or track <a href="/malware">malware</a> more broadly. Feed data is <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>.</p>
+                <div>
+                    <p>Use the <a href="https://api.atomdrift.org/">Atomdrift API</a> to look up hashes in batches or upload a file and wait for the results. <a href="/api">Check API limits</a>.</p>
+                    <p>Follow <a href="/fallout">Fallout</a> for supply-chain attacks or the <a href="/malware">malware feed</a> for broader coverage. Both are available as <a href="/api">Atom feeds</a> under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>.</p>
+                </div>
+            </section>
+            <section id="virustotal">
+                <h2>Can this replace VirusTotal?</h2>
+                <p>Yes, for file scans and hash lookups. VirusTotal combines results from many antivirus engines. Our antivirus results come only from open-source scanners, including <a href="https://atomdrift.org/scan/">Atomdrift Scan</a> and ClamAV. We also monitor package registries and open-source projects for new releases and index their file hashes.</p>
+            </section>
+            <section id="malwarebazaar">
+                <h2>Can this replace MalwareBazaar?</h2>
+                <div>
+                    <p>Not at all. Security researchers use <a href="https://bazaar.abuse.ch/">MalwareBazaar</a> to share confirmed malware. We automatically index benign files too. One of our goals is to build a public database of known-good hashes.</p>
+                    <p>We’re grateful to <a href="https://abuse.ch/">abuse.ch</a> and its community for sharing their malware collection with the public. We couldn’t have launched without it.</p>
+                </div>
             </section>
             <section id="support">
                 <h2>Funding</h2>
-                <p><a href="https://console.atomdrift.com/plans">Paid plans</a> fund scanning and offer higher API limits and earlier access to rules. <a href="https://isotope13.io/">isotope¹³</a> provides commercial support. {{if .Links.Sponsor}}<a href="{{.Links.Sponsor}}">Sponsor the project</a>.{{else}}<a href="https://console.atomdrift.com/me/plan">Sponsorships</a> start at $2 a month.{{end}}{{with .Links.Donate}} You can also <a href="{{.}}">donate</a>.{{end}}</p>
+                <p><a href="https://console.atomdrift.com/plans">Paid plans</a> fund scanning. Subscribers get higher API limits and early access to new rules. <a href="https://isotope13.io/">isotope¹³</a> provides commercial support. {{if .Links.Sponsor}}<a href="{{.Links.Sponsor}}">Sponsor the project</a>.{{else}}<a href="https://console.atomdrift.com/me/plan">Sponsorships</a> start at $2 a month.{{end}}{{with .Links.Donate}} You can also <a href="{{.}}">donate</a>.{{end}}</p>
             </section>
         </div>
         <p class="contact">Questions? Email <span id="contact-email">openhash at atomdrift dot org</span>.<br>
-            Found a bug? <a href="https://github.com/atomdrift-project/prism/issues">Open an issue</a> or send a patch to <a href="https://github.com/atomdrift-project/prism">Prism</a>, the frontend for {{$name}}.</p>
+            Found a bug? <a href="https://github.com/atomdrift-project/prism/issues">Open an issue</a> or send a patch to <a href="https://github.com/atomdrift-project/prism">Prism</a>, the web interface for {{$name}}.</p>
     </main>
     {{template "footer" .}}
     <script nonce="{{.Nonce}}">

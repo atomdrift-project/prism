@@ -35,16 +35,19 @@ type lookupAnswer struct {
 	Likelihood *float64 `json:"likelihood,omitempty"`
 	// Reviewed is the review that settled the verdict, as hopper reports it;
 	// omitted when none did.
-	Reviewed      *hopper.LookupReview `json:"reviewed,omitempty"`
-	Status        string               `json:"status"`
-	PURL          string               `json:"purl,omitempty"`
-	SHA256        string               `json:"sha256,omitempty"`
-	Severity      string               `json:"severity"`
-	Reason        string               `json:"reason,omitempty"`
-	Cause         string               `json:"cause,omitempty"`
-	EngineVersion string               `json:"engine_version,omitempty"`
-	AnalyzedAt    string               `json:"analyzed_at,omitempty"`
-	Findings      []lookupFinding      `json:"findings"`
+	Reviewed          *hopper.LookupReview `json:"reviewed,omitempty"`
+	Status            string               `json:"status"`
+	PURL              string               `json:"purl,omitempty"`
+	SHA256            string               `json:"sha256,omitempty"`
+	Severity          string               `json:"severity"`
+	Reason            string               `json:"reason,omitempty"`
+	Cause             string               `json:"cause,omitempty"`
+	EngineVersion     string               `json:"engine_version,omitempty"`
+	AnalyzedAt        string               `json:"analyzed_at,omitempty"`
+	VerdictSource     string               `json:"verdict_source,omitempty"`
+	Findings          []lookupFinding      `json:"findings"`
+	Evidence          []hashEvidence       `json:"evidence,omitempty"`
+	EvidenceTruncated bool                 `json:"evidence_truncated,omitempty"`
 	// UncorroboratedSighting is last only to keep the struct compact.
 	UncorroboratedSighting bool `json:"uncorroborated_sighting,omitempty"`
 }
@@ -92,7 +95,22 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 	if f != nil && rec != nil && rec.State == hopper.StateAnalyzed && rec.EngineVersion != nil {
 		atom = f.Opinions["atomscan"] // it states the policy the level is read at
 	}
+	details, lookupErr := hashReferenceLookup(r.Context(), sha)
+	if errors.Is(err, hopper.ErrNotFound) {
+		if lookupErr == nil {
+			rec, err = &details.LookupRecord, nil
+		} else if !errors.Is(lookupErr, hopper.ErrNotFound) {
+			err = lookupErr
+		}
+	}
 	a := answerAtPolicy(sha, rec, err, atom, policy)
+	if details != nil {
+		a.Evidence = details.Evidence
+		a.EvidenceTruncated = details.EvidenceTruncated
+		if a.Severity == "unknown" && f == nil && details.VerdictSource != "" && details.Severity == "benign" {
+			a.Status, a.Severity, a.VerdictSource = "analyzed", details.Severity, details.VerdictSource
+		}
+	}
 	level := slog.LevelDebug
 	if err != nil {
 		level = slog.LevelWarn
@@ -107,7 +125,7 @@ func serveLookup(w http.ResponseWriter, r *http.Request, sha string) {
 		"duration_ms", time.Since(start).Milliseconds(),
 		"error", err,
 	)
-	if a.Status != "analyzed" {
+	if a.Status != "analyzed" || len(a.Evidence) > 0 {
 		// A miss or an outage now is not one a minute from now.
 		w.Header().Set("Cache-Control", "no-store")
 	}

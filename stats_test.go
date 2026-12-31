@@ -183,7 +183,7 @@ func TestUploadTemplateRendersCounter(t *testing.T) {
 		`id="index-counter"`,
 		`data-total="2847213"`, // published total, for the client's first paint
 		`2 million`,            // rounded down to whole millions
-		"Files indexed",
+		"Hashes indexed",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered masthead is missing %q", want)

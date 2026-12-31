@@ -151,7 +151,7 @@ func handleHome(w http.ResponseWriter, r *http.Request) {
 		HasHopper:   hopperStore.Load() != nil,
 	}
 	data.Chrome.Home = true
-	if s, ok := cachedIndexStats(); ok {
+	if s, ok := displayedIndexStats(); ok {
 		data.Stats = &s
 	}
 	if data.HasHopper {
