@@ -514,7 +514,9 @@ func TestDriftSummary(t *testing.T) {
 	}
 	old.Metrics = json.RawMessage(`{"text":{"lines":1200,"same":7},"other":0,"absent":5}`)
 	now.Metrics = json.RawMessage(`{"text":{"lines":900,"same":7},"other":3}`)
-	v.compare([]driftPair{{name: "index.js", old: old, new: now}, {name: "lib.js", old: side("before"), new: side("after")}})
+	pairs := []driftPair{{name: "index.js", old: old, new: now}, {name: "lib.js", old: side("before"), new: side("after")}}
+	v.compare(pairs)
+	v.listFiles(pairs)
 	if len(v.FileViews) != 2 || len(v.FileViews[0].Windows[0].DriftFindings) != 2 || v.Files[0].Added != 1 || v.Files[0].Removed != 1 {
 		t.Fatalf("wrong evidence or repeated edit: %+v", v.Files)
 	}
@@ -530,7 +532,7 @@ func TestDriftSummary(t *testing.T) {
 	}
 	page := buf.String()
 	for _, want := range []string{
-		`id="drift-heading" class="drift-title"`, "2 of 2 files changed", `<aside class="rail"`, "New destination", "Another trait",
+		`id="drift-heading" class="drift-title"`, "Files changed<small>2 of 2</small>", `<aside class="rail"`, "New destination", "Another trait",
 		"Drift heuristics", "&lt;unsafe&gt;", "&lt;export&gt;", "Strings in recorded edits",
 		"1,200", "↓ 25%", "Source lines", `href="#drift-file-0"`, `id="drift-file-1"`, `id="drift-metrics"`,
 	} {
@@ -701,18 +703,13 @@ func TestDriftGroupedMeasurementsAndVerdicts(t *testing.T) {
 	}
 }
 
-func TestDriftGroupsPreservePathsAndMeasurements(t *testing.T) {
+func TestDriftGroupsPreserveMeasurements(t *testing.T) {
 	v := driftView{
-		Files: []driftFileLink{{Path: "module@v2/src/main.go", State: "Added"}, {Path: "module@v2/test/case.go", State: "Added"}, {Path: "module@v1/src/main.go", State: "Removed"}, {Path: "README"}},
 		Metrics: []driftMetric{
 			{Key: "archive.file_count", Path: "pkg.zip", Before: 93, After: 96, Copies: 1},
 			{Key: "archive.member_count", Path: "pkg.zip", Before: 93, After: 96, Copies: 1},
 			{Key: "file.size", Path: "pkg.zip", Before: 93, After: 96, Copies: 1},
 		},
-	}
-	groups := v.FileGroups()
-	if len(groups) != 3 || groups[0].State != "Added" || groups[0].Prefix != "module@v2/" || groups[0].Files[1].Path != "test/case.go" || groups[1].Files[0].Path != "module@v1/src/main.go" || v.Files[1].Path != "module@v2/test/case.go" {
-		t.Errorf("path grouping lost a version or mutated the input: %+v", groups)
 	}
 	rows := v.MetricGroups()[0].Rows
 	if len(rows) != 2 || len(rows[0].Related) != 1 || rows[0].Related[0].Key != "archive.member_count" || rows[1].Key != "file.size" {
@@ -761,7 +758,8 @@ func TestDriftAddedContextAcrossRules(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Count(page, "package/.claude/settings.local.json") != 1 || strings.Contains(page, "license text") || strings.Contains(page, "<script>") {
+	// Once above its source, and once in the list of files.
+	if strings.Count(page, "package/.claude/settings.local.json") != 2 || strings.Contains(page, "license text") || strings.Contains(page, "<script>") {
 		t.Fatal("duplicated path or spurious source")
 	}
 	if strings.Index(page, "Settings override") >= strings.Index(page, `class="code chroma file-change added"`) {
@@ -813,5 +811,80 @@ func TestDriftAddedFilesShareBudget(t *testing.T) {
 	w := v.Regions[0].Windows[0]
 	if w.Range != "Added · lines 1–7" || w.Blocks[0].Rows[5].Gap != 2 || w.Title != "" || len(w.DriftFindings) > 0 {
 		t.Fatalf("misleading fallback: %+v", w)
+	}
+}
+
+func TestDriftNewBehaviors(t *testing.T) {
+	const http = "micro-behaviors/communications/http/"
+	before := storedResult{Version: "1", TraitsVersion: "rules", RawLitmus: `{"raw":{"files":[
+		{"sha":"old","traits":[{"id":"` + http + `download/client::kept","crit":3,"conf":1,"desc":"Kept"}]},
+		{"sha":"a","path":"old!!a.js","type":"javascript","ctx":[{"line":1,"s":"top\nold\nend"}]}
+	]}}`}
+	after := storedResult{Version: "2", TraitsVersion: "rules", Filename: "new.tgz", Drift: &driftRecord{Baseline: hexDigest("old")}, RawLitmus: `{"raw":{"files":[
+		{"sha":"new","traits":[
+			{"id":"` + http + `download/client::kept","crit":3,"conf":1,"desc":"Kept"},
+			{"id":"` + http + `download/other::leaf","crit":3,"conf":1,"desc":"Another download rule"},
+			{"id":"` + http + `upload/client::post","crit":3,"conf":1,"desc":"Uploads <data>"},
+			{"id":"objectives/exfiltration/http/post::token","crit":3,"conf":1,"desc":"Sends a token"}]},
+		{"id":1,"sha":"b","path":"new!!a.js","type":"javascript","ctx":[{"line":1,"s":"top\nsend(x)\nend"}],"traits":[
+			{"id":"` + http + `download/other::leaf","crit":3,"conf":1,"desc":"Another download rule","spans":[[4,4]]},
+			{"id":"` + http + `upload/client::post","crit":3,"conf":1,"desc":"Uploads <data>","spans":[[4,4]]},
+			{"id":"objectives/exfiltration/http/post::token","crit":3,"conf":1,"desc":"Sends a token","spans":[[4,4]]},
+			{"id":"metadata/file/name::x","crit":3,"conf":1,"desc":"Names a file","spans":[[9,1]]}]}
+	]}}`}
+	v := compareDrift(t.Context(), &after, &before)
+	// The upload matched where the token did, so it is counted but not listed.
+	if v.NewBehaviors != 2 || len(v.Behaviors) != 1 || v.BehaviorChange != "67%" {
+		t.Fatalf("new=%d change=%q listed=%+v", v.NewBehaviors, v.BehaviorChange, v.Behaviors)
+	}
+	if got := v.Behaviors[0]; got.Desc != "Sends a token" || got.Path != "a.js" || got.Anchor != v.Regions[0].Anchor {
+		t.Fatalf("wrong behavior: %+v", got)
+	}
+	kinds := make(map[string]string)
+	for _, h := range v.Regions[0].Windows[0].DriftFindings {
+		kinds[h.Desc] = h.Kind
+	}
+	if kinds["Sends a token"] != "added" || kinds["Another download rule"] != "" {
+		t.Fatalf("only a new behavior is marked as added: %v", kinds)
+	}
+	render := func() string {
+		var body bytes.Buffer
+		if err := resultTemplateForTest(t).ExecuteTemplate(&body, "driftBody", v); err != nil {
+			t.Fatal(err)
+		}
+		return body.String()
+	}
+	page := render()
+	at := strings.Index(page, `id="drift-behaviors"`)
+	if at < 0 || at > strings.Index(page, `class="region file-card"`) || !strings.Contains(page, "Top 1 new behavior<") || !strings.Contains(page, "67%") {
+		t.Fatalf("new behaviors should lead the page: %s", page)
+	}
+	if len(v.Unquoted) != 1 || v.Unquoted[0].What != "routine behavior" || v.Unquoted[0].Rules[0].Desc != "Uploads <data>" {
+		t.Fatalf("what is not listed must be counted: %+v", v.Unquoted)
+	}
+
+	// Another ruleset can find more in the same bytes.
+	after.TraitsVersion = "newer"
+	v = compareDrift(t.Context(), &after, &before)
+	if v.BehaviorsCompared || len(v.Behaviors) > 0 || !strings.Contains(render(), "New behaviors not compared") {
+		t.Fatal("compared behaviors across rulesets")
+	}
+}
+
+func TestBehaviorOf(t *testing.T) {
+	for _, c := range []struct {
+		id, want string
+		crit     int
+	}{
+		{"micro-behaviors/fs/file/open/call::fopen", "micro-behaviors/fs/file/open", 3},
+		{"micro-behaviors/fs/lock::flock", "micro-behaviors/fs/lock", 3},
+		{"micro-behaviors/fs/lock::flock", "", 2},
+		{"metadata/file/name::x", "", 3},
+		{"third_party/Author/Family/Rule/One", "third_party/Author/Family/Rule/One", 5},
+		{"third_party/Author/Family/Rule/One", "", 3},
+	} {
+		if got := behaviorOf(c.id, c.crit); got != c.want {
+			t.Errorf("behaviorOf(%q, %d) = %q, want %q", c.id, c.crit, got, c.want)
+		}
 	}
 }

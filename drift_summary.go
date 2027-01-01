@@ -85,48 +85,6 @@ func (r *driftRegion) describe(link *driftFileLink, literals *driftSample) {
 	}
 }
 
-type driftFileGroup struct {
-	Prefix, State string
-	Files         []driftFileLink
-}
-
-// Factor out shared directories within each run of the same file status.
-// Don't clean the original paths or reorder the ranked files.
-func (v *driftView) FileGroups() []driftFileGroup {
-	var groups []driftFileGroup
-	// Files with recorded regions already have a path and edit counts.
-	files := slices.DeleteFunc(slices.Clone(v.Files), func(f driftFileLink) bool { return f.Anchor != "" })
-	for len(files) > 0 {
-		n := 1
-		for n < len(files) && files[n].State == files[0].State {
-			n++
-		}
-		group := driftFileGroup{Files: slices.Clone(files[:n])}
-		if n > 1 {
-			prefix := files[0].Path
-			for _, file := range files[1:n] {
-				i := 0
-				for i < len(prefix) && i < len(file.Path) && file.Path[i] == prefix[i] {
-					i++
-				}
-				prefix = prefix[:i]
-			}
-			group.Prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
-			if group.Prefix != "" {
-				group.State = files[0].State
-				for i := range group.Files {
-					f := &group.Files[i]
-					f.Path = strings.TrimPrefix(f.Path, group.Prefix)
-					f.State = ""
-				}
-			}
-		}
-		groups = append(groups, group)
-		files = files[n:]
-	}
-	return groups
-}
-
 type driftExample struct {
 	Value, Path, Anchor, Kind string
 }

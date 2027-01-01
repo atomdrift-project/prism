@@ -84,23 +84,7 @@
 {{define "driftPath"}}
 {{if .Anchor}}<a class="drift-path" href="#{{.Anchor}}">{{.Path}}</a>{{else}}<code class="drift-path">{{.Path}}</code>{{end}}
 {{end}}
-{{define "driftBody"}}
-<section class="drift-view evidence" aria-labelledby="drift-heading">
-    <div class="drift-summary">
-        <h2 id="drift-heading" class="drift-title"{{if .DifferentTraits}} title="Different trait versions"{{end}}>
-            {{if .Total}}{{.Changed}} of {{.Total}} {{if eq .Total 1}}file{{else}}files{{end}} changed{{else}}Change{{end}}
-            {{if .Traits.Class}}<small>Drift traits &nbsp; {{template "driftOpinion" .Traits}}</small>{{end}}
-            {{if .Heuristic.Class}}<small>Drift heuristics &nbsp; {{template "driftOpinion" .Heuristic}}</small>{{end}}
-        </h2>
-        {{if and (not .InRibbon) .BaselineLabel}}
-        <p><a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>{{with .CurrentLabel}} → {{.}}{{end}}</p>
-        {{end}}
-        {{with .ArtifactTransition}}<p class="drift-limits">{{.}}</p>{{end}}
-        {{if .LLM.Class}}<div><b>LLM</b><span>{{template "driftOpinion" .LLM}}</span></div>{{end}}
-        {{if .ML.Class}}<div><b>ML</b><span>{{template "driftOpinion" .ML}}</span></div>{{end}}
-        {{with .Status}}<p class="note">{{.}}</p>{{end}}
-        {{with .Limits}}<p class="drift-limits">{{.}}</p>{{end}}
-    </div>
+{{define "driftRegions"}}
     {{range $file := .Regions}}{{range .Windows}}
     <section class="region file-card" id="{{$file.Anchor}}">
         <header class="region-head">
@@ -116,32 +100,84 @@
         {{with $file.Excerpt}}<small class="drift-limits">{{.}}</small>{{end}}
     </section>
     {{end}}{{end}}
-    {{with .FileGroups}}
-    <section class="drift-files" aria-label="Changed files without source context">
-        {{range .}}
-        {{if .Prefix}}<p class="drift-source"><code class="drift-path">{{.Prefix}}</code>{{with .State}}<small>{{.}}</small>{{end}}</p>{{end}}
-        {{range .Files}}
-        <div>{{template "driftPath" .}}
-            <small>{{if .State}}<span class="{{.State}}">{{.State}}</span>{{end}}{{if and .State .Size}} · {{end}}{{.Size}}</small>
+{{end}}
+{{define "driftBody"}}
+<section class="drift-view evidence" aria-labelledby="drift-heading">
+    <div class="drift-summary">
+        <div class="drift-claim">
+            <h2 id="drift-heading" class="drift-title"{{if .DifferentTraits}} title="Different trait versions"{{end}}><span><a href="/{{.Baseline}}"><span class="sr-only">Baseline </span>{{.BaselineLabel}}</a>{{if .BaselineClass}} was <strong class="{{.BaselineClass}}">{{.BaselineClass}}</strong>{{else}}{{with .CurrentLabel}} → {{.}}{{end}}{{end}}</span></h2>
+            {{if .Quoted}}<button type="button" class="copy" data-copy="drift-ticket">Copy for ticket</button>{{end}}
         </div>
-        {{end}}
+        {{if .Quoted}}<p>Every + line below was recorded in {{or .CurrentLabel "this release"}} and not in {{.BaselineLabel}}</p>
+        <pre id="drift-ticket" hidden>{{.Ticket}}</pre>{{end}}
+        {{with .ArtifactTransition}}<p class="drift-limits">{{.}}</p>{{end}}
+        {{if .Traits.Class}}<div><b>Drift traits</b><span>{{template "driftOpinion" .Traits}}</span></div>{{end}}
+        {{if .Heuristic.Class}}<div><b>Drift heuristics</b><span>{{template "driftOpinion" .Heuristic}}</span></div>{{end}}
+        {{if .LLM.Class}}<div><b>LLM</b><span>{{template "driftOpinion" .LLM}}</span></div>{{end}}
+        {{if .ML.Class}}<div><b>ML</b><span>{{template "driftOpinion" .ML}}</span></div>{{end}}
+        {{with .Status}}<p class="note">{{.}}</p>{{end}}
+        {{with .Limits}}<p class="drift-limits">{{.}}</p>{{end}}
+        {{if and .DifferentTraits .Changed}}<p class="drift-limits">New behaviors not compared: the two releases were scanned with different rules</p>{{end}}
+    </div>
+    {{if .Measured}}
+    <section id="drift-measured">
+        <h2 class="drift-title">Measured</h2>
+        <table aria-label="Measured">
+            <thead><tr><th scope="col"><span class="sr-only">Figure</span></th><th scope="col">{{.BaselineLabel}}</th><th scope="col">{{or .CurrentLabel "This release"}}</th><th scope="col"><span class="sr-only">Note</span></th></tr></thead>
+            <tbody>
+            {{range .Measured}}<tr><th scope="row">{{.Label}}</th><td>{{.Before}}</td><td><b>{{.After}}</b></td><td{{if .Odd}} class="odd"{{end}}>{{.Note}}</td></tr>
+            {{end}}
+            </tbody>
+        </table>
+    </section>
+    {{end}}
+    {{if .BehaviorsCompared}}
+    <section id="drift-behaviors">
+        <h2 class="drift-title">{{if not .NewBehaviors}}No new behaviors{{else if lt (len .Behaviors) .NewBehaviors}}Top {{len .Behaviors}} new {{if eq (len .Behaviors) 1}}behavior{{else}}behaviors{{end}}{{else}}{{.NewBehaviors}} new {{if eq .NewBehaviors 1}}behavior{{else}}behaviors{{end}}{{end}}</h2>
+        {{range $i, $b := .Behaviors}}
+        <article class="drift-behavior">
+            <h3 title="{{.ID}}"><span class="crit-dot {{.Crit}}" aria-hidden="true"></span><span><strong class="{{.Crit}}">{{.Crit}}</strong> {{if and .Anchor (not .Sources)}}<a href="#{{.Anchor}}">{{.Desc}}</a>{{else}}{{.Desc}}{{end}}</span></h3>
+            {{if not .Sources}}{{with .Path}}<code class="drift-path">{{.}}</code>{{end}}{{end}}
+            {{range .Sources}}
+            <div class="drift-cite"><a class="drift-path" href="/{{.SHA256}}">{{.Path}}{{.Place}}</a>{{with .Note}}<small>{{.}}</small>{{end}}</div>
+            <div class="code quoted" role="group" aria-label="Lines of {{.Path}}">
+                {{range .Rows}}<div class="line{{with .Kind}} hit {{.}}{{end}}"><span class="ln">{{.Loc}}</span>{{template "changeMark" .Kind}}<span class="src">{{.Text}}</span></div>
+                {{end}}
+            </div>
+            {{end}}
+            {{with .Check}}<div class="drift-check"><span>Check it yourself</span><code id="drift-check-{{$i}}">{{.}}</code><button type="button" class="copy" data-copy="drift-check-{{$i}}">Copy</button></div>{{end}}
+        </article>
         {{end}}
     </section>
     {{end}}
-    {{if lt (len .Files) .Changed}}<p class="drift-limits">{{len .Files}} of {{.Changed}} changed files shown</p>{{end}}
-    {{range .Samples}}
-    <section id="{{.ID}}" class="drift-sample">
-        <h2 class="drift-title">{{.Title}}<small>{{template "driftCounts" .}}{{if lt (len .Rows) .Count}} · {{len .Rows}} shown{{end}}</small></h2>
+    {{if not .Quoted}}{{template "driftRegions" .}}{{end}}
+    {{if .Listed}}
+    <section id="drift-files">
+        <h2 class="drift-title">Files changed<small>{{.Changed}} of {{.Total}}{{if lt (len .Listed) .Changed}} · {{len .Listed}} shown{{end}}</small></h2>
+        {{range .Listed}}<div><a class="drift-path" href="/{{.SHA256}}">{{.Path}}</a><span class="{{.State}}">{{.State}}</span><span>{{.Size}}</span></div>
+        {{end}}
+    </section>
+    {{end}}
+    {{if or .Unquoted .Samples .Metrics (and .Quoted .Regions)}}
+    <section id="drift-unquoted">
+        <h2 class="drift-title">{{if .Quoted}}Not quoted{{else}}Also changed{{end}}</h2>
+        {{range .Unquoted}}
+        <details><summary><b>{{len .Rules}}</b> {{.What}}</summary>
+            <ul class="drift-findings" role="list">{{range .Rules}}<li title="{{.ID}}"><span class="crit-dot {{.Crit}}" aria-hidden="true"></span><div><strong class="{{.Crit}}">{{.Crit}}</strong> {{.Desc}}{{with .Path}}<code>{{.}}</code>{{end}}</div></li>{{end}}</ul>
+        </details>
+        {{end}}
+        {{if and .Quoted .Regions}}<details><summary><b>{{len .Regions}}</b> recorded {{if eq (len .Regions) 1}}excerpt{{else}}excerpts{{end}} of changed files</summary>{{template "driftRegions" .}}</details>{{end}}
+        {{range .Samples}}
+        <details id="{{.ID}}"><summary><b>{{.Count}}</b> {{.Title}} <small>{{template "driftCounts" .}}{{if lt (len .Rows) .Count}} · {{len .Rows}} shown{{end}}</small></summary>
         {{$path := ""}}
         {{range .Rows}}
         {{if ne .Path $path}}{{$path = .Path}}<div class="drift-source">{{template "driftPath" .}}</div>{{end}}
         <div class="drift-symbol">{{template "changeMark" .Kind}}<code>{{.Value}}</code></div>
         {{end}}
-    </section>
-    {{end}}
-    {{if .Metrics}}
-    <section id="drift-metrics">
-        <h2 class="drift-title">Changed metrics</h2>
+        </details>
+        {{end}}
+        {{if .Metrics}}
+        <details id="drift-metrics"><summary><b>{{len .Metrics}}</b> changed {{if eq (len .Metrics) 1}}metric{{else}}metrics{{end}}</summary>
         <table aria-label="Changed metrics">
             <thead><tr><th scope="col">Metric</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
             {{range .MetricGroups}}
@@ -155,6 +191,8 @@
             </tbody>
             {{end}}
         </table>
+        </details>
+        {{end}}
     </section>
     {{end}}
 </section>
@@ -471,14 +509,12 @@
         .drift-view { overflow-wrap: anywhere; min-width: 0; }
         .drift-view section { scroll-margin-top: 16px; }
         .drift-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 2px 0 0; }
-        .drift-title small, .drift-files small { margin-left: auto; color: var(--ink-soft); font: 400 12px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
+        .drift-title small, .drift-cite small { margin-left: auto; color: var(--ink-soft); font: 400 12px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
         .drift-title small { text-align: right; }
         #drift-heading { border: none; padding-bottom: 0; }
         .drift-view .region-title a { color: inherit; }
         .drift-view .region-loc span { color: var(--change); }
-        .drift-files .Added { color: var(--benign); }
-        .drift-files .Removed { color: var(--hostile); }
-        .drift-summary > div { display: grid; grid-template-columns: 92px 1fr; margin-top: 6px; color: var(--ink-mid); }
+        .drift-summary > div { display: grid; grid-template-columns: 124px 1fr; margin-top: 6px; color: var(--ink-mid); }
         .drift-summary b { font-weight: 500; color: var(--ink-soft); }
         .drift-summary p { margin: 6px 0 0; }
         .drift-limits { color: var(--ink-soft); font-size: 12px; }
@@ -494,17 +530,44 @@
         .drift-view .region-loc { color: var(--ink-soft); font: 400 12px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
         .drift-view .line:not(.gap) .src { white-space: pre-wrap; overflow-wrap: anywhere; }
         .drift-view .hex .line .src { white-space: pre; }
+        .drift-claim .drift-title { flex: 1 1 auto; font-weight: 400; }
+        .drift-summary > .drift-claim { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; }
+        .drift-view .copy { flex: none; min-height: 32px; padding: 0 14px; border: 1px solid var(--field); border-radius: 8px; background: var(--paper); color: var(--ink); font: 600 13px/1 var(--sans); cursor: pointer; }
+        .drift-view .copy:hover { border-color: var(--blue); }
+        .drift-view .copy.is-done { color: var(--benign); border-color: var(--benign); }
+        .drift-behavior { display: flex; flex-direction: column; gap: 6px; margin-top: 22px; }
+        .drift-behavior h3 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 2px; font: var(--subheading); color: var(--ink); }
+        .drift-cite { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+        .quoted .line { grid-template-columns: 9ch 18px minmax(0, 1fr); gap: 8px; }
+        .quoted .line.hit { background: var(--wash); box-shadow: inset 3px 0 var(--change); }
+        .drift-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-radius: 6px; background: var(--mist); }
+        .drift-check > span { color: var(--ink-soft); font-size: 12px; }
+        .drift-check code { flex: 1 1 320px; min-width: 0; font: 12px/18px var(--mono); }
+        #drift-measured table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+        #drift-measured :is(th, td) { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--rule); font-weight: 400; }
+        #drift-measured thead th { color: var(--ink-soft); font-size: 12px; }
+        #drift-measured tr > :first-child { text-align: left; }
+        #drift-measured :is(thead th, td:not(:last-child)) { white-space: nowrap; }
+        #drift-measured tr > :last-child { padding-left: 16px; text-align: left; color: var(--ink-soft); }
+        #drift-measured td b { font-weight: 600; }
+        #drift-measured tr > .odd { color: var(--suspicious); font-weight: 600; }
+        #drift-files > div { display: grid; grid-template-columns: minmax(0, 1fr) 8ch 14ch; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--rule-soft); font-size: 13px; line-height: 21px; color: var(--ink-soft); }
+        #drift-files span:last-child { text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+        #drift-files .New { color: var(--benign); }
+        #drift-files .Removed { color: var(--hostile); }
+        #drift-unquoted details { border-bottom: 1px solid var(--rule-soft); }
+        #drift-unquoted details[open] { padding-bottom: 12px; }
+        #drift-unquoted summary { padding: 7px 0; color: var(--ink-mid); cursor: pointer; }
+        #drift-unquoted summary b { display: inline-block; min-width: 4ch; margin-right: 8px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+        #drift-unquoted summary small { color: var(--ink-soft); font-size: 12px; }
+        #drift-unquoted .drift-findings .crit-dot { margin: 7px 0 0 5px; }
         .drift-findings { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
         .drift-findings li { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 8px; font: 400 14px/1.5 var(--sans); }
         .drift-findings strong { margin-right: 4px; }
         .drift-findings code { display: block; margin-top: 1px; color: var(--ink-soft); font: 12px/1.5 var(--mono); }
         .drift-path, .drift-symbol code { font: 12.5px/1.55 var(--mono); }
-        .drift-files > div, .drift-symbol { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule-soft); }
-        .drift-files small { flex: none; }
-        .drift-files .drift-source { display: flex; gap: 10px; align-items: center; background: var(--mist); padding: 7px 8px; }
-        .drift-files .drift-source small { font-weight: 500; }
-        .drift-files > div { padding-inline: 8px; }
-        .drift-title small span { color: var(--change); }
+        .drift-symbol { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule-soft); }
+        :is(.drift-title, summary) small span { color: var(--change); }
         .drift-source { padding: 10px 0 4px; margin: 0; color: var(--ink-soft); }
         .drift-symbol { display: inline-flex; max-width: 100%; gap: 6px; padding: 4px 0; margin-right: 14px; border: 0; vertical-align: top; }
         .drift-symbol code { white-space: pre-wrap; }
@@ -518,7 +581,9 @@
         #drift-metrics tbody tr:hover { background: var(--cream); }
         @media (max-width: 600px) {
             .drift-title { font-size: 16px; }
-            .drift-summary > div { grid-template-columns: 76px 1fr; font-size: 13px; }
+            .drift-summary > div { grid-template-columns: 110px 1fr; font-size: 13px; }
+            .quoted .line { grid-template-columns: 8ch 18px minmax(0, 1fr); gap: 6px; }
+            #drift-files > div { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
             #drift-metrics :is(th, td) { padding: 7px 2px; font-size: 12px; }
             #drift-metrics tr > :first-child { width: 34%; }
         }
@@ -830,6 +895,7 @@
     {"prerender": [{"where": {"href_matches": "/:sha([0-9a-f]{64})"}, "eagerness": "moderate"}]}
     </script>
     {{end}}
+    {{if .HasDrift}}<script nonce="{{.Nonce}}" src="/static/js/copy.js?v={{.BuildCommit}}" defer></script>{{end}}
     {{if or .HasDrift .DeferredMembers .Ribbon}}<script nonce="{{.Nonce}}" src="/static/js/file-view.js?v={{.BuildCommit}}" defer></script>{{end}}
     {{end}}
 </body>

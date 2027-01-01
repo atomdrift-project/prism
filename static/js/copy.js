@@ -20,6 +20,8 @@ async function copy(button) {
   }, 1500);
 }
 
-for (const button of document.querySelectorAll("[data-copy]")) {
-  button.addEventListener("click", () => copy(button));
-}
+// The Drift tab can arrive after the page has loaded.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-copy]");
+  if (button) copy(button);
+});

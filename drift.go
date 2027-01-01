@@ -121,14 +121,21 @@ type driftView struct {
 
 	BaselineLabel, CurrentLabel                    string
 	ArtifactTransition                             string
-	Status                                         string
+	Status, BehaviorChange                         string
+	Filename, SHA256, Class, BaselineClass         string
 	Regions                                        []driftRegion
 	FileViews                                      []fileView
 	Files                                          []driftFileLink
 	Samples                                        []driftSample
 	Metrics                                        []driftMetric
-	Changed, Total                                 int
+	Behaviors                                      []driftBehavior
+	Unquoted                                       []driftUnquoted
+	Measured                                       []driftMeasure
+	Listed                                         []driftFile
+	Changed, Total, NewBehaviors                   int
 	InRibbon, DifferentTraits, Partial, Incomplete bool
+	BehaviorsCompared                              bool
+	Quoted                                         bool // Behaviors come with the lines that show them
 }
 
 type driftRow struct {
@@ -206,6 +213,7 @@ func loadDrift(ctx context.Context, current *storedResult) *driftView {
 func newDriftView(current *storedResult) *driftView {
 	return &driftView{
 		driftRecord: current.Drift, BaselineLabel: current.Drift.Baseline[:12], CurrentLabel: current.Version,
+		Filename: current.Filename, Class: current.Classification,
 	}
 }
 
@@ -216,6 +224,7 @@ func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
 	} else if base.Filename != "" {
 		view.BaselineLabel = base.Filename
 	}
+	view.BaselineClass = base.Classification
 	view.DifferentTraits = base.TraitsVersion != "" && current.TraitsVersion != "" && base.TraitsVersion != current.TraitsVersion
 	before, after := driftReportOf(base), driftReportOf(current)
 	baselineFiles, currentFiles := before.Files, after.Files
@@ -227,6 +236,7 @@ func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
 		view.Status = "Comparison data unavailable."
 		return view
 	}
+	view.SHA256 = currentFiles[0].SHA256
 	pairs := view.changedDriftFiles(baselineFiles, currentFiles, base.Version, current.Version)
 	// The parent is already present. Use Evidence's member budget for
 	// deferred reports, then rank the actual changes before the display cap.
@@ -295,6 +305,11 @@ func compareDrift(ctx context.Context, current, base *storedResult) *driftView {
 		}
 	}
 	view.compare(pairs)
+	if !view.DifferentTraits && len(pairs) > 0 {
+		view.compareBehaviors(baselineFiles, currentFiles, pairs)
+	}
+	view.measure(&baselineFiles[0], &currentFiles[0], pairs)
+	view.listFiles(pairs)
 	return view
 }
 
