@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/atomdrift-project/hopper"
 	"github.com/atomdrift-project/hopper/store"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Keep the individual calls before a review, dependency or other evidence
@@ -112,9 +113,11 @@ func (v driftVote) String() string {
 	return driftVoteLabels[v]
 }
 
-// judgeMarks is what each drift judge said of a file, or the gravest each said
-// of any file a listing row folds.
+// judgeMarks marks a file whose verdict rose from benign since the release
+// before it, with what each drift judge said of the change; or, for a listing
+// row that folds several, the gravest of each.
 type judgeMarks struct {
+	Rise      driftVote // suspicious or hostile; unset leaves the row unmarked
 	Traits    driftVote
 	Heuristic driftVote
 	LLM       driftVote
@@ -136,16 +139,10 @@ func (m judgeMarks) Votes() []judgeVote {
 	}
 }
 
-// Hostile reports whether any drift judge voted hostile, which marks the row.
-func (m judgeMarks) Hostile() bool {
-	return slices.ContainsFunc(m.Votes(), func(v judgeVote) bool { return v.Vote == driftHostile })
-}
-
 func (m judgeMarks) Label() string {
-	votes := m.Votes()
-	parts := make([]string, len(votes))
-	for i, v := range votes {
-		parts[i] = v.Name + " · " + v.Vote.String()
+	parts := []string{"Previous release · benign", "This release · " + m.Rise.String()}
+	for _, v := range m.Votes() {
+		parts = append(parts, v.Name+" · "+v.Vote.String())
 	}
 	return strings.Join(parts, " | ")
 }
@@ -153,6 +150,7 @@ func (m judgeMarks) Label() string {
 // worst keeps each judge's graver vote, for a row that folds several files.
 func (m judgeMarks) worst(o judgeMarks) judgeMarks {
 	return judgeMarks{
+		Rise:      max(m.Rise, o.Rise),
 		Traits:    max(m.Traits, o.Traits),
 		Heuristic: max(m.Heuristic, o.Heuristic),
 		LLM:       max(m.LLM, o.LLM),
@@ -160,19 +158,97 @@ func (m judgeMarks) worst(o judgeMarks) judgeMarks {
 	}
 }
 
-func hostileJudges(sha string, opinions map[string]store.Opinion) judgeMarks {
-	if d := recordedDrift(opinions); d != nil && d.Baseline != sha {
-		marks := judgeMarks{
-			Traits:    driftVoteOf(d.Traits.Class),
-			Heuristic: driftVoteOf(d.Heuristic.Class),
-			LLM:       driftVoteOf(d.LLM.Class),
-			ML:        driftVoteOf(d.ML.Class),
+// riseMarks marks sha when it is shown as suspicious or hostile (crit) and the
+// release it was compared with is shown as benign. baselines holds the verdict
+// shown for each such release; one it lacks is unknown, and marks nothing.
+func riseMarks(sha, crit string, opinions map[string]store.Opinion, baselines map[string]string) judgeMarks {
+	rise := driftVoteOf(crit)
+	if rise < driftSuspicious {
+		return judgeMarks{}
+	}
+	d := recordedDrift(opinions)
+	if d == nil || d.Baseline == sha || baselines[d.Baseline] != "benign" {
+		return judgeMarks{}
+	}
+	return judgeMarks{
+		Rise:      rise,
+		Traits:    driftVoteOf(d.Traits.Class),
+		Heuristic: driftVoteOf(d.Heuristic.Class),
+		LLM:       driftVoteOf(d.LLM.Class),
+		ML:        driftVoteOf(d.ML.Class),
+	}
+}
+
+// The OFFSET 0 keeps the baseline's digest a column of its own, so Postgres
+// reads a baseline once for all the judges that name it, not once a judge.
+const listedOpinionsSQL = `
+	SELECT o.sample_id, c.name, o.outcome::text, coalesce(o.class::text, ''), o.ruleset,
+		jsonb_build_object('base', o.summary->>'base', 'patch', o.summary->>'patch'),
+		coalesce(encode(k.sha256, 'hex'), ''), coalesce(b.label, ''), coalesce(b.label_source, ''), coalesce(b.class, '')
+	FROM unnest($1::bigint[], $2::boolean[]) AS q (id, flagged)
+	JOIN verdicts o ON o.sample_id = q.id
+	JOIN scanners c ON c.id = o.scanner_id
+	CROSS JOIN LATERAL (
+		SELECT CASE WHEN q.flagged AND o.summary->>'base' ~ '^[0-9a-f]{64}$'
+			THEN decode(o.summary->>'base', 'hex') END AS sha256
+		OFFSET 0
+	) k
+	LEFT JOIN LATERAL (
+		SELECT s.label::text AS label, s.label_source, ` + ribbonClassSQL + `::text AS class
+		FROM samples s
+		JOIN verdicts v ON v.sample_id = s.id AND v.scanner_id = 1 AND v.class IS NOT NULL
+		WHERE s.sha256 = k.sha256
+		LIMIT 1
+	) b ON true
+	WHERE c.name IN ('clamav', 'drift_heuristic', 'drift_llm', 'drift_ml', 'drift_traits')`
+
+// listedOpinions reads, in one statement, the opinions listings mark rows with
+// (ClamAV's and the drift judges'), by sample id and scanner; and, for the
+// flagged rows, the verdict now shown for each release they were compared
+// with, by digest. It is read here rather than stored with the comparison
+// because a review or a rescan can change it at any time.
+func listedOpinions(ctx context.Context, pool *pgxpool.Pool, rows []store.FeedRow) (
+	opinions map[int64]map[string]store.Opinion, baselines map[string]string, err error,
+) {
+	opinions, baselines = make(map[int64]map[string]store.Opinion, len(rows)), make(map[string]string)
+	if len(rows) == 0 {
+		return opinions, baselines, nil
+	}
+	ids, flagged := make([]int64, len(rows)), make([]bool, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+		flagged[i] = driftVoteOf(verdictCrit(servedClass(&rows[i]), rows[i].Label == hopper.ReviewDualUse)) >= driftSuspicious
+	}
+	found, err := pool.Query(ctx, listedOpinionsSQL, ids, flagged)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listed opinions: %w", err)
+	}
+	defer found.Close()
+	for found.Next() {
+		var (
+			id                    int64
+			scanner, base, source string
+			op                    store.Opinion
+			summary               []byte
+			was                   store.FeedRow
+		)
+		if err := found.Scan(&id, &scanner, &op.Outcome, &op.Class, &op.Ruleset, &summary, &base, &was.Label, &source, &was.Class); err != nil {
+			return nil, nil, fmt.Errorf("listed opinions: %w", err)
 		}
-		if marks.Hostile() {
-			return marks
+		op.Summary = summary
+		if opinions[id] == nil {
+			opinions[id] = make(map[string]store.Opinion)
+		}
+		opinions[id][scanner] = op
+		if was.Class != "" {
+			was.Reviewed = store.Served(was.Label, source)
+			baselines[base] = verdictCrit(servedClass(&was), was.Label == hopper.ReviewDualUse)
 		}
 	}
-	return judgeMarks{}
+	if err := found.Err(); err != nil {
+		return nil, nil, fmt.Errorf("listed opinions: %w", err)
+	}
+	return opinions, baselines, nil
 }
 
 func clamAVHostile(opinions map[string]store.Opinion) bool {

@@ -255,7 +255,7 @@ func TestDriftFollowsCitedMemberAndRequiresProof(t *testing.T) {
 	}
 }
 
-func TestHostileJudgeMarks(t *testing.T) {
+func TestRiseMarks(t *testing.T) {
 	sha, base := hexDigest("new"), hexDigest("old")
 	opinion := func(class string) store.Opinion {
 		return store.Opinion{Class: class, Outcome: "ok", Ruleset: "r1", Summary: json.RawMessage(`{"base":"` + base + `"}`)}
@@ -265,23 +265,30 @@ func TestHostileJudgeMarks(t *testing.T) {
 	failed := opinion("hostile")
 	failed.Outcome = "error"
 	for _, tc := range []struct {
-		name           string
+		name, was, now string
 		rules, llm, ml store.Opinion
 		want           judgeMarks
 	}{
-		{"none hostile", opinion("suspicious"), opinion("benign"), opinion("suspicious"), judgeMarks{}},
-		{"rules", opinion("hostile"), stale, stale, judgeMarks{Heuristic: driftHostile}},
-		{"llm", store.Opinion{}, opinion("hostile"), opinion("benign"), judgeMarks{LLM: driftHostile, ML: driftBenign}},
-		{"both", opinion("hostile"), opinion("hostile"), opinion("suspicious"), judgeMarks{Heuristic: driftHostile, LLM: driftHostile, ML: driftSuspicious}},
-		{"ml only", store.Opinion{}, store.Opinion{}, opinion("hostile"), judgeMarks{ML: driftHostile}},
-		{"ml", opinion("benign"), opinion("suspicious"), opinion("hostile"), judgeMarks{Heuristic: driftBenign, LLM: driftSuspicious, ML: driftHostile}},
-		{"failed", failed, store.Opinion{}, store.Opinion{}, judgeMarks{}},
+		{"to hostile", "benign", "hostile", opinion("hostile"), stale, stale, judgeMarks{Rise: driftHostile, Heuristic: driftHostile}},
+		{"to suspicious", "benign", "suspicious", store.Opinion{}, opinion("hostile"), opinion("benign"), judgeMarks{Rise: driftSuspicious, LLM: driftHostile, ML: driftBenign}},
+		{"whatever the judges said", "benign", "hostile", opinion("benign"), opinion("suspicious"), store.Opinion{}, judgeMarks{Rise: driftHostile, Heuristic: driftBenign, LLM: driftSuspicious}},
+		{"stays benign", "benign", "benign", opinion("hostile"), opinion("hostile"), opinion("hostile"), judgeMarks{}},
+		{"ruled dual-use", "benign", "dual-use", opinion("hostile"), opinion("hostile"), opinion("hostile"), judgeMarks{}},
+		{"from suspicious", "suspicious", "hostile", opinion("hostile"), opinion("hostile"), opinion("hostile"), judgeMarks{}},
+		{"from hostile", "hostile", "hostile", opinion("hostile"), opinion("hostile"), opinion("hostile"), judgeMarks{}},
+		{"from dual-use", "dual-use", "hostile", opinion("hostile"), opinion("hostile"), opinion("hostile"), judgeMarks{}},
+		{"from unknown", "", "hostile", opinion("hostile"), opinion("hostile"), opinion("hostile"), judgeMarks{}},
+		{"never compared", "benign", "hostile", failed, store.Opinion{}, store.Opinion{}, judgeMarks{}},
 	} {
 		ops := map[string]store.Opinion{"drift_heuristic": tc.rules, "drift_llm": tc.llm, "drift_ml": tc.ml}
-		if got := hostileJudges(sha, ops); got != tc.want {
+		baselines := map[string]string{}
+		if tc.was != "" {
+			baselines[base] = tc.was
+		}
+		if got := riseMarks(sha, tc.now, ops, baselines); got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
-		if got := hostileJudges(base, ops); got != (judgeMarks{}) {
+		if got := riseMarks(base, tc.now, ops, baselines); got != (judgeMarks{}) {
 			t.Errorf("%s: self comparison marked %+v", tc.name, got)
 		}
 	}
@@ -315,8 +322,8 @@ func TestEveryDriftJudgeIsShown(t *testing.T) {
 			t.Errorf("%s: %d hostile drift badges, want 1", name, hostile)
 		}
 		ops := map[string]store.Opinion{name: {Outcome: "ok", Class: "hostile", Summary: json.RawMessage(`{"base":"` + hexDigest("old") + `"}`)}}
-		if hostileJudges(sha, ops) == (judgeMarks{}) {
-			t.Errorf("%s: a hostile vote leaves no mark in lists", name)
+		if got := riseMarks(sha, "hostile", ops, map[string]string{hexDigest("old"): "benign"}); got == (judgeMarks{Rise: driftHostile}) || got.Rise != driftHostile {
+			t.Errorf("%s: a hostile vote is missing from the mark in lists: %+v", name, got)
 		}
 		atom := store.Opinion{Class: "hostile", FiresAt: new(42), Summary: json.RawMessage(`{"by":"` + name + `"}`)}
 		if class, assigned := assignedOpinionClass(atom, new(42)); !assigned || class != 2 {
@@ -336,15 +343,15 @@ func TestDriftTraitsStandApartFromHeuristics(t *testing.T) {
 		ops  map[string]store.Opinion
 		want judgeMarks
 	}{
-		{"traits alone", map[string]store.Opinion{"drift_traits": opinion("hostile", "one")}, judgeMarks{Traits: driftHostile}},
+		{"traits alone", map[string]store.Opinion{"drift_traits": opinion("hostile", "one")}, judgeMarks{Rise: driftHostile, Traits: driftHostile}},
 		{"both", map[string]store.Opinion{
 			"drift_traits": opinion("hostile", "one"), "drift_heuristic": opinion("benign", "one"),
-		}, judgeMarks{Traits: driftHostile, Heuristic: driftBenign}},
+		}, judgeMarks{Rise: driftHostile, Traits: driftHostile, Heuristic: driftBenign}},
 		{"another comparison", map[string]store.Opinion{
 			"drift_traits": opinion("hostile", "two"), "drift_heuristic": opinion("hostile", "one"),
-		}, judgeMarks{Heuristic: driftHostile}},
+		}, judgeMarks{Rise: driftHostile, Heuristic: driftHostile}},
 	} {
-		if got := hostileJudges(sha, tc.ops); got != tc.want {
+		if got := riseMarks(sha, "hostile", tc.ops, map[string]string{base: "benign"}); got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
@@ -373,29 +380,27 @@ func TestJudgeMarksOnListings(t *testing.T) {
 	}
 	r := hostileRow(testSHAHero, "npm", "npm", "", "demo", 0)
 	r.Version, r.PURLBase, r.Corroborated = "1", "pkg:npm/demo", true
-	// The same arrow stands beside the name whichever judge voted hostile.
-	for _, marks := range []judgeMarks{
-		{Traits: driftHostile},
-		{Heuristic: driftHostile},
-		{LLM: driftHostile},
-		{ML: driftHostile},
-		{Traits: driftHostile, Heuristic: driftHostile, LLM: driftHostile, ML: driftHostile},
-	} {
+	// One arrow stands beside the name, coloured by what the verdict rose to.
+	for _, marks := range []judgeMarks{{Rise: driftHostile, LLM: driftHostile}, {Rise: driftSuspicious}} {
 		r.JudgeMarks = marks
 		for _, name := range []string{"listrow", "homerow"} {
 			row := render(name, falloutRow{feedRow: r}, 1)
+			if want := `<span class="judge-marks ` + marks.Rise.String() + `"`; !strings.Contains(row, want) {
+				t.Errorf("%s: missing %s in %s", name, want, row)
+			}
 			if strings.Index(row, arrow) > strings.Index(row, `<span class="row-desc"`) {
 				t.Errorf("%s: the arrow is not beside the name for %+v", name, marks)
 			}
 		}
 	}
-	r.JudgeMarks = judgeMarks{Traits: driftSuspicious, LLM: driftSuspicious}
+	r.JudgeMarks = judgeMarks{}
 	render("listrow", falloutRow{feedRow: r}, 0)
 
-	r.JudgeMarks = judgeMarks{Heuristic: driftHostile, LLM: driftBenign, ML: driftSuspicious}
+	r.JudgeMarks = judgeMarks{Rise: driftHostile, Heuristic: driftHostile, LLM: driftBenign, ML: driftSuspicious}
 	row := render("listrow", falloutRow{feedRow: r}, 1)
 	for _, want := range []string{
-		`aria-label="Drift Traits · no judgment | Drift Heuristics · hostile | Drift LLM · benign | Drift ML · suspicious"`,
+		`aria-label="Previous release · benign | This release · hostile | Drift Traits · no judgment | Drift Heuristics · hostile | Drift LLM · benign | Drift ML · suspicious"`,
+		`<span>Previous release</span><span class="benign">benign</span><span>This release</span><span class="hostile">hostile</span>`,
 		`<span>Drift Traits</span><span class="no judgment">no judgment</span>`,
 		`<span>Drift Heuristics</span><span class="hostile">hostile</span>`,
 		`<span>Drift LLM</span><span class="benign">benign</span>`,
@@ -412,7 +417,7 @@ func TestJudgeMarksOnListings(t *testing.T) {
 	plain.JudgeMarks = judgeMarks{}
 	marked := r
 	marked.SHA256, marked.Filename = testSHABare, "other.tgz"
-	marked.JudgeMarks = judgeMarks{LLM: driftHostile}
+	marked.JudgeMarks = judgeMarks{Rise: driftHostile, LLM: driftHostile}
 	folded := foldReleaseGroup([]feedRow{plain, marked})
 	if folded.SHA256 != plain.SHA256 || folded.JudgeMarks != marked.JudgeMarks {
 		t.Fatalf("fold: %s, %+v", folded.SHA256, folded.JudgeMarks)

@@ -605,7 +605,7 @@ func TestCSPAllowsTheAPI(t *testing.T) {
 }
 
 // TestReviewMarks checks that list and preview rows render at most one
-// discovery/review mark in priority order (discovery, then confirmed verdict),
+// discovery/review mark in priority order (discovery, then confirmed benign),
 // while the Geiger sightings heat indicator renders independently on sighted
 // non-benign rows.
 func TestReviewMarks(t *testing.T) {
@@ -630,10 +630,9 @@ func TestReviewMarks(t *testing.T) {
 			nots:  []string{`Confirmed:`, `is-exclusive`},
 		},
 		{
-			name:  "corpus import never claims first",
-			row:   feedRow{Classification: "hostile", Feed: "bazaar", ReviewedBad: true},
-			wants: []string{`aria-label="Confirmed: malicious"`},
-			nots:  []string{`class="first-badge`, `Sighted elsewhere`},
+			name: "corpus import never claims first",
+			row:  feedRow{Classification: "hostile", Feed: "bazaar", ReviewedBad: true},
+			nots: []string{`class="first-badge`, `Confirmed:`, `Sighted elsewhere`},
 		},
 		{
 			name:  "own accusing feed never claims first",
@@ -642,16 +641,15 @@ func TestReviewMarks(t *testing.T) {
 			nots:  []string{`class="first-badge`, `Confirmed:`},
 		},
 		{
-			name:  "confirmed malicious coexists with heat meter when sighted",
+			name:  "confirmed malicious shows only the heat meter when sighted",
 			row:   feedRow{Classification: "hostile", ReviewedBad: true, Corroborated: true, AnalyzedAt: now, SightedAt: now.Add(-time.Hour)},
-			wants: []string{`<svg class="review-mark bad"`, `aria-label="Confirmed: malicious"`, `<title>Hostile · Confirmed by review</title>`, `aria-label="Sighted elsewhere"`},
-			nots:  []string{`class="first-badge`, `Confirmed: benign`, `>Hostile</span>`},
+			wants: []string{`aria-label="Sighted elsewhere"`},
+			nots:  []string{`class="first-badge`, `Confirmed`, `>Hostile</span>`},
 		},
 		{
-			name:  "confirmed malicious uncorroborated non-hostile",
-			row:   feedRow{ReviewedBad: true},
-			wants: []string{`aria-label="Confirmed: malicious"`},
-			nots:  []string{`class="first-badge`, `Confirmed: benign`, `Sighted elsewhere`},
+			name: "confirmed malicious uncorroborated shows no mark",
+			row:  feedRow{ReviewedBad: true},
+			nots: []string{`class="first-badge`, `Confirmed`, `Sighted elsewhere`},
 		},
 		{
 			name:  "sighted alone when unreviewed and not first",
@@ -662,7 +660,7 @@ func TestReviewMarks(t *testing.T) {
 		{
 			name:  "confirmed benign never claims first or heat",
 			row:   feedRow{Classification: "benign", ReviewedGood: true, Corroborated: true},
-			wants: []string{`<svg class="review-mark good"`, `aria-label="Confirmed: benign"`, `<title>Benign · Confirmed by review</title>`},
+			wants: []string{`<svg class="review-mark"`, `aria-label="Confirmed: benign"`, `<title>Benign · Confirmed by review</title>`},
 			nots:  []string{`class="first-badge`, `Confirmed: malicious`, `Sighted elsewhere`, `>Benign</span>`},
 		},
 		{

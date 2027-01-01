@@ -3319,7 +3319,7 @@ func feedCacheKey(a *feedQueryArgs) string {
 	if a.accusers {
 		accusers = "1"
 	}
-	return "feed-v26:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
+	return "feed-v27:eco=" + a.ecosystem + ":src=" + a.source + ":via=" + a.feed +
 		":crit=" + a.criticality + ":mol=" + a.shape + ":feeds=" + feeds +
 		":q=" + a.search + ":purl=" + a.purlBase + ":pv=" + a.purlVersion +
 		":cn=" + a.claimName + ":cs=" + a.claimSigner +
@@ -3660,8 +3660,8 @@ func feedQueryFor(args *feedQueryArgs) store.FeedQuery {
 }
 
 func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch, error) {
-	st := hopperStore.Load()
-	if st == nil {
+	st, pool := hopperStore.Load(), hopperReadPool.Load()
+	if st == nil || pool == nil {
 		return feedFetch{}, errors.New("hopper not connected")
 	}
 	// Gate the feed behind the shared hopper-db breaker so a degraded
@@ -3712,6 +3712,11 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		return feedFetch{}, err
 	}
 	truncated := windowed && len(rows) >= feedWindowLimit
+	// A dual-use ruling settles no class in hopper, which still files the tool
+	// under the scanners' own. A view of flagged files is not where it belongs.
+	if len(query.Classes) > 0 && !slices.Contains(query.Classes, "benign") {
+		rows = slices.DeleteFunc(rows, func(r store.FeedRow) bool { return r.Label == hopper.ReviewDualUse })
+	}
 	cited := rows
 	if query.Also == nil && args.purlBase == "" {
 		// Keep citation summaries for hostile rows on views without a cited lane.
@@ -3731,12 +3736,9 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 	if !windowed && len(rows) > feedLimit {
 		rows = rows[:feedLimit]
 	}
-	// All listings show hostile judge marks. Read opinions once per snapshot.
-	ids := make([]int64, len(rows))
-	for i := range rows {
-		ids[i] = rows[i].ID
-	}
-	opinions, err := st.Opinions(ctx, ids)
+	// All listings mark a verdict that rose since the release before. Read
+	// what that takes once per snapshot.
+	opinions, baselines, err := listedOpinions(ctx, pool, rows)
 	if err != nil {
 		fail(err)
 		return feedFetch{}, err
@@ -3771,7 +3773,7 @@ func loadFeedRowsFromHopper(ctx context.Context, args *feedQueryArgs) (feedFetch
 		// churn) the shared per-SHA result cache.
 		row := feedRowFromStore(&rows[i], now)
 		if ops := opinions[rows[i].ID]; ops != nil {
-			row.JudgeMarks = hostileJudges(row.SHA256, ops)
+			row.JudgeMarks = riseMarks(row.SHA256, verdictCrit(row.Classification, row.DualUse), ops, baselines)
 			row.ClamAVHostile = clamAVHostile(ops)
 		}
 		if s, ok := sightings[string(rows[i].SHA256)]; ok {

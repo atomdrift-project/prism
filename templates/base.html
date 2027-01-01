@@ -92,7 +92,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         .first-badge { flex: none; display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: help; }
-        .first-badge.is-exclusive { padding: 0; background: none; color: #b88600; font: 800 21px/1 system-ui, sans-serif; }
+        .first-badge.is-exclusive { font: 800 18px/1 system-ui, sans-serif; }
         .skip { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-weight: 600; text-decoration: none; transform: translateY(-150%); }
         .skip:focus { transform: none; }
         /* Lists, release files and evidence share the same verdict symbols. */
@@ -247,7 +247,6 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .row-name { grid-area: n; min-width: 0; display: flex; align-items: center; gap: 8px; }
         .row-name svg { flex: none; }
         .review-mark { flex: none; color: var(--benign); fill: none; stroke: currentColor; cursor: help; }
-        .review-mark.bad { color: var(--hostile); }
         .file-link { min-width: 0; min-height: 24px; display: flex; align-items: center; color: var(--blue); font-weight: 600; white-space: nowrap; }
         .file-link:hover, .row:hover > .row-name .file-link { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
         /* A long name gives up its middle, keeping version and extension. */
@@ -274,10 +273,12 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         .sighted.heat-6 { height: 17px; padding: 0 5px; border-radius: 4px; background: var(--hostile); color: #ffffff; }
         .sighted.heat-6 rect { fill: currentColor; }
         .heat-count { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: -0.3px; }
-        /* One arrow when any drift judge says hostile; its card says what each said.
+        /* An arrow when the release before was benign: red to hostile, orange
+           to suspicious. Its card says what each drift judge made of the change.
            The card is fixed so no clipped row can cut it off, and sits in the
            corner where a browser cannot anchor it to the arrow. */
-        .judge-marks { display: inline-flex; align-items: center; flex: none; color: var(--hostile); cursor: help; anchor-name: --judges; anchor-scope: --judges; }
+        .judge-marks { display: inline-flex; align-items: center; flex: none; color: #ea580c; cursor: help; anchor-name: --judges; anchor-scope: --judges; }
+        .judge-marks.hostile { color: var(--hostile); }
         .judge-card { display: none; position: fixed; inset: auto auto 12px 12px; z-index: 50; box-sizing: border-box; grid-template-columns: auto auto; gap: 3px 16px; width: max-content; max-width: calc(100vw - 24px); padding: 9px 12px; border-radius: 6px; background: var(--ink); color: white; font: 500 12px/1.4 var(--sans); white-space: nowrap; pointer-events: none; }
         .judge-marks:not(.dismissed):is(:hover, :focus-visible) > .judge-card { display: grid; }
         @supports (position-area: top) {
@@ -402,14 +403,14 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "sighted"}}{{$n := .SightingCount}}{{if gt $n 0}}<span class="sighted heat-{{.HeatLevel}}" title="{{.SightedTip}}"><svg role="img" aria-label="Sighted elsewhere" viewBox="0 0 14 11" width="13" height="11"><rect x="0" y="7" width="2.4" height="4" rx="0.8"/><rect x="3.8" y="5" width="2.4" height="6" rx="0.8"/><rect x="7.6" y="2.5" width="2.4" height="8.5" rx="0.8"/><rect x="11.4" y="0" width="2.4" height="11" rx="0.8"/></svg>{{if ge $n 4}}<span class="heat-count">{{$n}}</span>{{end}}</span>{{end}}{{end}}
 {{- /* First-seen-here tag for a hostile catch caught before any external threat feed. Dot is a feedRow. */ -}}
 {{define "firstseen"}}{{with .DiscoveryBadge}}<span class="first-badge{{if eq . "*"}} is-exclusive{{end}}"{{if eq . "*"}} role="img" aria-label="Exclusive discovery"{{end}}{{with $.FirstSeenTip}} title="{{.}}"{{end}}>{{.}}</span>{{end}}{{end}}
-{{define "reviewed"}}<svg class="review-mark {{if .ReviewedBad}}bad{{else}}good{{end}}" role="img" aria-label="Confirmed: {{if .ReviewedBad}}malicious{{else}}benign{{end}}" width="14" height="14" viewBox="0 0 16 16">
-    <title>{{if .ReviewedBad}}Hostile{{else}}Benign{{end}} · Confirmed by review</title>
+{{define "reviewed"}}<svg class="review-mark" role="img" aria-label="Confirmed: benign" width="14" height="14" viewBox="0 0 16 16">
+    <title>Benign · Confirmed by review</title>
     <path d="M2.5 8.5 6 12l7.5-8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>{{end}}
 {{define "rowmark"}}{{template "filemark" .}}{{template "sighted" .}}{{end}}
-{{define "filemark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if or .ReviewedBad .ReviewedGood}}{{template "reviewed" .}}{{end}}{{end}}
-{{- /* Keep the existing hostile markers, with the three votes on the file they judge. */ -}}
-{{define "judgemarks"}}{{if .Hostile}}<span class="judge-marks" role="img" tabindex="0" aria-label="{{.Label}}"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V2m-5 5 5-5 5 5"/></svg><span class="judge-card" aria-hidden="true">{{range .Votes}}<span>{{.Name}}</span><span class="{{.Vote}}">{{.Vote}}</span>{{end}}</span></span>{{end}}{{end}}
+{{define "filemark"}}{{if .DiscoveryBadge}}{{template "firstseen" .}}{{else if .ReviewedGood}}{{template "reviewed" .}}{{end}}{{end}}
+{{- /* A verdict that rose from benign since the release before. Dot is a judgeMarks. */ -}}
+{{define "judgemarks"}}{{if .Rise}}<span class="judge-marks {{.Rise}}" role="img" tabindex="0" aria-label="{{.Label}}"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V2m-5 5 5-5 5 5"/></svg><span class="judge-card" aria-hidden="true"><span>Previous release</span><span class="benign">benign</span><span>This release</span><span class="{{.Rise}}">{{.Rise}}</span>{{range .Votes}}<span>{{.Name}}</span><span class="{{.Vote}}">{{.Vote}}</span>{{end}}</span></span>{{end}}{{end}}
 {{- /* One trait. A linked one leads to the dependency that carries it. */ -}}
 {{- define "why-chip" -}}
 {{- if .Href -}}

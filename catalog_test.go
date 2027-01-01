@@ -1146,17 +1146,86 @@ func TestListingSnapshotJudgeMarks(t *testing.T) {
 	}}
 	fileResult(t, w, files, reports)
 	now := time.Now()
-	for _, args := range []feedQueryArgs{{}, {purlBase: "pkg:npm/demo"}, falloutWeekOf(now, now).snapshotArgs()} {
-		fetch, err := loadFeedRowsFromHopper(ctx, &args)
+	check := func(baseline string, want judgeMarks) {
+		t.Helper()
+		for _, args := range []feedQueryArgs{{}, {purlBase: "pkg:npm/demo"}, falloutWeekOf(now, now).snapshotArgs()} {
+			fetch, err := loadFeedRowsFromHopper(ctx, &args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(fetch.rows)})
+			at := slices.IndexFunc(rows, func(r feedRow) bool { return r.SHA256 == pkg })
+			if at < 0 || rows[at].JudgeMarks != want || !rows[at].ClamAVHostile {
+				t.Errorf("%s, baseline %s: want marks %+v and ClamAVHostile on the package, got %+v", feedCacheKey(&args), baseline, want, rows)
+			}
+		}
+	}
+	check("not held", judgeMarks{})
+	const report = `{"traits":[]}`
+	if _, err := w.Ingest(ctx, []store.Arrival{{SHA256: digest("old"), Size: 10, Path: "old.tgz"}}, store.QueueNew); err != nil {
+		t.Fatal(err)
+	}
+	fileResult(t, w, []map[string]any{{
+		"sha256": hexDigest("old"), "size": 10, "type": "npm", "report": sumOf(report),
+		"verdict": map[string]any{"outcome": "ok", "class": "benign", "fires_at": -1},
+	}}, []string{report})
+	check("benign", judgeMarks{Rise: driftHostile, Heuristic: driftHostile, LLM: driftHostile})
+	// The mark follows the verdict the release before has now, not the one it
+	// had when the two were compared.
+	if _, err := w.SetLabel(ctx, digest("old"), store.Relabel{Label: hopper.ReviewBad, Source: "triage"}); err != nil {
+		t.Fatal(err)
+	}
+	check("since ruled bad", judgeMarks{})
+}
+
+// A file ruled dual-use is listed, but not among the hostile or suspicious.
+func TestFlaggedFeedsLeaveOutDualUse(t *testing.T) {
+	w := newTestStore(t)
+	ctx := t.Context()
+	saved := feedDropdownCache
+	feedDropdownCache = openNullCache[feedDropdowns]("test feed dropdowns")
+	t.Cleanup(func() { feedDropdownCache = saved })
+	hostile, _ := evilPackage(t, w)
+	suspicious := hexDigest("suspicious bytes")
+	const report = `{"traits":[]}`
+	if _, err := w.Ingest(ctx, []store.Arrival{{SHA256: digest("suspicious bytes"), Size: 10, Path: "odd.tgz"}}, store.QueueNew); err != nil {
+		t.Fatal(err)
+	}
+	fileResult(t, w, []map[string]any{{
+		"sha256": suspicious, "size": 10, "type": "npm", "report": sumOf(report),
+		"verdict": map[string]any{"outcome": "ok", "class": "suspicious", "fires_at": 300},
+	}}, []string{report})
+	now := time.Now()
+	check := func(when string, want map[string]bool, args *feedQueryArgs) {
+		t.Helper()
+		fetch, err := loadFeedRowsFromHopper(ctx, args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows := feedRowsFromSnapshot(cachedFeedSnapshot{Rows: cachedFeedSamplesFromRows(fetch.rows)})
-		want := judgeMarks{Heuristic: driftHostile, LLM: driftHostile}
-		if len(rows) != 1 || rows[0].SHA256 != pkg || rows[0].JudgeMarks != want || !rows[0].ClamAVHostile {
-			t.Fatalf("%s: expected Drift marks and ClamAVHostile on the package, got %+v", feedCacheKey(&args), rows)
+		got := make(map[string]bool)
+		for i := range fetch.rows {
+			got[fetch.rows[i].SHA256] = true
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s, %s: listed %v, want %v", when, feedCacheKey(args), got, want)
 		}
 	}
+	both, none := map[string]bool{hostile: true, suspicious: true}, map[string]bool{}
+	fallout := falloutWeekOf(now, now).snapshotArgs()
+	check("before", map[string]bool{hostile: true}, &feedQueryArgs{criticality: "hostile"})
+	check("before", map[string]bool{suspicious: true}, &feedQueryArgs{criticality: "suspicious"})
+	check("before", both, &feedQueryArgs{criticality: ">=1"})
+	check("before", map[string]bool{hostile: true}, &fallout)
+	for _, sha := range []string{"package bytes", "suspicious bytes"} {
+		if _, err := w.SetLabel(ctx, digest(sha), store.Relabel{Label: hopper.ReviewDualUse, Source: "triage"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, crit := range []string{"hostile", "suspicious", ">=1"} {
+		check("ruled dual-use", none, &feedQueryArgs{criticality: crit})
+	}
+	check("ruled dual-use", none, &fallout)
+	check("ruled dual-use", both, &feedQueryArgs{})
 }
 
 func TestPackageAdvisoryVerdict(t *testing.T) {

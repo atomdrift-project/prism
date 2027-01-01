@@ -242,7 +242,7 @@ func TestOptionalClamAVJudge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := hostileJudges(sha, fullOpinions(&full[0], time.Time{}, head.Scan)); got != (judgeMarks{}) {
+		if got := riseMarks(sha, "hostile", fullOpinions(&full[0], time.Time{}, head.Scan), map[string]string{sha: "benign"}); got != (judgeMarks{}) {
 			t.Errorf("%+v: unexpected listing marks %+v", tc, got)
 		}
 	}
