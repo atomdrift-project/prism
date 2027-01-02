@@ -203,6 +203,13 @@ rescanBtn?.addEventListener("click", () => {
   rescan(rescanBtn);
 });
 
+// The banner over an old verdict offers the same rescan.
+document.getElementById("outdated-rescan")?.addEventListener("click", () => rescanBtn?.click());
+
+// A lost file someone has just uploaded again is rescanned by the server.
+const restoring = document.getElementById("restoring");
+if (restoring) watchForCompletion(restoring.dataset.sha, restoring.dataset.analyzedAt);
+
 appealBtn?.addEventListener("click", () => {
   outcome = "";
   appealDialog.returnValue = "";

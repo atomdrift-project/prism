@@ -77,11 +77,11 @@ func TestPostRescanToHopper(t *testing.T) {
 
 func TestRequestRefreshUsesBeamline(t *testing.T) {
 	sha := strings.Repeat("b", 64)
-	var gotPath, gotMethod, gotSHA, gotRefresh string
+	var gotPath, gotMethod, gotSHA, gotRefresh, source string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotMethod = r.URL.Path, r.Method
 		gotSHA, gotRefresh = r.URL.Query().Get("sha256"), r.URL.Query().Get("refresh")
-		w.Header().Set("X-Beamline-Source", "scan:primary")
+		w.Header().Set("X-Beamline-Source", source)
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		if _, err := w.Write([]byte(`{"status":"analyzed","sha256":"` + sha + `"}` + "\n")); err != nil {
 			t.Errorf("write response: %v", err)
@@ -103,12 +103,23 @@ func TestRequestRefreshUsesBeamline(t *testing.T) {
 		parentArchiveCache, membersCache = oldParents, oldMembers
 	})
 
-	current, err := requestRefresh(context.Background(), sha)
-	if err != nil {
-		t.Fatalf("requestRefresh: %v", err)
-	}
-	if !current {
-		t.Fatal("requestRefresh did not report a current Hopper result")
+	for _, tc := range []struct {
+		source  string
+		current bool
+	}{
+		{"scan:analysis", false},
+		{"scan:index", true},
+		{"scan:replica", true},
+		{"scan:primary", true},
+	} {
+		source = tc.source
+		current, err := requestRefresh(context.Background(), sha)
+		if err != nil {
+			t.Fatalf("requestRefresh, answered from %s: %v", tc.source, err)
+		}
+		if current != tc.current {
+			t.Errorf("requestRefresh, answered from %s: current = %v, want %v", tc.source, current, tc.current)
+		}
 	}
 	if gotPath != "/v1/analyze" || gotMethod != http.MethodPost {
 		t.Fatalf("request = %s %s, want POST /v1/analyze", gotMethod, gotPath)

@@ -581,6 +581,14 @@ func TestResultMenu(t *testing.T) {
 	if !strings.Contains(before, ">Download</a>") || strings.Contains(menu, "Download") {
 		t.Error("Download is not beside the menu")
 	}
+	d.RefreshAllowed, d.NotStored = false, true
+	lost := render(d)
+	if strings.Contains(lost, "download-btn\"") || strings.Contains(lost, `class="refresh-btn"`) || strings.Contains(lost, "r rescan") {
+		t.Error("a file hopper has no copy of offers a download or a rescan")
+	}
+	if !strings.Contains(lost, "<button type=\"button\" disabled><b>Rescan</b><span>We no longer have this file. Upload it for a fresh result.</span>") {
+		t.Error("a file hopper has no copy of does not say so")
+	}
 	if strings.Contains(render(resultData{RiskLevel: "benign"}), `class="actions"`) {
 		t.Error("an empty action row is shown")
 	}

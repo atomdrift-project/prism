@@ -209,6 +209,10 @@ const (
 	// refreshCooldown is the minimum age of the latest analysis before
 	// the result page offers an enabled Rescan button.
 	refreshCooldown = 30 * time.Minute
+	// outdatedAfterMonths is the age past which a hostile or suspicious verdict
+	// carries a warning that it may be wrong. Rules change daily, and mostly to
+	// shed false positives.
+	outdatedAfterMonths = 5
 )
 
 // csrfKey is the 32-byte key for HMAC-signing CSRF tokens. Tokens are
@@ -934,6 +938,15 @@ type resultData struct {
 	HasTree        bool
 	LimitedInfo    bool
 	RefreshAllowed bool // the latest analysis is at least refreshCooldown old
+	// NotStored is set when hopper knows the file but has no copy of its bytes,
+	// so there is nothing to download or rescan.
+	NotStored bool
+	// Restoring is set while an upload puts back the bytes of a NotStored file;
+	// a rescan follows, which the page waits for.
+	Restoring bool
+	// Outdated is set when a scan called the file hostile or suspicious so long
+	// ago that newer rules may well disagree (outdatedAfterMonths).
+	Outdated bool
 }
 
 // storedResult is what we persist in fido/datastore.
@@ -4612,7 +4625,7 @@ var refreshLimiter = newTokenBucket(1.0, 10)
 // traits version matches the worker, otherwise it fetches Hopper's immutable
 // bytes and analyzes them. The response body is drained in the background so
 // a long Scan stream remains alive after this short operator request returns.
-// The bool reports that Hopper was already current, allowing the browser to
+// The bool reports that the verdict was already current, allowing the browser to
 // reload instead of waiting for a strictly newer analyzed_at timestamp.
 func requestRefresh(ctx context.Context, sha string) (bool, error) {
 	target := beamlineAnalyzeURL()
@@ -4653,7 +4666,13 @@ func requestRefresh(ctx context.Context, sha string) (bool, error) {
 		return false, fmt.Errorf("beamline refresh status %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
 	}
 	recordDep(ctx, "beamline-api", "refresh", "ok", start)
-	current := resp.Header.Get("X-Beamline-Source") == "scan:primary" || resp.Header.Get("X-Beamline-Source") == "scan:replica"
+	// Scan's own index holds only verdicts of its current traits, so an answer
+	// from it is as current as Hopper's: nothing newer is coming to wait for.
+	var current bool
+	switch resp.Header.Get("X-Beamline-Source") {
+	case "scan:index", "scan:primary", "scan:replica":
+		current = true
+	}
 	go func() {
 		defer cancel()
 		defer resp.Body.Close() //nolint:errcheck // best-effort
@@ -6584,6 +6603,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, viewOnly bool) {
 		data.AppealToken = csrfToken(r, "appeal")
 	}
 	data.DownloadEnabled = hopperAPIAvailable()
+	if notStored(ctx, sha) {
+		data.NotStored = true
+		data.RefreshAllowed = false
+		_, data.Restoring = restoring.Load(sha)
+	}
 	data.TakedownURL = takedownURL(takedowns.notice(sha, res.PURLBase, res.Version))
 	prepareDeferredMembers(r, &res, &data)
 	reportDur, parentsDur := enrichFileFromHopper(ctx, sha, &res, &data, reqLogger)
@@ -6636,6 +6660,30 @@ func serveFile(w http.ResponseWriter, r *http.Request, viewOnly bool) {
 		"total_ms", totalDur.Milliseconds(),
 	)
 }
+
+// notStored reports whether hopper, which knows the file, has no copy of its
+// bytes: none of its own, and no archive on disk to extract it from. It is not
+// cached, so an upload that restores the bytes shows at once. A lookup that
+// fails says false: the page then offers what it offers for any other file.
+func notStored(ctx context.Context, sha string) bool {
+	st := hopperStore.Load()
+	digest, err := hex.DecodeString(sha)
+	if st == nil || err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, storedLookupTimeout)
+	defer cancel()
+	held, err := st.Held(ctx, [][]byte{digest})
+	if err != nil {
+		logger.Warn("stored-bytes lookup failed", "sha256", sha, "error", err)
+		return false
+	}
+	return len(held) == 0
+}
+
+// storedLookupTimeout bounds notStored, two index probes, so a slow hopper-db
+// costs the page an explanation and not its render.
+const storedLookupTimeout = time.Second
 
 func renderFileLookupError(w http.ResponseWriter, r *http.Request, sha string, err error, reqLogger *slog.Logger) {
 	if pend, ok := errors.AsType[*pendingAnalysisError](err); ok {
@@ -9004,7 +9052,10 @@ func serveUploadedFile(ctx context.Context, w http.ResponseWriter, r *http.Reque
 
 	sha := hex.EncodeToString(digest.Sum(nil))
 	reqLogger = reqLogger.With("sha256", sha)
-	if redirectExistingSample(ctx, w, r, sha, reqLogger) {
+	known := knownSample(ctx, sha, reqLogger)
+	if known && !notStored(ctx, sha) {
+		reqLogger.Info("upload already stored in hopper; redirecting to sample")
+		http.Redirect(w, r, "/"+sha, http.StatusSeeOther)
 		return
 	}
 	reqLogger.Info("upload received; ingesting via Beamline",
@@ -9023,6 +9074,19 @@ func serveUploadedFile(ctx context.Context, w http.ResponseWriter, r *http.Reque
 			Title:   "Analysis queue full",
 			Message: "All browser analysis slots are busy. Try again in about 30 seconds.",
 		})
+		return
+	}
+
+	accepted := make(chan error, 1)
+	if known {
+		if _, busy := restoring.LoadOrStore(sha, struct{}{}); busy {
+			<-beamlineSlots
+			http.Redirect(w, r, "/"+sha, http.StatusSeeOther)
+			return
+		}
+		keepSpool = true
+		go restoreUpload(context.WithoutCancel(ctx), spoolPath, size, sha, filename, accepted)
+		awaitUpload(w, r, sha, accepted)
 		return
 	}
 
@@ -9045,14 +9109,17 @@ func serveUploadedFile(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	}
 	time.AfterFunc(uploadProgressTTL, func() { uploadsInFlight.CompareAndDelete(sha, state) })
 	stream := keepUploadEventStream(sha)
-	accepted := make(chan error, 1)
 	keepSpool = true
 	go ingestUpload(context.WithoutCancel(ctx), spoolPath, size, sha, filename, stream, accepted)
+	awaitUpload(w, r, sha, accepted)
+}
 
-	// Do not hand out the result URL until Beamline has accepted the complete
-	// request body and returned a streaming response. Before this boundary a
-	// Prism restart leaves the browser on its POST, where retry is safe; after
-	// it, Beamline owns the analysis and will publish the result to Hopper.
+// awaitUpload redirects to the result page once Beamline has accepted the
+// complete request body and returned a streaming response. Before this
+// boundary a Prism restart leaves the browser on its POST, where retry is
+// safe; after it, Beamline owns the analysis and will publish the result to
+// Hopper.
+func awaitUpload(w http.ResponseWriter, r *http.Request, sha string, accepted <-chan error) {
 	select {
 	case err := <-accepted:
 		if err != nil {
@@ -9068,20 +9135,16 @@ func serveUploadedFile(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// redirectExistingSample avoids spending a Beamline analysis slot when the
-// uploaded bytes already have a Hopper record. A read failure is deliberately
-// non-fatal: if Hopper is temporarily unavailable, the upload should still
-// follow the normal Beamline path rather than being rejected or silently lost.
-func redirectExistingSample(ctx context.Context, w http.ResponseWriter, r *http.Request, sha string, reqLogger *slog.Logger) bool {
+// knownSample reports whether the uploaded bytes already have a Hopper record,
+// analyzed or not. A read failure is deliberately non-fatal: if Hopper is
+// temporarily unavailable, the upload should still follow the normal Beamline
+// path rather than being rejected or silently lost.
+func knownSample(ctx context.Context, sha string, reqLogger *slog.Logger) bool {
 	_, err := loadParentSample(ctx, sha)
 	if err == nil {
-		reqLogger.Info("upload already exists in hopper; redirecting to sample")
-		http.Redirect(w, r, "/"+sha, http.StatusSeeOther)
 		return true
 	}
 	if _, pending := errors.AsType[*pendingAnalysisError](err); pending {
-		reqLogger.Info("upload already exists in hopper; redirecting to pending sample")
-		http.Redirect(w, r, "/"+sha, http.StatusSeeOther)
 		return true
 	}
 	if !strings.Contains(err.Error(), "sample not found in hopper") {
@@ -9222,6 +9285,65 @@ func ingestUpload(ctx context.Context, spoolPath string, size int64, sha, filena
 		"duration_ms", time.Since(start).Milliseconds(),
 	)
 	uploadsInFlight.Delete(sha)
+}
+
+// restoring holds the SHAs of known files whose lost bytes an upload is
+// putting back (sha -> struct{}{}), so their pages say so and a second upload
+// does not start the same work.
+var restoring sync.Map
+
+// restorePoll is how often restoreUpload looks for the bytes in hopper.
+var restorePoll = 2 * time.Second
+
+// restoreTimeout bounds the wait for hopper to store bytes scan has offered it.
+const restoreTimeout = 5 * time.Minute
+
+// restoreUpload sends Beamline the bytes of a file hopper knows but has no copy
+// of, then asks for a rescan. Scan offers hopper whatever it is sent, and
+// hopper stores what it lacks. The upload's own analysis is dropped: its file
+// name is whatever the uploader chose, so the page goes on showing hopper's
+// verdict until the rescan, which reads hopper's copy, renews it.
+func restoreUpload(ctx context.Context, spoolPath string, size int64, sha, filename string, accepted chan<- error) {
+	defer restoring.Delete(sha)
+	ctx, cancel := context.WithTimeout(ctx, uploadIngestTimeout)
+	defer cancel()
+	log := logger.With("sha256", sha, "filename", filename)
+	log.Info("upload of a known file hopper has no copy of; restoring it")
+	acceptedSent := false
+	_, err := analyzeFileWithBeamline(ctx, spoolPath, size, filename, nil, func() {
+		acceptedSent = true
+		accepted <- nil
+	})
+	<-beamlineSlots
+	if err := os.Remove(spoolPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Warn("upload spool cleanup failed", "path", spoolPath, "error", err)
+	}
+	if err != nil {
+		if !acceptedSent {
+			accepted <- err
+		}
+		log.Error("restoring upload failed", "error", err)
+		return
+	}
+
+	deadline := time.Now().Add(restoreTimeout)
+	for notStored(ctx, sha) {
+		if time.Now().After(deadline) {
+			log.Error("hopper did not store the restored file", "waited", restoreTimeout)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			log.Error("restoring upload cut short", "error", context.Cause(ctx))
+			return
+		case <-time.After(restorePoll):
+		}
+	}
+	if _, err := requestRefresh(ctx, sha); err != nil {
+		log.Error("rescan of the restored file failed", "error", err)
+		return
+	}
+	log.Info("restored file stored; rescan requested")
 }
 
 // beamlineResult is how an upload's Beamline stream ended: scan's full
@@ -9754,6 +9876,9 @@ func prepareResultData(filename, sha256Hex string, res *storedResult) resultData
 	// class, the tip names the disagreement too.
 	data.VerdictTip = verdictTip(data.Level, res.OwnLevel, data.Cutoff, mlResp.RawClass, llm)
 	applyLabel(&data, res, classification)
+	// A review's verdict is a person's, and does not age with the rules.
+	data.Outdated = res.Reviewed == nil && (data.RiskLevel == "hostile" || data.RiskLevel == "suspicious") &&
+		!analyzedAt.IsZero() && analyzedAt.Before(time.Now().AddDate(0, -outdatedAfterMonths, 0))
 	if res.Reviewed == nil && res.OwnLevel != nil {
 		own := classFromLevelAt(res.OwnLevel, data.Cutoff)
 		if own < classIndex(data.RiskLevel) {
