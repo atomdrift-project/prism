@@ -25,7 +25,7 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
 {{define "atom"}}<svg class="atom-logo" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><circle cx="50" cy="50" r="6" fill="#3b82f6"/><ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="#0a0a0a" stroke-width="1.5" transform="rotate(-30 50 50)"/><ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="#0a0a0a" stroke-width="1.5" transform="rotate(30 50 50)"/><ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="#0a0a0a" stroke-width="1.5" transform="rotate(90 50 50)"/><circle cx="18" cy="28" r="3.5" fill="#d0ff00"/><circle cx="82" cy="28" r="3.5" fill="#d0ff00"/><circle cx="50" cy="88" r="3.5" fill="#d0ff00"/></svg>{{end}}
 
 {{define "wordmarkstyle"}}
-        .logo-accent { color: #7c9a19; }
+        .logo-accent { color: var(--toxic-muted); }
 {{end}}
 {{- /* Design tokens, taken from atomdrift.org so both sites share one palette. */ -}}
 {{define "viewerzone"}}
@@ -94,7 +94,8 @@ U+FEFF, U+FFFD; } {{end}} {{define "wordmark"}}{{if isPublic}}open<span class="l
         :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         .first-badge { flex: none; display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 4px; background: var(--toxic); color: var(--ink); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: help; }
-        .first-badge.is-exclusive { font: 800 18px/1 system-ui, sans-serif; }
+        /* The wordmark's green, unboxed. An asterisk hangs high in its line, so it is let down to the middle. */
+        .first-badge.is-exclusive { position: relative; top: 4px; padding: 0; background: none; color: var(--toxic-muted); font: 800 24px/1 system-ui, sans-serif; }
         .skip { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #ffffff; font-weight: 600; text-decoration: none; transform: translateY(-150%); }
         .skip:focus { transform: none; }
         /* Lists, release files and evidence share the same verdict symbols. */
